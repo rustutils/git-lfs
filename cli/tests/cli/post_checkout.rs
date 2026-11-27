@@ -1,0 +1,177 @@
+//! `t-post-checkout.sh`.
+
+use crate::harness::{Commit, Repo, Test};
+
+/// The history both tests push, with the lockable files under `dir`:
+/// `file1` to `file5` lockable, the `.big` files not, and `branch2` off
+/// `main`.
+fn history(dir: &str) -> Vec<Commit> {
+    let f = |n: u32| format!("{dir}file{n}.dat");
+    vec![
+        Commit::new()
+            .days_ago(10)
+            .file(&f(1), "file 1 creation")
+            .file(&f(2), "file 2 creation"),
+        Commit::new()
+            .days_ago(7)
+            .file(&f(1), "file 1 updated commit 2")
+            .file("file3.big", "file 3 creation")
+            .file("file4.big", "file 4 creation")
+            .tag("atag"),
+        Commit::new()
+            .days_ago(5)
+            .file(&f(2), "file 2 updated commit 3"),
+        Commit::new()
+            .days_ago(3)
+            .new_branch("branch2")
+            .file(&f(5), "file 5 creation in branch2")
+            .file("file6.big", "file 6 creation in branch2"),
+        Commit::new()
+            .days_ago(1)
+            .file(&f(2), "file 2 updated in branch2")
+            .file("file3.big", "file 3 updated in branch2"),
+    ]
+}
+
+/// Push [`history`] to the remote repository `name` with `pattern`
+/// lockable, and clone it again.
+fn pushed<'a>(t: &'a Test, name: &str, pattern: &str, dir: &str) -> Repo<'a> {
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "--lockable", pattern]).ok();
+    repo.lfs(["track", "*.big"]).ok();
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "add git attributes"]).ok();
+    // So the commits can write over the files.
+    repo.git(["config", "lfs.setlockablereadonly", "false"])
+        .ok();
+    repo.add_commits(&history(dir));
+    repo.git(["push", "-u", "origin", "main", "branch2"]).ok();
+
+    std::fs::remove_dir_all(repo.path()).unwrap();
+    t.clone(name, name)
+}
+
+/// Check that `paths` are read-only.
+#[track_caller]
+fn refute_writeable(repo: &Repo, paths: &[&str]) {
+    for path in paths {
+        repo.refute_writeable(path);
+    }
+}
+
+/// Check that `paths` are writeable.
+#[track_caller]
+fn assert_writeable(repo: &Repo, paths: &[&str]) {
+    for path in paths {
+        repo.assert_writeable(path);
+    }
+}
+
+/// Check the clone of [`history`] on `main` and after checking out
+/// `branch2`.
+#[track_caller]
+fn assert_checkouts(repo: &Repo, dir: &str) {
+    let f = |n: u32| format!("{dir}file{n}.dat");
+    let (f1, f2, f5) = (f(1), f(2), f(5));
+
+    assert_eq!(repo.read(&f1), "file 1 updated commit 2");
+    assert_eq!(repo.read(&f2), "file 2 updated commit 3");
+    assert_eq!(repo.read("file3.big"), "file 3 creation");
+    assert_eq!(repo.read("file4.big"), "file 4 creation");
+    assert!(!repo.path().join(&f5).exists());
+    assert!(!repo.path().join("file6.big").exists());
+    // The hook made the lockable files read-only.
+    refute_writeable(repo, &[&f1, &f2]);
+    assert_writeable(repo, &["file3.big", "file4.big"]);
+
+    repo.git(["checkout", "branch2"]).ok();
+    assert!(repo.path().join(&f5).exists());
+    assert!(repo.path().join("file6.big").exists());
+    refute_writeable(repo, &[&f1, &f2, &f5]);
+    assert_writeable(repo, &["file3.big", "file4.big", "file6.big"]);
+    // Read-only files were still updated.
+    assert_eq!(repo.read(&f2), "file 2 updated in branch2");
+    assert_eq!(repo.read("file3.big"), "file 3 updated in branch2");
+}
+
+/// Remove the `.dat` files and check the lockable ones out again.
+fn restore(repo: &Repo) {
+    for entry in std::fs::read_dir(repo.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "dat") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    repo.git(["checkout", "file1.dat", "file2.dat", "file5.dat"])
+        .ok();
+}
+
+#[test]
+fn post_checkout() {
+    let t = Test::new();
+    let name = "post-checkout";
+    let repo = pushed(&t, name, "*.dat", "");
+    repo.write("untracked.dat", "");
+
+    assert_checkouts(&repo, "");
+    repo.assert_writeable("untracked.dat");
+
+    // Without a diff, the hook looks at every file.
+    restore(&repo);
+    assert_eq!(repo.read("file1.dat"), "file 1 updated commit 2");
+    assert_eq!(repo.read("file2.dat"), "file 2 updated in branch2");
+    assert_eq!(repo.read("file5.dat"), "file 5 creation in branch2");
+    refute_writeable(&repo, &["file1.dat", "file2.dat", "file5.dat"]);
+
+    // Locked files stay writeable.
+    repo.lfs(["lock", "file1.dat"]).ok();
+    repo.lfs(["lock", "file2.dat"]).ok();
+    assert_writeable(&repo, &["file1.dat", "file2.dat"]);
+    restore(&repo);
+    assert_writeable(&repo, &["file1.dat", "file2.dat"]);
+    repo.refute_writeable("file5.dat");
+}
+
+#[test]
+fn post_checkout_with_subdirectories() {
+    let t = Test::new();
+    let name = "post-checkout-subdirectories";
+    let repo = pushed(&t, name, "bin/*.dat", "bin/");
+
+    assert_checkouts(&repo, "bin/");
+}
+
+/// Upstream's issue 6120: an invalid pattern is reported, not a panic.
+#[test]
+fn post_checkout_with_an_invalid_attribute_pattern() {
+    let t = Test::new();
+    let repo = t.init("post-checkout-invalid-attribute-pattern");
+
+    for (pattern, error) in [
+        (
+            "file[[:space:]]with[[:space]]incomplete_class",
+            "unclosed character class",
+        ),
+        (
+            "file[[:space:]]with[[:invalid:]]class",
+            "wildmatch: unknown class",
+        ),
+    ] {
+        repo.write(".gitattributes", format!("{pattern} lockable\n"));
+        let zero = "0".repeat(40);
+        let run = repo
+            .lfs_command()
+            .args(["post-checkout", &zero, &zero, "1"])
+            .env("GIT_TRACE", "1")
+            .merged()
+            .run()
+            .ok()
+            .has("/.gitattributes: invalid attribute pattern")
+            .has(&format!("invalid attribute pattern \"{pattern}\": {error}"))
+            .lacks("panic");
+        assert!(
+            run.output().contains("Error parsing attributes from "),
+            "{run}"
+        );
+    }
+}
