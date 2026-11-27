@@ -61,6 +61,7 @@ mod push;
 mod push_failures_remote;
 mod reference_clone;
 mod smudge;
+mod standalone_file;
 mod status;
 mod submodule;
 mod track;
