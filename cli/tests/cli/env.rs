@@ -76,7 +76,7 @@ impl<'a> Expected<'a> {
         self
     }
 
-    fn endpoint(mut self, line: impl Into<String>) -> Self {
+    pub(crate) fn endpoint(mut self, line: impl Into<String>) -> Self {
         self.endpoints.push(line.into());
         self
     }
