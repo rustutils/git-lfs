@@ -9,6 +9,7 @@ mod migrate_fixtures;
 mod transfer_fixtures;
 
 mod alternates;
+mod attributes;
 mod batch_retries_ratelimit;
 mod batch_storage_encoding;
 mod batch_storage_retries;
@@ -19,6 +20,7 @@ mod clone;
 mod completion;
 mod config;
 mod env;
+mod extra_header;
 mod fetch;
 mod fetch_paths;
 mod fetch_recent;
