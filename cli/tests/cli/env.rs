@@ -37,15 +37,18 @@ const SETTINGS: [(&str, &str); 17] = [
 ];
 
 /// Where `git lfs env` finds the repository.
-enum Layout<'a> {
+pub(crate) enum Layout<'a> {
     /// A working tree, if any, and the Git directory.
     Repo(Option<&'a Path>, &'a Path),
+    /// A linked worktree, its Git directory, and the main one, which
+    /// stores the objects.
+    Linked(&'a Path, &'a Path, &'a Path),
     /// No repository, so the paths are relative or empty.
     Outside,
 }
 
 /// What one run of `git lfs env` should print.
-struct Expected<'a> {
+pub(crate) struct Expected<'a> {
     cwd: &'a Path,
     env: Vec<(&'a str, String)>,
     layout: Layout<'a>,
@@ -57,7 +60,7 @@ struct Expected<'a> {
 }
 
 impl<'a> Expected<'a> {
-    fn new(cwd: &'a Path, layout: Layout<'a>) -> Self {
+    pub(crate) fn new(cwd: &'a Path, layout: Layout<'a>) -> Self {
         Self {
             cwd,
             env: Vec::new(),
@@ -68,7 +71,7 @@ impl<'a> Expected<'a> {
         }
     }
 
-    fn env(mut self, key: &'a str, value: impl Into<String>) -> Self {
+    pub(crate) fn env(mut self, key: &'a str, value: impl Into<String>) -> Self {
         self.env.push((key, value.into()));
         self
     }
@@ -102,15 +105,25 @@ impl<'a> Expected<'a> {
         lines.push(run("git", &["version"]));
         lines.extend(self.endpoints.iter().cloned());
         let path = |p: PathBuf| p.to_string_lossy().into_owned();
-        let (work, git, storage, media, temp) = match &self.layout {
+        let (work, git, common, storage, media, temp) = match &self.layout {
             Layout::Repo(work, git) => (
                 work.map(|w| path(canonical(w))).unwrap_or_default(),
+                path(canonical(git)),
                 path(canonical(git)),
                 path(canonical(git).join("lfs")),
                 path(canonical(git).join("lfs/objects")),
                 path(canonical(git).join("lfs/tmp")),
             ),
+            Layout::Linked(work, git, common) => (
+                path(canonical(work)),
+                path(canonical(git)),
+                path(canonical(common)),
+                path(canonical(common).join("lfs")),
+                path(canonical(common).join("lfs/objects")),
+                path(canonical(common).join("lfs/tmp")),
+            ),
             Layout::Outside => (
+                String::new(),
                 String::new(),
                 String::new(),
                 "lfs".into(),
@@ -120,7 +133,7 @@ impl<'a> Expected<'a> {
         };
         lines.push(format!("LocalWorkingDir={work}"));
         lines.push(format!("LocalGitDir={git}"));
-        lines.push(format!("LocalGitStorageDir={git}"));
+        lines.push(format!("LocalGitStorageDir={common}"));
         lines.push(format!("LocalMediaDir={media}"));
         lines.push(format!("TempDir={temp}"));
         lines.push(format!("LfsStorageDir={storage}"));
@@ -173,7 +186,7 @@ impl<'a> Expected<'a> {
 
     /// Check that `git lfs env` prints what it should.
     #[track_caller]
-    fn check(&self, t: &Test) {
+    pub(crate) fn check(&self, t: &Test) {
         assert_eq!(self.actual(t), self.lines(t), "in {}", self.cwd.display());
     }
 }
