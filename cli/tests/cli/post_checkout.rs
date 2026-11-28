@@ -35,7 +35,7 @@ fn history(dir: &str) -> Vec<Commit> {
 
 /// Push [`history`] to the remote repository `name` with `pattern`
 /// lockable, and clone it again.
-fn pushed<'a>(t: &'a Test, name: &str, pattern: &str, dir: &str) -> Repo<'a> {
+pub(crate) fn pushed<'a>(t: &'a Test, name: &str, pattern: &str, dir: &str) -> Repo<'a> {
     let repo = t.remote_and_clone(name);
     repo.lfs(["track", "--lockable", pattern]).ok();
     repo.lfs(["track", "*.big"]).ok();
