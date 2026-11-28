@@ -93,6 +93,8 @@ mod untrack;
 mod unusual_filenames;
 mod update;
 mod upload_redirect;
+mod usage;
 mod verify;
+mod version;
 mod worktree;
 mod zero_len_file;
