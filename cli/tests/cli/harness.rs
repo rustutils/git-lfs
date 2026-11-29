@@ -16,6 +16,7 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lfstest_server::Server;
@@ -29,6 +30,35 @@ pub fn git_lfs() -> PathBuf {
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_git-lfs").into())
+}
+
+/// The directory with the helper programs from `tests/cmd`, such as
+/// `lfs-askpass`, after building them once per test process.
+///
+/// Cargo only gives a test the paths of its own package's binaries, so this
+/// builds the helpers next to our `git-lfs`, in `<target>/<profile>`.
+pub fn helper_dir() -> &'static Path {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let profile_dir = Path::new(env!("CARGO_BIN_EXE_git-lfs")).parent().unwrap();
+        let profile = match profile_dir.file_name().unwrap().to_str().unwrap() {
+            "debug" => "dev",
+            name => name,
+        };
+        let output = Command::new(option_env!("CARGO").unwrap_or("cargo"))
+            .args(["build", "--quiet", "-p", "lfstest", "--bins"])
+            .args(["--profile", profile])
+            .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap())
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "building the test helpers failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        profile_dir.to_owned()
+    })
 }
 
 /// One test's home directory, server, and working directories.
@@ -274,7 +304,10 @@ impl Test {
         let bin_dir = git_lfs.parent().unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
-            std::iter::once(bin_dir.to_owned()).chain(std::env::split_paths(&path)),
+            [bin_dir, helper_dir()]
+                .into_iter()
+                .map(Path::to_owned)
+                .chain(std::env::split_paths(&path)),
         )
         .unwrap();
         let templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/templates");

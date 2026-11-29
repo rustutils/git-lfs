@@ -9,6 +9,7 @@ mod migrate_fixtures;
 mod transfer_fixtures;
 
 mod alternates;
+mod askpass;
 mod attributes;
 mod batch_error_handling;
 mod batch_retries_ratelimit;
@@ -27,6 +28,8 @@ mod commit_delete_push;
 mod completion;
 mod config;
 mod content_type;
+mod credentials_no_prompt;
+mod custom_transfers_protect;
 mod dedup;
 mod duplicate_oids;
 mod env;
