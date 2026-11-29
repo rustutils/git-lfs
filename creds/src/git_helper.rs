@@ -76,12 +76,7 @@ impl GitCredentialHelper {
         ctx: Option<&FillContext>,
     ) -> Result<String, HelperError> {
         trace_call(subcommand, query);
-        let mut child = Command::new(&self.git_program)
-            .args(["credential", subcommand])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        let mut child = spawn(&self.git_program, subcommand)?;
 
         {
             let stdin = child
@@ -98,9 +93,8 @@ impl GitCredentialHelper {
             if subcommand == "fill" && out.status.code() == Some(128) {
                 return Ok(String::new());
             }
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
             return Err(HelperError::Failed(format!(
-                "git credential {subcommand} exited {}: {stderr}",
+                "git credential {subcommand} exited {}",
                 out.status,
             )));
         }
@@ -132,9 +126,8 @@ impl Helper for GitCredentialHelper {
         let out = child.wait_with_output()?;
         if !out.status.success() {
             return Err(HelperError::Failed(format!(
-                "git credential approve exited {}: {}",
+                "git credential approve exited {}",
                 out.status,
-                String::from_utf8_lossy(&out.stderr).trim(),
             )));
         }
         Ok(HelperOutcome::Handled)
@@ -149,9 +142,8 @@ impl Helper for GitCredentialHelper {
         let out = child.wait_with_output()?;
         if !out.status.success() {
             return Err(HelperError::Failed(format!(
-                "git credential reject exited {}: {}",
+                "git credential reject exited {}",
                 out.status,
-                String::from_utf8_lossy(&out.stderr).trim(),
             )));
         }
         Ok(HelperOutcome::Handled)
@@ -174,12 +166,15 @@ fn trace_call(subcommand: &str, query: &Query) {
     );
 }
 
+/// Run `git credential <subcommand>`, with its stderr passed through
+/// rather than read. Reading it would wait for every process holding it
+/// open, such as the daemon `git credential-cache` starts.
 fn spawn(program: &str, subcommand: &str) -> Result<std::process::Child, HelperError> {
     Command::new(program)
         .args(["credential", subcommand])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::inherit())
         .spawn()
         .map_err(HelperError::Io)
 }

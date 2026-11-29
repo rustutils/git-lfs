@@ -638,7 +638,6 @@ fn credentials_from_remote_origin_url() {
 /// process that keeps it open, such as the daemon `git credential-cache`
 /// starts.
 #[test]
-#[ignore = "the helper's stderr is captured"]
 fn credential_helper_stderr_passes_through() {
     let t = Test::new();
     let name = "helper-stderr";

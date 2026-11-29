@@ -10,6 +10,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Messages from Git credential helpers are shown, like upstream. Before,
+  they were hidden, and a command that started the `git credential-cache`
+  daemon could wait for it to exit.
 - `git lfs env` lists only `basic` as the download and upload transfer
   methods when `lfs.basictransfersonly` is set, like upstream. Transfers
   already used only `basic`.
