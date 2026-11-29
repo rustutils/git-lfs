@@ -1,5 +1,7 @@
 //! `t-tempfile.sh`.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use crate::harness::Test;
 
 /// Any command cleans up temporary files older than an hour, but leaves
@@ -17,12 +19,10 @@ fn cleans_only_temp_files_and_directories_older_than_an_hour() {
     repo.write(&format!("{tmp}/to-preserve"), "");
     repo.write(&format!("{tmp}/dir-to-preserve/file"), "");
     repo.write(&format!("{tmp}/to-destroy"), "");
+    // 2001-09-17 00:00 UTC, as in the shell test.
+    let past = UNIX_EPOCH + Duration::from_secs(1_000_684_800);
     for old in ["to-destroy", "dir-to-preserve/file"] {
-        repo.command("touch")
-            .args(["-t", "200109170000.00", &format!("{tmp}/{old}")])
-            .env("TZ", "UTC")
-            .run()
-            .ok();
+        repo.set_mtime(&format!("{tmp}/{old}"), past);
     }
 
     repo.lfs(["ls-files"]).ok();

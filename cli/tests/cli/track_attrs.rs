@@ -10,10 +10,7 @@ fn track_no_modify_attrs() {
     let t = Test::new();
     let repo = t.init("track-no-modify-attrs");
     repo.write("a.dat", "contents\n");
-    repo.command("touch")
-        .args(["-d", "10 seconds ago", "a.dat"])
-        .run()
-        .ok();
+    repo.age(&["a.dat"]);
     repo.git(["add", "a.dat"]).ok();
     repo.git(["commit", "-m", "add a.dat"]).ok();
     repo.write(

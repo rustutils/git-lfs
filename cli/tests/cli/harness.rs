@@ -384,6 +384,26 @@ impl Repo<'_> {
         self.command(git_lfs())
     }
 
+    /// Set the modification time of the file `path`. Unlike `touch -d`,
+    /// this works with BusyBox too.
+    pub fn set_mtime(&self, path: &str, time: SystemTime) {
+        let file = std::fs::File::options()
+            .write(true)
+            .open(self.dir.join(path))
+            .unwrap();
+        file.set_modified(time).unwrap();
+    }
+
+    /// Set the modification time of each of `paths` to ten seconds ago, so
+    /// Git trusts its cached stat for a file written in the same second as
+    /// the index.
+    pub fn age(&self, paths: &[&str]) {
+        let time = SystemTime::now() - std::time::Duration::from_secs(10);
+        for path in paths {
+            self.set_mtime(path, time);
+        }
+    }
+
     /// Write `contents` to `path`, creating its directory.
     pub fn write(&self, path: &str, contents: impl AsRef<[u8]>) {
         let path = self.dir.join(path);

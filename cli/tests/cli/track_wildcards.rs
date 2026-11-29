@@ -14,10 +14,7 @@ fn untracked_files<'a>(t: &'a Test, name: &str) -> Repo<'a> {
     repo.write("dir/b.dat", "contents");
     repo.git(["add", "a.dat", "dir/b.dat"]).ok();
     repo.git(["commit", "-m", "initial commit"]).ok();
-    repo.command("touch")
-        .args(["-d", "10 seconds ago", "a.dat", "dir/b.dat"])
-        .run()
-        .ok();
+    repo.age(&["a.dat", "dir/b.dat"]);
     repo.git(["update-index", "--refresh"]).ok();
     repo
 }
