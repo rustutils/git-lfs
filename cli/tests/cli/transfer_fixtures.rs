@@ -2,7 +2,7 @@
 //! and rate limit ones.
 //!
 //! Where the shell tests set `credential.helper lfstest` in a clone, these
-//! don't: the harness's credential store already answers for the server.
+//! don't: the harness already sets it globally.
 
 use crate::harness::{Repo, Run, Test};
 

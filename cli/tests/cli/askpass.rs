@@ -4,9 +4,6 @@ use crate::harness::{Repo, Run, Test, oid};
 
 /// A clone of a new remote `name`, with `a.dat` committed and no
 /// credential helper.
-///
-/// `credential.useHttpPath` is set, as the shell suites set it globally, so
-/// the prompts name the repository.
 fn setup<'a>(t: &'a Test, name: &str, contents: &str) -> Repo<'a> {
     t.remote(name);
     let repo = t.clone(name, name);
@@ -15,7 +12,6 @@ fn setup<'a>(t: &'a Test, name: &str, contents: &str) -> Repo<'a> {
     repo.git(["add", ".gitattributes", "a.dat"]).ok();
     repo.git(["commit", "-m", "initial commit"]).ok();
     repo.git(["config", "credential.helper", ""]).ok();
-    repo.git(["config", "credential.useHttpPath", "true"]).ok();
     repo
 }
 

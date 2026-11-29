@@ -71,9 +71,12 @@ pub struct Test {
 impl Test {
     /// Set up a home directory with the shell suites' global Git config,
     /// and start a server.
+    ///
+    /// As in the shell suites, the credential helper is `lfstest`, which
+    /// gives `user:pass` for 127.0.0.1, and `credential.useHttpPath` is set.
     pub fn new() -> Self {
         let root = TempDir::new().unwrap();
-        for dir in ["home", "remote", "tmp"] {
+        for dir in ["home", "remote", "tmp", "credsdir"] {
             std::fs::create_dir(root.path().join(dir)).unwrap();
         }
         let server = Server::start(root.path().join("remote")).unwrap();
@@ -81,20 +84,7 @@ impl Test {
 
         let cert = test.root.path().join("cert.pem");
         std::fs::write(&cert, test.server.cert_pem()).unwrap();
-        // Git's credential store: user:pass for each of the server's URLs,
-        // as the shell suites' credential helper gives for 127.0.0.1. The
-        // plain URL also as localhost, for the tests that need a host name.
-        let creds = test.root.path().join("creds");
-        let entries: String = [
-            test.server.url(),
-            &test.localhost_url(),
-            test.server.ssl_url(),
-            test.server.client_cert_url(),
-        ]
-        .iter()
-        .map(|url| url.replacen("://", "://user:pass@", 1) + "\n")
-        .collect();
-        std::fs::write(&creds, entries).unwrap();
+        test.write_creds("127.0.0.1", ":user:pass");
 
         let home = test.home();
         test.command(&home, git_lfs())
@@ -102,10 +92,8 @@ impl Test {
             .run()
             .ok();
         for (key, value) in [
-            (
-                "credential.helper",
-                format!("store --file={}", creds.display()),
-            ),
+            ("credential.useHttpPath", "true".into()),
+            ("credential.helper", "lfstest".into()),
             ("user.name", "Git LFS Tests".into()),
             ("user.email", "git-lfs@example.com".into()),
             ("http.sslcainfo", cert.display().to_string()),
@@ -114,6 +102,17 @@ impl Test {
             test.git_config_global(key, &value);
         }
         test
+    }
+
+    /// The `CREDSDIR` the `lfstest` credential helper reads. See
+    /// `tests/cmd/src/bin/git-credential-lfstest.rs` for its files.
+    pub fn creds_dir(&self) -> PathBuf {
+        self.root.path().join("credsdir")
+    }
+
+    /// Write the `lfstest` credential helper's file `name`.
+    pub fn write_creds(&self, name: &str, contents: &str) {
+        std::fs::write(self.creds_dir().join(name), contents).unwrap();
     }
 
     /// The server the remote repositories live on.
@@ -318,6 +317,7 @@ impl Test {
             .env_clear()
             .env("PATH", path)
             .env("HOME", self.home())
+            .env("CREDSDIR", self.creds_dir())
             .env("TMPDIR", self.root.path().join("tmp"))
             .env("LC_ALL", "C")
             .env("GIT_CONFIG_NOSYSTEM", "1")

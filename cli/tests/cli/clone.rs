@@ -190,15 +190,6 @@ fn clone_ssl() {
     check_git_clone(&t, &url, &history);
 }
 
-/// A credential helper that gives the client key's passphrase, `pass`, for
-/// `protocol=cert` requests. Git's credential store refuses those, since
-/// they have no host.
-const CERT_HELPER: &str = "#!/bin/sh
-[ \"$1\" = get ] || exit 0
-grep -qx protocol=cert && echo password=pass
-exit 0
-";
-
 /// The client certificate tests, with the certificate and keys at
 /// `cert`, `key`, and `encrypted` in the global config, relative to `home`
 /// if they start with `~/`.
@@ -215,14 +206,15 @@ fn client_cert_clones(t: &Test, name: &str, [cert, key, encrypted]: [&str; 3]) {
             .map_or(path.into(), |p| home.join(p));
         std::fs::write(path, pem).unwrap();
     }
-    let helper = home.join("cert-helper");
-    std::fs::write(&helper, CERT_HELPER).unwrap();
-    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
-    t.command(&home, "git")
-        .args(["config", "--global", "--add", "credential.helper"])
-        .args([helper.to_str().unwrap()])
-        .run()
-        .ok();
+    // The passphrase for the certificate and the encrypted key, which Git
+    // asks for with their paths and no host.
+    for path in [cert, encrypted] {
+        let path = path
+            .strip_prefix("~/")
+            .map_or(path.into(), |p| home.join(p));
+        let name = format!("--{}", path.display()).replace('/', "-");
+        t.write_creds(&name, "::pass");
+    }
 
     let base = server.client_cert_url();
     t.git_config_global(&format!("http.{base}/.sslCert"), cert);
@@ -632,7 +624,7 @@ fn clone_bare_empty_repository() {
 
 /// The server wants a cookie for repositories named `require-cookie-*`.
 /// Go's cookie jar ignores cookies for IP addresses, so the clone uses
-/// localhost.
+/// localhost, which needs its own credentials.
 #[test]
 fn clone_http_server_proxy_require_cookies() {
     let t = Test::new();
@@ -643,5 +635,6 @@ fn clone_http_server_proxy_require_cookies() {
     )
     .unwrap();
     t.git_config_global("http.cookieFile", cookies.to_str().unwrap());
+    t.write_creds("localhost", ":user:pass");
     clone_both_ways(&t, &t.localhost_url(), "require-cookie-test");
 }

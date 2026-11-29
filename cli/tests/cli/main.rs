@@ -28,6 +28,7 @@ mod commit_delete_push;
 mod completion;
 mod config;
 mod content_type;
+mod credentials;
 mod credentials_no_prompt;
 mod custom_transfers_protect;
 mod dedup;

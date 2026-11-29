@@ -156,7 +156,9 @@ fn lock_multiple_files() {
         .run();
     assert_eq!(run.count_lines("Locked a.dat"), 1, "{run}");
     assert_eq!(run.count_lines("Locked b.dat"), 1, "{run}");
-    assert_eq!(run.stderr(), "", "{run}");
+    // Other than the credential helper's log.
+    let stderr = run.stderr();
+    assert!(stderr.lines().all(|l| l.contains("CREDS")), "{run}");
 }
 
 #[test]
