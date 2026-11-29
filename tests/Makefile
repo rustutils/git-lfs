@@ -21,7 +21,6 @@ endif
 # where the Rust ports of the suites use them too, and `lfstest-gitserver` is
 # ported in `server/`.
 TEST_CMDS =
-TEST_CMDS += ../bin/git-credential-lfstest$X
 TEST_CMDS += ../bin/lfs-ssh-echo$X
 TEST_CMDS += ../bin/lfs-ssh-proxy-test$X
 TEST_CMDS += ../bin/lfstest-badlocalfile$X
@@ -36,6 +35,7 @@ TEST_CMDS += ../bin/lfstest-realpath$X
 GIT_LFS_BIN = ../bin/git-lfs$X
 RUST_TEST_CMDS =
 RUST_TEST_CMDS += ../bin/git-credential-lfsnoop$X
+RUST_TEST_CMDS += ../bin/git-credential-lfstest$X
 RUST_TEST_CMDS += ../bin/lfs-askpass$X
 RUST_TEST_CMDS += ../bin/lfstest-customadapter$X
 RUST_TEST_CMDS += ../bin/lfstest-exploitcheck$X
