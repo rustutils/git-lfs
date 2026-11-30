@@ -8,74 +8,76 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-11-30
+
+Fixes discrepancies with upstream that were found in the process of porting
+most of the test suite to Rust.
+
 ### Fixed
 
-- Messages from Git credential helpers are shown, like upstream. Before,
-  they were hidden, and a command that started the `git credential-cache`
-  daemon could wait for it to exit.
-- `git lfs env` lists only `basic` as the download and upload transfer
-  methods when `lfs.basictransfersonly` is set, like upstream. Transfers
-  already used only `basic`.
+- Messages from Git credential helpers are shown, like upstream. Before, they
+  were hidden, and a command that started the `git credential-cache` daemon
+  could wait for it to exit.
+- `git lfs env` lists only `basic` as the download and upload transfer methods
+  when `lfs.basictransfersonly` is set, like upstream. Transfers already used
+  only `basic`.
 - `git lfs env` shows the configured values of the `lfs.fetchrecent*` and
   `lfs.prune*` settings, like upstream. Before, it always showed their
   defaults. Fetch and prune themselves already used the settings.
-- `git lfs migrate import --above` escapes a backslash in a file's path
-  in the `.gitattributes` line it writes for that file, like upstream.
-  Before, the line matched a different file, so the converted file wasn't
-  tracked.
-- `git lfs migrate import` and `migrate export` escape the `--include`
-  and `--exclude` patterns they write to `.gitattributes`, like upstream:
-  a backslash is doubled and a `#` gets a backslash. Before, export didn't
-  escape them at all, so a pattern with a space wrote a broken line, and
-  import wrote a backslash as is, which matched a different file.
+- `git lfs migrate import --above` escapes a backslash in a file's path in the
+  `.gitattributes` line it writes for that file, like upstream.  Before, the
+  line matched a different file, so the converted file wasn't tracked.
+- `git lfs migrate import` and `migrate export` escape the `--include` and
+  `--exclude` patterns they write to `.gitattributes`, like upstream: a
+  backslash is doubled and a `#` gets a backslash. Before, export didn't escape
+  them at all, so a pattern with a space wrote a broken line, and import wrote
+  a backslash as is, which matched a different file.
 - `git lfs migrate export` leaves commits already on a remote alone, like
-  upstream and like `migrate import`. Before, it rewrote them too. As
-  with import, `--everything`, `--include-ref`, and `--exclude-ref` turn
-  this off.
-- `git lfs migrate export` writes the `.gitattributes` line for an
-  `--exclude` pattern with `-text`, like upstream.
-- `git lfs migrate import --fixup` and `migrate info --fixup` let a
-  directory's `.gitattributes` take precedence over the root's, like
-  upstream, also when the directory's name sorts before `.gitattributes`,
-  such as `-dir`. Before, the root's won for such a directory.
+  upstream and like `migrate import`. Before, it rewrote them too. As with
+  import, `--everything`, `--include-ref`, and `--exclude-ref` turn this off.
+- `git lfs migrate export` writes the `.gitattributes` line for an `--exclude`
+  pattern with `-text`, like upstream.
+- `git lfs migrate import --fixup` and `migrate info --fixup` let a directory's
+  `.gitattributes` take precedence over the root's, like upstream, also when
+  the directory's name sorts before `.gitattributes`, such as `-dir`. Before,
+  the root's won for such a directory.
 - The `--include` and `--exclude` patterns of `git lfs migrate` match like
-  `.gitattributes` patterns, as upstream. `a.txt` matches a file of that
-  name in any directory, and `/a.txt` only the one at the root. Before,
-  `a.txt` matched only at the root, and `/a.txt` matched nothing, though
-  `migrate import` still tracked it.
+  `.gitattributes` patterns, as upstream. `a.txt` matches a file of that name
+  in any directory, and `/a.txt` only the one at the root. Before, `a.txt`
+  matched only at the root, and `/a.txt` matched nothing, though `migrate
+  import` still tracked it.
 - The `--include` and `--exclude` patterns of `git lfs migrate` ignore case
   when `core.ignorecase` is set, like upstream.
-- `git lfs migrate info --top` accepts zero or a negative number and then
-  shows nothing, like upstream. Before, a negative number was an error.
+- `git lfs migrate info --top` accepts zero or a negative number and then shows
+  nothing, like upstream. Before, a negative number was an error.
 - `git lfs clean`, `smudge`, and `filter-process` refuse stdin that's a
-  terminal or other character device, like upstream, saying they should be
-  run by Git. Before, run by hand, they waited for input, or for
-  `/dev/null` cleaned an empty file, and installed the hooks either way.
-- `git lfs pointer --stdin` refuses stdin that's a character device, such
-  as `/dev/null`, like upstream, with upstream's message. Before, it only
-  refused a terminal, and printed an empty pointer section for the rest.
-- `lfs.<url>.locksverify` applies to every LFS endpoint under the URL, such
-  as `lfs.https://example.com.locksverify` for all of a server's
-  repositories, like upstream. Before, the URL had to be the exact
-  endpoint.
-- `git lfs prune` and `git lfs fetch --prune` exit 2, like upstream, when
-  they stop because objects to prune are missing on the remote. Before, they
-  exited 1.
+  terminal or other character device, like upstream, saying they should be run
+  by Git. Before, run by hand, they waited for input, or for `/dev/null`
+  cleaned an empty file, and installed the hooks either way.
+- `git lfs pointer --stdin` refuses stdin that's a character device, such as
+  `/dev/null`, like upstream, with upstream's message. Before, it only refused
+  a terminal, and printed an empty pointer section for the rest.
+- `lfs.<url>.locksverify` applies to every LFS endpoint under the URL, such as
+  `lfs.https://example.com.locksverify` for all of a server's repositories,
+  like upstream. Before, the URL had to be the exact endpoint.
+- `git lfs prune` and `git lfs fetch --prune` exit 2, like upstream, when they
+  stop because objects to prune are missing on the remote. Before, they exited
+  1.
 - `git lfs fetch --refetch` skips empty files, as upstream does. Before, it
   tried to download an object for them and exited 1.
-- `http.sslCAInfo` is read as a list of trusted CAs, as upstream. Before,
-  only a server certificate that was itself in the file was accepted, so a
-  server with a certificate issued by one of the file's CAs was rejected.
+- `http.sslCAInfo` is read as a list of trusted CAs, as upstream. Before, only
+  a server certificate that was itself in the file was accepted, so a server
+  with a certificate issued by one of the file's CAs was rejected.
 
 ## [0.12.0] - 2026-11-25
 
 ### Added
 
-- `GIT_SSL_NO_VERIFY` turns off certificate verification for every host,
-  like `http.sslVerify=false`, and takes precedence over it.
-- `git lfs locks --cached` lists the locks from the last search without
-  filters or a limit, instead of asking the server. Each such search saves
-  its results, separately with and without `--verify`.
+- `GIT_SSL_NO_VERIFY` turns off certificate verification for every host, like
+  `http.sslVerify=false`, and takes precedence over it.
+- `git lfs locks --cached` lists the locks from the last search without filters
+  or a limit, instead of asking the server. Each such search saves its results,
+  separately with and without `--verify`.
 - `lfs.ssh.retries` sets how many times a failed `git-lfs-authenticate` is
   retried, 5 by default, like upstream. A server without the command isn't
   retried.
@@ -84,25 +86,24 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
-- `git lfs install` and `git lfs update` reject `--force` with `--manual`
-  and exit 2, like upstream. `update` used to ignore `--force`.
+- `git lfs install` and `git lfs update` reject `--force` with `--manual` and
+  exit 2, like upstream. `update` used to ignore `--force`.
 - `git lfs update`, and `git lfs install` in a repository, rewrite old
   `lfs.<url>.access` settings in the local config, like upstream: `private`
   becomes `basic`, and values other than `basic` are removed.
 
 ### Fixed
 
-- A failed transfer is retried with a new batch request, like upstream, so
-  it gets fresh URLs from the server. An action that is about to expire is
-  renewed the same way, where the object used to fail.
+- A failed transfer is retried with a new batch request, like upstream, so it
+  gets fresh URLs from the server. An action that is about to expire is renewed
+  the same way, where the object used to fail.
 - `git lfs migrate import` no longer fails when a commit has an empty
-  `.gitattributes` and nothing is added to it, such as with `--above` when
-  no file is large enough.
-- `git lfs fsck` without a ref also checks the objects of pointers staged
-  in the index, like upstream.
-- `git lfs pull` checks out the files whose objects did download when
-  others fail, then exits with an error, like upstream. It used to check
-  out nothing.
+  `.gitattributes` and nothing is added to it, such as with `--above` when no
+  file is large enough.
+- `git lfs fsck` without a ref also checks the objects of pointers staged in
+  the index, like upstream.
+- `git lfs pull` checks out the files whose objects did download when others
+  fail, then exits with an error, like upstream. It used to check out nothing.
 - A failed `git-lfs-authenticate` is reported as such, not as a "malformed
   response body".
 - `git lfs locks --verify` updates the local record of our locks from the
@@ -116,148 +117,146 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
-- `git lfs uninstall` prints upstream's messages: "Hooks for this
-  repository have been removed." when it removes the hooks, and nothing
-  about the configuration with `--local` or `--worktree`. It used to say
-  "Local Git LFS configuration has been removed.", and said "Global" for
-  `--system` where upstream says "System".
+- `git lfs uninstall` prints upstream's messages: "Hooks for this repository
+  have been removed." when it removes the hooks, and nothing about the
+  configuration with `--local` or `--worktree`. It used to say "Local Git LFS
+  configuration has been removed.", and said "Global" for `--system` where
+  upstream says "System".
 
 ### Fixed
 
-- `git lfs migrate export` downloads the objects it needs that aren't
-  local, from `--remote` or the default remote, as upstream does. Before,
-  their files were left as pointers.
-- `git lfs migrate import --fixup` converts files added after the commit
-  that adds `.gitattributes`, and keeps symlinks. Before, those files were
-  missed, and a history with a symlink failed with "mark not declared".
-- `git lfs migrate info --fixup` checks every commit in the range with its
-  own attributes, plus `info/attributes` and the global attributes file,
-  as upstream does. Before, it looked only at the first ref's tip.
+- `git lfs migrate export` downloads the objects it needs that aren't local,
+  from `--remote` or the default remote, as upstream does. Before, their files
+  were left as pointers.
+- `git lfs migrate import --fixup` converts files added after the commit that
+  adds `.gitattributes`, and keeps symlinks. Before, those files were missed,
+  and a history with a symlink failed with "mark not declared".
+- `git lfs migrate info --fixup` checks every commit in the range with its own
+  attributes, plus `info/attributes` and the global attributes file, as
+  upstream does. Before, it looked only at the first ref's tip.
 - The post-checkout, post-commit, and post-merge hooks, and `git lfs track
-  --lockable`, take your locks from the local record that `git lfs lock`
-  keeps, as upstream does, instead of asking the server each time. So they
-  no longer contact the server, and no longer make every lockable file
-  read-only with `lfs.<url>.sshtransfer=always`. The server is asked only
-  when the record can't be read.
-- Pure SSH connections are closed with the shared multiplexing connection
-  last, as in upstream, so the others can still quit cleanly through it.
+  --lockable`, take your locks from the local record that `git lfs lock` keeps,
+  as upstream does, instead of asking the server each time. So they no longer
+  contact the server, and no longer make every lockable file read-only with
+  `lfs.<url>.sshtransfer=always`. The server is asked only when the record
+  can't be read.
+- Pure SSH connections are closed with the shared multiplexing connection last,
+  as in upstream, so the others can still quit cleanly through it.
 - When a pure SSH connection can't be set up, the error includes what ssh
-  printed, such as "Permission denied (publickey).", after "Failed to
-  connect to remote SSH server:", as in upstream. ssh's messages are read
-  as they come, so an ssh that prints a lot no longer hangs the transfer.
-- With pure SSH transfers, a connection that failed partway through a
-  transfer or lock command is closed instead of reused, so it no longer
-  breaks the next command.
-- `GIT_ASKPASS`, `core.askPass`, and `SSH_ASKPASS` are run as one program
-  path, as by Git and upstream, so a path with spaces works. Before, the
-  value was split on whitespace.
-- `%f` in an extension command is one argument, so a path with spaces
-  reaches the extension whole, as in upstream.
-- Smudging through extensions writes nothing unless every extension's
-  output matches the pointer. Before, the last extension's output was
-  written before it was checked.
-- Cleaning through extensions stores nothing when an extension fails.
-  Before, the last extension's output was stored before its exit status
-  was checked.
+  printed, such as "Permission denied (publickey).", after "Failed to connect
+  to remote SSH server:", as in upstream. ssh's messages are read as they come,
+  so an ssh that prints a lot no longer hangs the transfer.
+- With pure SSH transfers, a connection that failed partway through a transfer
+  or lock command is closed instead of reused, so it no longer breaks the next
+  command.
+- `GIT_ASKPASS`, `core.askPass`, and `SSH_ASKPASS` are run as one program path,
+  as by Git and upstream, so a path with spaces works. Before, the value was
+  split on whitespace.
+- `%f` in an extension command is one argument, so a path with spaces reaches
+  the extension whole, as in upstream.
+- Smudging through extensions writes nothing unless every extension's output
+  matches the pointer. Before, the last extension's output was written before
+  it was checked.
+- Cleaning through extensions stores nothing when an extension fails.  Before,
+  the last extension's output was stored before its exit status was checked.
 - `.git/info/attributes` wins over every `.gitattributes`, as in Git, for
-  deciding which files are lockable, tracked, or locked. Before, it lost
-  to them. In a linked worktree, the main repository's
-  `info/attributes` is read, where before none was.
+  deciding which files are lockable, tracked, or locked. Before, it lost to
+  them. In a linked worktree, the main repository's `info/attributes` is read,
+  where before none was.
 - `git lfs clone` from a local path downloads the LFS objects. Before, the
   transfer always failed with "expected value at line 1 column 1".
-- `git lfs clone --bare` and `--no-checkout` fetch the current ref's
-  objects without checking them out, and `--bare` installs the hooks, as
-  in upstream. Before, they downloaded nothing.
+- `git lfs clone --bare` and `--no-checkout` fetch the current ref's objects
+  without checking them out, and `--bare` installs the hooks, as in upstream.
+  Before, they downloaded nothing.
 - `git lfs clone` exits 2 when `git lfs pull` fails in a submodule, as in
   upstream. Before, it exited 0.
-- `git lfs clone -bmain` no longer reads the `n` in `main` as
-  `--no-checkout`. Bundled short options are read as Git does.
-- `git lfs uninstall` removes the hooks even when a filter setting can't
-  be unset, and prints that as a warning, as in upstream. Before, it
-  stopped at the first setting and left the hooks in place.
-- `git lfs fetch --prune` prunes even when there's nothing to download,
-  does a dry run of the prune with `--dry-run`, and fails when the prune
-  fails, as in upstream. Before, it skipped the prune in the first two
-  cases and ignored its errors.
-- `git lfs prune` exits 2 with "Prune failed, see errors above" when it
-  can't delete an object, as in upstream, after listing each file it
-  couldn't remove. Before, it exited 0.
+- `git lfs clone -bmain` no longer reads the `n` in `main` as `--no-checkout`.
+  Bundled short options are read as Git does.
+- `git lfs uninstall` removes the hooks even when a filter setting can't be
+  unset, and prints that as a warning, as in upstream. Before, it stopped at
+  the first setting and left the hooks in place.
+- `git lfs fetch --prune` prunes even when there's nothing to download, does a
+  dry run of the prune with `--dry-run`, and fails when the prune fails, as in
+  upstream. Before, it skipped the prune in the first two cases and ignored its
+  errors.
+- `git lfs prune` exits 2 with "Prune failed, see errors above" when it can't
+  delete an object, as in upstream, after listing each file it couldn't remove.
+  Before, it exited 0.
 - `lfs.skipdownloaderrors` and `GIT_LFS_SKIP_DOWNLOAD_ERRORS` work with the
-  filter process that `git clone` and `git checkout` use, as in upstream.
-  A failed download leaves the pointer in the file and the checkout goes
-  on. Before, only `git lfs smudge` read them.
-- `git lfs checkout` no longer stops when a file's object isn't local and
-  its directory doesn't exist. It writes the pointer, says "Skipped
-  checkout for ..., content not local. Use fetch to download." like
-  upstream, and checks out the other files.
+  filter process that `git clone` and `git checkout` use, as in upstream.  A
+  failed download leaves the pointer in the file and the checkout goes on.
+  Before, only `git lfs smudge` read them.
+- `git lfs checkout` no longer stops when a file's object isn't local and its
+  directory doesn't exist. It writes the pointer, says "Skipped checkout for
+  ..., content not local. Use fetch to download." like upstream, and checks out
+  the other files.
 
 ## [0.10.0] - 2026-11-23
 
 ### Security
 
 - The `http.<url>.*` TLS settings (`sslVerify`, `sslCAInfo`, `sslCert`,
-  `sslKey`) and `http.<url>.cookieFile` are looked up for each request's
-  URL, like upstream. Before, the LFS endpoint's settings were used for
-  storage hosts too, so `sslVerify=false` for the endpoint also turned off
-  certificate checks for downloads and uploads on other hosts.
+  `sslKey`) and `http.<url>.cookieFile` are looked up for each request's URL,
+  like upstream. Before, the LFS endpoint's settings were used for storage
+  hosts too, so `sslVerify=false` for the endpoint also turned off certificate
+  checks for downloads and uploads on other hosts.
 
 ### Added
 
-- Client certificate keys encrypted with a passphrase work, in OpenSSL's
-  legacy PEM format with `Proc-Type: 4,ENCRYPTED`. The passphrase comes
-  from the credential helpers, which are asked with `protocol=cert` and the
-  path in `http.sslKey`, like upstream.
-- SSH clients other than OpenSSH work, as in upstream. The variant comes
-  from `GIT_SSH_VARIANT` or `ssh.variant` (`ssh`, `simple`, `plink`,
-  `putty`, `tortoiseplink`, or `auto`), or is guessed from the program
-  name, so `plink` and `TortoisePlink` are detected. PuTTY gets `-P` for
-  the port, TortoisePlink also gets `-batch`, and only OpenSSH shares
-  connections or gets `--` before a host starting with `-`. Other variants
-  get that host with the dashes stripped.
-- `lfs.defaulttokenttl` gives a lifetime in seconds to a
-  `git-lfs-authenticate` response that has no expiry, as in upstream, for
-  servers that enforce one without sending it.
-- `lfs.ssh.automultiplex` turns off sharing one SSH connection between
-  pure SSH transfers.
+- Client certificate keys encrypted with a passphrase work, in OpenSSL's legacy
+  PEM format with `Proc-Type: 4,ENCRYPTED`. The passphrase comes from the
+  credential helpers, which are asked with `protocol=cert` and the path in
+  `http.sslKey`, like upstream.
+- SSH clients other than OpenSSH work, as in upstream. The variant comes from
+  `GIT_SSH_VARIANT` or `ssh.variant` (`ssh`, `simple`, `plink`, `putty`,
+  `tortoiseplink`, or `auto`), or is guessed from the program name, so `plink`
+  and `TortoisePlink` are detected. PuTTY gets `-P` for the port, TortoisePlink
+  also gets `-batch`, and only OpenSSH shares connections or gets `--` before a
+  host starting with `-`. Other variants get that host with the dashes
+  stripped.
+- `lfs.defaulttokenttl` gives a lifetime in seconds to a `git-lfs-authenticate`
+  response that has no expiry, as in upstream, for servers that enforce one
+  without sending it.
+- `lfs.ssh.automultiplex` turns off sharing one SSH connection between pure SSH
+  transfers.
 
 ### Fixed
 
 - An `expires_in` of 0 from `git-lfs-authenticate` means no expiry, as in
-  upstream, so the response is reused. Before, it counted as already
-  expired, and ssh ran before every request.
-- An `Authorization` header from `git-lfs-authenticate` is the only
-  credential sent with a request, as in upstream. Before, a 401 made the
-  credential helpers fill in credentials too, and both headers were sent,
-  until the attempts ran out.
+  upstream, so the response is reused. Before, it counted as already expired,
+  and ssh ran before every request.
+- An `Authorization` header from `git-lfs-authenticate` is the only credential
+  sent with a request, as in upstream. Before, a 401 made the credential
+  helpers fill in credentials too, and both headers were sent, until the
+  attempts ran out.
 - With `lfs.locksverify=true`, any failed lock check stops the push, as in
   upstream, including a connection error, an SSH error, or an unexpected
-  status. Before, only a 5xx, 401, or 403 did. A 404, like a 501, means
-  the server has no locking API, so it sets `lfs.<url>.locksverify` to
-  false and the push goes ahead. Without the setting, a failed check says
-  how to turn it off.
+  status. Before, only a 5xx, 401, or 403 did. A 404, like a 501, means the
+  server has no locking API, so it sets `lfs.<url>.locksverify` to false and
+  the push goes ahead. Without the setting, a failed check says how to turn it
+  off.
 - `git lfs locks --verify` can't be combined with `--local`, `--path`, or
   `--id`, as in upstream.
-- Network errors say what went wrong, such as an untrusted certificate or
-  a refused connection. Before, they only said "error sending request for
-  url (...)".
-- Boolean environment variables and settings are read like upstream:
-  `true`, `1`, `on`, `yes`, and `t` are true, `false`, `0`, `off`, `no`,
-  and `f` are false, and empty means the default. Before,
-  `GIT_LFS_SKIP_PUSH=false` skipped the push and `GIT_LFS_SKIP_SMUDGE=no`
-  skipped smudging, and some settings didn't accept every spelling. As in
-  upstream, any other value is false.
+- Network errors say what went wrong, such as an untrusted certificate or a
+  refused connection. Before, they only said "error sending request for url
+  (...)".
+- Boolean environment variables and settings are read like upstream: `true`,
+  `1`, `on`, `yes`, and `t` are true, `false`, `0`, `off`, `no`, and `f` are
+  false, and empty means the default. Before, `GIT_LFS_SKIP_PUSH=false` skipped
+  the push and `GIT_LFS_SKIP_SMUDGE=no` skipped smudging, and some settings
+  didn't accept every spelling. As in upstream, any other value is false.
 - `lfs.forceprogress` is read, like `GIT_LFS_FORCE_PROGRESS`.
 - `http.sslCert` and `http.sslKey` send a client certificate without
-  `http.sslCAInfo`, and with `http.sslVerify=false`. Before, they were
-  ignored unless `http.sslCAInfo` was set.
-- `git lfs migrate` works with an annotated tag that points at another
-  tag, and the outer tag points at the rewritten inner one. It failed
-  before rewriting anything. `migrate` now needs Git 2.24 or later.
+  `http.sslCAInfo`, and with `http.sslVerify=false`. Before, they were ignored
+  unless `http.sslCAInfo` was set.
+- `git lfs migrate` works with an annotated tag that points at another tag, and
+  the outer tag points at the rewritten inner one. It failed before rewriting
+  anything. `migrate` now needs Git 2.24 or later.
 - A leading `~` in `http.sslCert`, `http.sslKey`, and `http.cookieFile` is
   expanded to the home directory.
-- An attributes file with a pattern upstream can't parse, such as
-  `[[:space]]` with an unclosed character class, is ignored as a whole,
-  like upstream. With `GIT_TRACE`, a line says which pattern and why.
+- An attributes file with a pattern upstream can't parse, such as `[[:space]]`
+  with an unclosed character class, is ignored as a whole, like upstream. With
+  `GIT_TRACE`, a line says which pattern and why.
 
 ## [0.9.0] - 2026-11-23
 
@@ -266,56 +265,54 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `.lfsconfig` values containing a newline can no longer add other settings,
   such as `lfs.url`. A cloned repository could use this to change where LFS
   objects are sent.
-- Batch, lock, download, and verify requests follow redirects with
-  upstream's rules: credentials aren't sent on after a redirect to another
-  origin, including from HTTP to HTTPS on the same host and port, and
-  redirects from HTTPS to HTTP are refused. Uploads already worked this way.
+- Batch, lock, download, and verify requests follow redirects with upstream's
+  rules: credentials aren't sent on after a redirect to another origin,
+  including from HTTP to HTTPS on the same host and port, and redirects from
+  HTTPS to HTTP are refused. Uploads already worked this way.
 - An SSH host starting with `-`, such as `-oProxyCommand=...` in an `ssh://`
   URL, is no longer read by ssh as an option when running
   `git-lfs-authenticate`.
 - `.lfsconfig` can only set `access` keys under `lfs.`, such as
   `lfs.<url>.access`, as in upstream. Other keys ending in `.access` are
   ignored with a warning.
-- Objects in a batch response that weren't requested are skipped with
-  "The server returned an unknown OID.", like upstream. A server could
-  otherwise get any local object whose OID it knew uploaded to it.
+- Objects in a batch response that weren't requested are skipped with "The
+  server returned an unknown OID.", like upstream. A server could otherwise get
+  any local object whose OID it knew uploaded to it.
 
 ### Added
 
 - `lfs.tusTransfers` offers the server resumable uploads with the tus.io
   protocol. An interrupted upload resumes where the server stopped.
-- `GIT_LFS_PROGRESS` names a file that uploads, downloads, checkouts, and
-  the clean and smudge filters append progress lines to, in upstream's
-  format.
+- `GIT_LFS_PROGRESS` names a file that uploads, downloads, checkouts, and the
+  clean and smudge filters append progress lines to, in upstream's format.
 - Downloads ask for gzip-compressed responses, as upstream does. Set
   `lfs.transfer.httpDownloadEncoding`, or
-  `lfs.transfer.<url>.httpDownloadEncoding`, to `zstd` to ask for zstd
-  instead. Batch API requests also accept gzip.
+  `lfs.transfer.<url>.httpDownloadEncoding`, to `zstd` to ask for zstd instead.
+  Batch API requests also accept gzip.
 - `lfs.remote.autodetect` downloads objects for a checkout from the remote
   whose branch contains the commit being checked out, and
-  `lfs.remote.searchall` tries every remote when a download fails. They
-  help when commits come from more than one remote, such as a fork.
+  `lfs.remote.searchall` tries every remote when a download fails. They help
+  when commits come from more than one remote, such as a fork.
 - Custom transfer adapters, set up with `lfs.customtransfer.<name>.path`,
-  `args`, `concurrent`, and `direction`. They're offered to the server in
-  each batch request, and used when the server picks one.
-  `lfs.basictransfersonly` offers only `basic`.
-- Remotes with a `file://` URL or a local path work for fetching and
-  pushing LFS objects, through the built-in `lfs-standalone-file` adapter
-  and the new `git lfs standalone-file` command.
-- `lfs.standaloneTransferAgent` and `lfs.<url>.standaloneTransferAgent`
-  name a custom adapter that moves objects without an LFS server. No batch
-  request or lock check is sent.
-- `git lfs ls-files` takes `--include` and `--exclude` patterns, and a
-  second ref: `git lfs ls-files <a> <b>` lists the LFS files changed in the
-  commits after `<a>` up to `<b>`. Its usage errors now go to standard
-  error and exit 2, as in upstream.
-- `git lfs dedup` replaces LFS files in the working tree with
-  copy-on-write clones of their stored objects, on file systems that
-  support it, such as Btrfs, XFS, APFS, and ReFS. `--test` only checks for
-  support.
-- `git lfs completion bash|fish|zsh` prints a shell completion script for
-  `git lfs` and `git-lfs`. It completes commands, options, and the values
-  some options take. Scripts installed from upstream Git LFS work too.
+  `args`, `concurrent`, and `direction`. They're offered to the server in each
+  batch request, and used when the server picks one.  `lfs.basictransfersonly`
+  offers only `basic`.
+- Remotes with a `file://` URL or a local path work for fetching and pushing
+  LFS objects, through the built-in `lfs-standalone-file` adapter and the new
+  `git lfs standalone-file` command.
+- `lfs.standaloneTransferAgent` and `lfs.<url>.standaloneTransferAgent` name a
+  custom adapter that moves objects without an LFS server. No batch request or
+  lock check is sent.
+- `git lfs ls-files` takes `--include` and `--exclude` patterns, and a second
+  ref: `git lfs ls-files <a> <b>` lists the LFS files changed in the commits
+  after `<a>` up to `<b>`. Its usage errors now go to standard error and exit
+  2, as in upstream.
+- `git lfs dedup` replaces LFS files in the working tree with copy-on-write
+  clones of their stored objects, on file systems that support it, such as
+  Btrfs, XFS, APFS, and ReFS. `--test` only checks for support.
+- `git lfs completion bash|fish|zsh` prints a shell completion script for `git
+  lfs` and `git-lfs`. It completes commands, options, and the values some
+  options take. Scripts installed from upstream Git LFS work too.
 - Pushes use `lfs.pushurl`, `remote.<name>.lfspushurl`, and
   `remote.<name>.pushurl` when set, and `url.<base>.pushInsteadOf` aliases.
 - The lock commands, and lock verification on push, use the push remote
@@ -323,111 +320,107 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `remote.pushDefault`) and its push URL, like upstream.
 - `core.sshCommand` is read when neither `GIT_SSH_COMMAND` nor `GIT_SSH` is
   set.
-- `lfs.transfer.maxRetryTime` limits how long a `Retry-After` delay is
-  waited for, 300 seconds by default. A server asking for longer fails the
-  transfer instead.
-- When an SSH server has no `git-lfs-authenticate`, requests go to the
-  HTTPS endpoint guessed from the SSH URL, as the server discovery spec
-  says, instead of failing.
-- `lfs.transfer.maxRetries` and `lfs.transfer.maxRetryDelay` set the number
-  of retries and the longest delay between them. The defaults are
-  upstream's: 8 retries, with a delay starting at 250 milliseconds and
-  doubling up to 10 seconds. It used to start at 100 milliseconds and go up
-  to 30 seconds.
+- `lfs.transfer.maxRetryTime` limits how long a `Retry-After` delay is waited
+  for, 300 seconds by default. A server asking for longer fails the transfer
+  instead.
+- When an SSH server has no `git-lfs-authenticate`, requests go to the HTTPS
+  endpoint guessed from the SSH URL, as the server discovery spec says, instead
+  of failing.
+- `lfs.transfer.maxRetries` and `lfs.transfer.maxRetryDelay` set the number of
+  retries and the longest delay between them. The defaults are upstream's: 8
+  retries, with a delay starting at 250 milliseconds and doubling up to 10
+  seconds. It used to start at 100 milliseconds and go up to 30 seconds.
 
 ### Changed
 
-- `git lfs migrate import` and `export` ask before overwriting
-  uncommitted changes, like upstream, instead of refusing. `--yes` (now
-  also `-y`) skips the question, and `export` now honors it too.
+- `git lfs migrate import` and `export` ask before overwriting uncommitted
+  changes, like upstream, instead of refusing. `--yes` (now also `-y`) skips
+  the question, and `export` now honors it too.
 - A failed object is reported as `[<oid>] <error>`, like upstream.
 - `GIT_TRACE` output has upstream's `HTTP: <method> <url>` line for each
   request and `HTTP: <status>` line for each response.
 - `exec:` lines in `GIT_TRACE` output quote each argument, like upstream, so
   they show exactly what was run.
 - `GIT_SSH_COMMAND` and `core.sshCommand` run with `sh -c`, like Git and
-  upstream, so they can hold quoted arguments. `GIT_SSH` is run as one
-  path, so it can contain spaces. Both were split on whitespace before.
+  upstream, so they can hold quoted arguments. `GIT_SSH` is run as one path, so
+  it can contain spaces. Both were split on whitespace before.
 - The path of an `ssh://` URL is percent-decoded, like upstream, so
   `ssh://host/my%20repo` refers to `/my repo`.
-- Error messages match upstream's wording: a corrupt download says how
-  many bytes were written, a batch response that isn't valid JSON says
-  "Unable to parse HTTP response for POST <url>", and failed `fetch` and
-  `pull` runs name the endpoint, as in "Failed to fetch some objects from
-  '<url>'".
-- A failed smudge download prints upstream's "Error downloading object"
-  line with the cause. The `smudge` command then writes the pointer and
-  exits 2, like upstream, and with `lfs.skipDownloadErrors` it exits 0.
-  Under `git checkout` and `git pull`, Git only reported "smudge filter lfs
-  failed" before.
+- Error messages match upstream's wording: a corrupt download says how many
+  bytes were written, a batch response that isn't valid JSON says "Unable to
+  parse HTTP response for POST <url>", and failed `fetch` and `pull` runs name
+  the endpoint, as in "Failed to fetch some objects from '<url>'".
+- A failed smudge download prints upstream's "Error downloading object" line
+  with the cause. The `smudge` command then writes the pointer and exits 2,
+  like upstream, and with `lfs.skipDownloadErrors` it exits 0.  Under `git
+  checkout` and `git pull`, Git only reported "smudge filter lfs failed"
+  before.
 - `GIT_TRACE` output has upstream's `tq: starting transfer adapter` line.
 - A batch request that fails to connect is sent again at once, up to
-  `lfs.transfer.maxRetries` times, like upstream, instead of being retried
-  with backoff. Over SSH this no longer runs `git-lfs-authenticate` again
-  for each attempt.
+  `lfs.transfer.maxRetries` times, like upstream, instead of being retried with
+  backoff. Over SSH this no longer runs `git-lfs-authenticate` again for each
+  attempt.
 
 ### Fixed
 
-- Uploads, downloads, and verify requests that get a 401 are sent again
-  with credentials, as upstream does. They come from the LFS or remote URL
-  when it's on the same host, or else from the credential helpers.
-  `lfs.<url>.access` is then set to `basic` for the storage URL, so later
-  runs send credentials up front.
-- With `GIT_LFS_FORCE_PROGRESS`, transfers print their meter's starting
-  line too, and `git lfs fetch` prints its line when the batch request
-  fails, as upstream does.
+- Uploads, downloads, and verify requests that get a 401 are sent again with
+  credentials, as upstream does. They come from the LFS or remote URL when it's
+  on the same host, or else from the credential helpers.  `lfs.<url>.access` is
+  then set to `basic` for the storage URL, so later runs send credentials up
+  front.
+- With `GIT_LFS_FORCE_PROGRESS`, transfers print their meter's starting line
+  too, and `git lfs fetch` prints its line when the batch request fails, as
+  upstream does.
 - `git lfs fsck` checks the objects in the ref's tree, not in its whole
-  history, as in upstream. `git lfs fsck a..b` still checks the commits in
-  the range.
-- Pushing to a local path fails when an object is missing locally, and
-  respects `--dry-run`, as for other remotes.
+  history, as in upstream. `git lfs fsck a..b` still checks the commits in the
+  range.
+- Pushing to a local path fails when an object is missing locally, and respects
+  `--dry-run`, as for other remotes.
 - `git lfs ls-files` no longer lists empty files, as in upstream.
-- `git lfs track` prints `Touching` lines only with `--verbose` or
-  `--dry-run`, as upstream does.
-- `git lfs track` and `untrack` pick the line ending for `.gitattributes`
-  like upstream: the file's own, if it already has `filter` or `lockable`
-  lines, then CRLF if `core.autocrlf` is true, then the platform's. On
-  Windows, that's now CRLF by default.
+- `git lfs track` prints `Touching` lines only with `--verbose` or `--dry-run`,
+  as upstream does.
+- `git lfs track` and `untrack` pick the line ending for `.gitattributes` like
+  upstream: the file's own, if it already has `filter` or `lockable` lines,
+  then CRLF if `core.autocrlf` is true, then the platform's. On Windows, that's
+  now CRLF by default.
 - `git lfs migrate import` and `export` handle the same file content at two
-  paths when only one of them matches `--include` and `--exclude`. Before,
-  the first path decided for both. With `--above`, each path gets its own
+  paths when only one of them matches `--include` and `--exclude`. Before, the
+  first path decided for both. With `--above`, each path gets its own
   `.gitattributes` line.
 - `git lfs env` warns when an `lfs.*` setting is set more than once with
   different values, as upstream does.
-- With `http.cookieFile` set to an empty file, cookies that the server sets
-  are kept and sent back, as upstream does. Before, they were dropped.
-- An `href` from `git-lfs-authenticate` containing a control character,
-  such as a newline, is rejected like upstream. It used to be silently
-  stripped.
+- With `http.cookieFile` set to an empty file, cookies that the server sets are
+  kept and sent back, as upstream does. Before, they were dropped.
+- An `href` from `git-lfs-authenticate` containing a control character, such as
+  a newline, is rejected like upstream. It used to be silently stripped.
 - `push` prints its progress line even when the whole upload fails, and the
-  percentage in progress lines is padded to three characters, like
-  upstream.
-- `GIT_CURL_VERBOSE` output no longer shows a `Content-Length` for uploads
-  the server asked to be chunked. None was sent.
-- A push over pure SSH uses one SSH session for lock verification and
-  uploads, like upstream, instead of opening a second one.
+  percentage in progress lines is padded to three characters, like upstream.
+- `GIT_CURL_VERBOSE` output no longer shows a `Content-Length` for uploads the
+  server asked to be chunked. None was sent.
+- A push over pure SSH uses one SSH session for lock verification and uploads,
+  like upstream, instead of opening a second one.
 
 ## [0.8.0] - 2026-11-21
 
 ### Security
 
-- With `http.sslCAInfo` set, the server must prove it holds the private key
-  of the certificate in that file. Before, any server presenting a copy of
-  the certificate was accepted.
+- With `http.sslCAInfo` set, the server must prove it holds the private key of
+  the certificate in that file. Before, any server presenting a copy of the
+  certificate was accepted.
 - SSH remotes quote the repository path for the server's shell, as upstream
   does. Before, a path containing shell syntax, which a cloned repository's
   `.lfsconfig` can set through `lfs.url`, could run commands on the server.
-- When an upload is redirected to another host, the upload's credentials are
-  no longer sent there, and redirects from HTTPS to HTTP are refused, as in
+- When an upload is redirected to another host, the upload's credentials are no
+  longer sent there, and redirects from HTTPS to HTTP are refused, as in
   upstream.
 - `http.<url>.extraHeader` values are only sent to URLs they match. Before,
   headers scoped to the LFS server were also sent to the storage hosts that
   uploads and downloads go to.
 - An `http.sslVerify` value that isn't a boolean, such as a typo, no longer
-  turns off certificate verification. A warning names the value. Upstream
-  turns verification off in this case.
-- Passwords in remote URLs no longer appear in error messages or in
-  `git lfs env`.
+  turns off certificate verification. A warning names the value. Upstream turns
+  verification off in this case.
+- Passwords in remote URLs no longer appear in error messages or in `git lfs
+  env`.
 - `GIT_CURL_VERBOSE` output masks Basic credentials in all headers, including
   those from `http.extraHeader` and transfer actions, as upstream does. Set
   `LFS_DEBUG_HTTP` to show them.
@@ -469,25 +462,25 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 - `git lfs migrate import` no longer converts `.gitattributes` files in
   subdirectories into LFS pointers.
-- `git lfs migrate --everything` no longer rewrites the stash or notes,
-  bisect, and replace refs, matching upstream.
+- `git lfs migrate --everything` no longer rewrites the stash or notes, bisect,
+  and replace refs, matching upstream.
 - `git lfs migrate import` keeps non-ASCII file names. Before, a file like
   `café.bin` was renamed to `caf\303\251.bin` in the rewritten history.
 - `git lfs migrate import --fixup` and `--no-rewrite` refuse to run with
   uncommitted changes unless `--yes` is given, like the other modes and
   upstream. `--fixup` used to discard them.
 - Hooks go where Git runs them when `core.hooksPath` is set in the global or
-  system config. Before, they went to `.git/hooks`, so the pre-push hook
-  never ran and pushes left LFS objects behind. A relative `core.hooksPath`
-  in a bare repository is resolved inside the repository, as Git does.
+  system config. Before, they went to `.git/hooks`, so the pre-push hook never
+  ran and pushes left LFS objects behind. A relative `core.hooksPath` in a bare
+  repository is resolved inside the repository, as Git does.
 - `git lfs prune` refuses to run when a worktree is on a branch with no
   commits. Before, `--force` deleted the objects of staged files.
 - `git lfs prune` no longer applies `lfs.fetchinclude`, which made it delete
   objects that the current checkout needs. As in upstream, only
   `lfs.fetchexclude` affects what it keeps.
 - `git lfs prune --verify-remote` checks the remote set by
-  `lfs.pruneremotetocheck`, as its documentation says, instead of the
-  default remote.
+  `lfs.pruneremotetocheck`, as its documentation says, instead of the default
+  remote.
 - `git lfs prune` no longer tries to delete the null device when the store
   holds a file named after the empty object.
 - `git lfs fetch` with refs lists objects in the same order on every run.
@@ -761,7 +754,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...HEAD
+[0.12.1]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.0...v0.12.1
 [0.12.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.11.0...v0.12.0
 [0.11.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.10.0...v0.11.0
 [0.10.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.9.0...v0.10.0

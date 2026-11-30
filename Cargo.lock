@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "aes",
  "base64",
@@ -698,7 +698,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-api"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "base64",
  "flate2",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-creds"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-filter"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "git-lfs-git",
  "git-lfs-pointer",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-git"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "bstr",
  "git-lfs-pointer",
@@ -751,14 +751,14 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-pointer"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "git-lfs-store"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "git-lfs-pointer",
  "libc",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-transfer"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "flate2",
  "futures",
