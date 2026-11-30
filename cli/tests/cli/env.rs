@@ -4,8 +4,8 @@
 //! order, without blank lines or `GIT_EXEC_PATH`. The `GIT_*` lines come
 //! from running `env` with the same environment, as the shell tests do.
 //!
-//! "env with multiple ssh remotes" sets `GIT_SSH` to `lfs-ssh-echo`, as
-//! the shell suites do, but never runs it.
+//! "env with multiple ssh remotes" shows the `GIT_SSH` every test runs
+//! with, `lfs-ssh-echo`, but never runs it.
 
 use std::path::{Path, PathBuf};
 
@@ -455,12 +455,7 @@ fn env_with_multiple_ssh_remotes() {
     ])
     .ok();
 
-    let run = repo
-        .lfs_command()
-        .args(["env"])
-        .env("GIT_SSH", "lfs-ssh-echo")
-        .run()
-        .ok();
+    let run = repo.lfs(["env"]).ok();
 
     let stdout = run.stdout();
     let mut actual: Vec<&str> = stdout

@@ -1,9 +1,4 @@
 //! `t-locks.sh`.
-//!
-//! The two SSH tests, "list a single lock (SSH; git-lfs-authenticate)" and
-//! "list a single lock (SSH; git-lfs-transfer)", aren't ported yet: they
-//! need the shell suites' `lfs-ssh-echo`, and the second scutiger's
-//! `git-lfs-transfer`, which come with the SSH suites.
 
 use crate::harness::{Repo, Run, Test};
 
@@ -134,6 +129,70 @@ fn list_a_single_lock_with_invalid_default_push_remote_in_lfsconfig() {
         .lacks("locksunsupported")
         .lacks("404 Not Found");
     assert_lines(&run, 1);
+}
+
+/// `git lfs locks --path f.dat` with `GIT_TRACE`, and with `lfs.<url>.
+/// sshtransfer` set to `ssh_transfer`, if any.
+fn traced_locks(repo: &Repo, url: &str, ssh_transfer: Option<&str>) -> Run {
+    let config = ssh_transfer.map(|value| format!("lfs.{url}.sshtransfer={value}"));
+    let mut command = repo.command("git").env("GIT_TRACE", "1");
+    if let Some(config) = &config {
+        command = command.args(["-c", config]);
+    }
+    command.args(["lfs", "locks", "--path", "f.dat"]).run()
+}
+
+/// Without a `git-lfs-transfer` on the server, an SSH URL gets its HTTP
+/// endpoint from `git-lfs-authenticate`.
+#[test]
+fn list_a_single_lock_ssh_git_lfs_authenticate() {
+    let t = Test::new();
+    let name = "locks-list-ssh";
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    let url = t.remote_url(name).replace("http://", "ssh://git@");
+    repo.git(["config", "lfs.url", &url]).ok();
+    lock(&t, &repo, name, "f.dat");
+
+    let authenticate = format!("git-lfs-authenticate /{name} download");
+    for ssh_transfer in [None, Some("never")] {
+        let run = traced_locks(&repo, &url, ssh_transfer).ok();
+        assert_lines(&run, 1);
+        let stdout = run.stdout();
+        assert!(stdout.contains("f.dat"), "{run}");
+        assert!(stdout.contains("Git LFS Tests"), "{run}");
+        let execs = run.lines_with(&["lfs-ssh-echo", &authenticate]);
+        assert!(!execs.is_empty(), "{run}");
+        if ssh_transfer.is_some() {
+            assert!(run.stderr().contains("skipping pure SSH protocol"), "{run}");
+        }
+    }
+
+    let run = traced_locks(&repo, &url, Some("always")).fails();
+    let disabled = "git-lfs-authenticate has been disabled by request";
+    assert!(run.stderr().contains(disabled), "{run}");
+}
+
+#[test]
+fn list_a_single_lock_ssh_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "locks-list-ssh-pure";
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    let url = t.ssh_remote(name);
+    repo.git(["config", "lfs.url", &url]).ok();
+    let run = repo.lfs(["lock", "--json", "f.dat"]).ok();
+    t.assert_lock_ssh(name, &run, "f.dat");
+
+    let repo_dir = format!("{name}.git");
+    for ssh_transfer in [None, Some("always"), Some("negotiate")] {
+        let run = traced_locks(&repo, &url, ssh_transfer).ok();
+        assert_lines(&run, 1);
+        assert!(run.stdout().contains("f.dat"), "{run}");
+        let execs = run.lines_with(&["lfs-ssh-echo", "git-lfs-transfer ", &repo_dir, " download"]);
+        assert!(!execs.is_empty(), "{run}");
+    }
 }
 
 #[test]

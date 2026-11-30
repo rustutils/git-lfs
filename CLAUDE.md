@@ -79,6 +79,9 @@ new one.
   `harness.rs`. When porting, check the test fails if the behavior breaks.
   `LFSTEST_GIT_LFS=<path>` runs them against another `git-lfs`, such as
   one built from upstream's checkout, to check the tests themselves.
+  The pure SSH tests use our own `git-lfs-transfer` from `tests/cmd`.
+  `LFSTEST_GIT_LFS_TRANSFER=<path>` swaps in another, such as scutiger's
+  in `tests/scutiger/bin`, to check the tests and our helper against it.
 
 ## Writing
 

@@ -1,8 +1,4 @@
 //! `t-unlock.sh`.
-//!
-//! "unlock with git-lfs-transfer" isn't ported yet: it needs the shell
-//! suites' `lfs-ssh-echo` and scutiger's `git-lfs-transfer`, which come
-//! with the SSH suites.
 
 use crate::harness::{Repo, Test};
 
@@ -450,4 +446,19 @@ fn unlocking_a_lock_while_untracked() {
     repo.git(["commit", "-m", "Added untracked"]).ok();
     repo.lfs(["unlock", "untracked.dat"]).ok();
     t.refute_server_lock(name, &id);
+}
+
+#[test]
+fn unlock_with_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "unlock-git-lfs-transfer";
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    repo.git(["config", "lfs.url", &t.ssh_remote(name)]).ok();
+
+    let run = repo.lfs(["lock", "--json", "f.dat"]).ok();
+    let id = t.assert_lock_ssh(name, &run, "f.dat");
+    repo.lfs(["unlock", "--id", &id]).ok();
+    t.refute_server_lock_ssh(name, &id);
 }

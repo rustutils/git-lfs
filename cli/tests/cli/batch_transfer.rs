@@ -1,0 +1,258 @@
+//! `t-batch-transfer.sh`.
+
+use crate::harness::{Repo, Run, Test, oid};
+
+/// The default of `lfs.concurrentTransfers`.
+const CONCURRENT_TRANSFERS: usize = 8;
+
+#[test]
+fn batch_transfer() {
+    let t = Test::new();
+    let name = "t-batch-transferCAPITALLETTERS";
+    t.remote(name);
+    let clone = t.clone(name, "clone");
+    let repo = t.clone(name, "repo");
+
+    repo.lfs(["track", "*.dat"]).ok().has("Tracking \"*.dat\"");
+    repo.write("a.dat", "a");
+    repo.git(["add", "a.dat", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "add a.dat"])
+        .ok()
+        .has("main (root-commit)")
+        .has("2 files changed")
+        .has("create mode 100644 a.dat")
+        .has("create mode 100644 .gitattributes");
+    assert_eq!(repo.read("a.dat"), "a");
+    repo.assert_pointer("main", "a.dat", &oid("a"), 1);
+    t.assert_server_objects(name, &[], &[&oid("a")]);
+
+    repo.git(["push", "origin", "main"])
+        .ok()
+        .has("Uploading LFS objects: 100% (1/1), 1 B")
+        .has("main -> main");
+    t.assert_server_objects(name, &[&oid("a")], &[]);
+
+    clone.git(["pull", "origin", "main"]).ok();
+    assert_eq!(clone.read("a.dat"), "a");
+    clone.assert_pointer("main", "a.dat", &oid("a"), 1);
+}
+
+#[test]
+fn batch_transfers_occur_in_reverse_order_by_size() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("batch-order-test");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo.write("small.dat", "small");
+    repo.write("bigger.dat", "bigger");
+    repo.git(["add", "small.dat", "bigger.dat"]).ok();
+    repo.git(["commit", "-m", "add small and large objects"])
+        .ok();
+
+    let run = repo
+        .command("git")
+        .args(["push", "origin", "main"])
+        .env("GIT_CURL_VERBOSE", "1")
+        .merged()
+        .run();
+    let output = run.output();
+    let batch = output
+        .lines()
+        .find(|l| l.contains(r#"{"operation":"upload""#))
+        .unwrap_or_else(|| panic!("no batch request\n{run}"));
+    let small = batch.find(&oid("small")).expect("small.dat in the batch");
+    let bigger = batch.find(&oid("bigger")).expect("bigger.dat in the batch");
+    assert!(bigger < small, "{batch}");
+}
+
+/// Commit `good.dat` and `special.dat`, whose contents the server gives a
+/// special batch reply for, and push.
+fn push_special(t: &Test, name: &str, contents: &str) -> Run {
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("good.dat", "hi");
+    repo.write("special.dat", contents);
+    repo.git(["add", ".gitattributes", "good.dat", "special.dat"])
+        .ok();
+    repo.git(["commit", "-m", "hi"]).ok();
+    repo.command("git")
+        .args(["push", "origin", "main"])
+        .merged()
+        .run()
+}
+
+#[test]
+fn batch_transfers_succeed_with_an_empty_hash_algorithm() {
+    let t = Test::new();
+    let (name, contents) = ("batch-test-empty-algo", "batch-hash-algo-empty");
+    push_special(&t, name, contents).ok();
+    t.assert_server_objects(name, &[&oid(contents)], &[]);
+}
+
+#[test]
+fn batch_transfers_fail_with_an_unknown_hash_algorithm() {
+    let t = Test::new();
+    let (name, contents) = ("batch-test-invalid-algo", "batch-hash-algo-invalid");
+    push_special(&t, name, contents).has("unsupported hash algorithm");
+    t.assert_server_objects(name, &[], &[&oid(contents)]);
+}
+
+/// Commit `files` to a clone of the new remote `name`, each tracked and
+/// with its own name as its contents.
+fn commit_files<'a>(t: &'a Test, name: &str, files: &[&str]) -> Repo<'a> {
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    for file in files {
+        repo.write(file, file);
+    }
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.command("git").args(["add"]).args(files).run().ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo
+}
+
+#[test]
+fn batch_transfers_with_ssh_endpoint_git_lfs_authenticate() {
+    let t = Test::new();
+    let name = "batch-ssh";
+    let repo = t.remote_and_clone(name);
+    let url = t.remote_url(name).replace("http://", "ssh://git@");
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("test.dat", "test");
+    repo.git(["add", ".gitattributes", "test.dat"]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+
+    let run = traced(&repo, &["push", "origin", "main"]);
+    let command = format!("git-lfs-authenticate /{name} upload");
+    let execs = run.lines_with(&["exec: lfs-ssh-echo", &command]);
+    assert_eq!(execs.len(), 1, "{run}");
+    t.assert_server_objects(name, &[&oid("test")], &[]);
+}
+
+/// Run `git` with `args` and `GIT_TRACE`, and check it succeeds.
+fn traced(repo: &Repo<'_>, args: &[&str]) -> Run {
+    repo.command("git")
+        .args(args)
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok()
+}
+
+/// Check the SSH connections `run` made to transfer `objects` objects in
+/// `direction` with at most `concurrency` workers: one control master,
+/// and the rest sharing its connection.
+#[track_caller]
+fn assert_ssh_transfer_sessions(
+    run: &Run,
+    name: &str,
+    direction: &str,
+    objects: usize,
+    concurrency: usize,
+) {
+    let most = objects.min(concurrency);
+    let repo = format!("{name}.git");
+    let direction = format!(" {direction}");
+    let execs = run.lines_with(&["exec: lfs-ssh-echo", "git-lfs-transfer ", &repo, &direction]);
+    let with = |option: &str| execs.iter().filter(|l| l.contains(option)).count();
+    assert_eq!(with("-oControlMaster=yes"), 1, "{run}");
+    assert!(with("-oControlMaster=no") < most, "{run}");
+    for message in [
+        "spawning pure SSH connection",
+        "pure SSH connection successful",
+        "terminating pure SSH connection",
+    ] {
+        let count = run.count(message);
+        assert!((1..=most).contains(&count), "{count} of {message:?}\n{run}");
+    }
+}
+
+/// Push the files of `repo` to the remote `name` over pure SSH, then clone
+/// it over SSH, checking the connections of each.
+fn push_and_clone_over_ssh(t: &Test, repo: &Repo<'_>, name: &str, files: &[&str], workers: usize) {
+    let url = t.ssh_remote(name);
+    repo.git(["config", "lfs.url", &url]).ok();
+    // Windows doesn't share SSH connections by default.
+    t.git_config_global("lfs.ssh.autoMultiplex", "true");
+
+    let run = traced(repo, &["push", "origin", "main"]);
+    assert_ssh_transfer_sessions(&run, name, "upload", files.len(), workers);
+    for file in files {
+        t.assert_remote_object(name, &oid(file), file.len() as u64);
+    }
+
+    let dir = format!("{name}-2");
+    let run = t
+        .command(t.dir(), "git")
+        .args(["clone", &url, &dir])
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok();
+    assert_ssh_transfer_sessions(&run, name, "download", files.len(), workers);
+    t.repo(&dir).lfs(["fsck"]).ok();
+}
+
+#[test]
+fn batch_transfers_with_ssh_endpoint_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "batch-ssh-transfer";
+    let files = ["test.dat"];
+    let repo = commit_files(&t, name, &files);
+    push_and_clone_over_ssh(&t, &repo, name, &files, CONCURRENT_TRANSFERS);
+}
+
+#[test]
+fn batch_transfers_with_ssh_endpoint_and_multiple_objects_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "batch-ssh-transfer-multiple";
+    let files = ["test1.dat", "test2.dat", "test3.dat"];
+    let repo = commit_files(&t, name, &files);
+    push_and_clone_over_ssh(&t, &repo, name, &files, CONCURRENT_TRANSFERS);
+}
+
+#[test]
+fn batch_transfers_with_ssh_endpoint_and_multiple_objects_exceeding_workers_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "batch-ssh-transfer-multiple-exceeding-workers";
+    let files = ["test1.dat", "test2.dat", "test3.dat"];
+    let repo = commit_files(&t, name, &files);
+    t.git_config_global("lfs.concurrentTransfers", "2");
+    push_and_clone_over_ssh(&t, &repo, name, &files, 2);
+}
+
+#[test]
+fn batch_transfers_with_ssh_endpoint_and_multiple_branches_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "batch-ssh-transfer-multiple-branches";
+    let repo = commit_files(&t, name, &["test1.dat"]);
+    repo.git(["checkout", "-b", "second", "main"]).ok();
+    repo.write("test2.dat", "test2.dat");
+    repo.git(["add", "test2.dat"]).ok();
+    repo.git(["commit", "-m", "second"]).ok();
+    repo.git(["config", "lfs.url", &t.ssh_remote(name)]).ok();
+    t.git_config_global("lfs.ssh.autoMultiplex", "true");
+
+    let run = traced(&repo, &["push", "--all", "origin"]);
+    assert_ssh_transfer_sessions(&run, name, "upload", 2, CONCURRENT_TRANSFERS);
+    for file in ["test1.dat", "test2.dat"] {
+        t.assert_remote_object(name, &oid(file), file.len() as u64);
+    }
+
+    repo.remove_local_objects();
+    let run = repo
+        .lfs_command()
+        .args(["fetch", "--all"])
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok();
+    assert_ssh_transfer_sessions(&run, name, "download", 2, CONCURRENT_TRANSFERS);
+    repo.lfs(["fsck"]).ok();
+}

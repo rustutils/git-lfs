@@ -3,11 +3,10 @@
 //! The shell suite skips itself with Git older than 2.11, which lacks the
 //! filter protocol. These assume a newer Git.
 //!
-//! "git archive does not invoke SSH" needs the pure SSH setup, and is left
-//! for the SSH suites. "ignore file size on disk when cleaning" puts
-//! upstream's `lfstest-badlocalfile` between Git and the filter, to empty
-//! the file while Git sends it. Here the test talks to the filter itself,
-//! with the file already empty.
+//! "ignore file size on disk when cleaning" puts upstream's
+//! `lfstest-badlocalfile` between Git and the filter, to empty the file
+//! while Git sends it. Here the test talks to the filter itself, with the
+//! file already empty.
 
 use crate::harness::{Repo, Test, oid, pointer};
 
@@ -282,6 +281,45 @@ fn pkts(mut stream: &[u8]) -> Vec<Option<Vec<u8>>> {
         }
     }
     out
+}
+
+/// `git archive` runs the filter on files that are already downloaded, so
+/// it has no reason to connect to the server.
+#[test]
+fn filter_process_git_archive_does_not_invoke_ssh() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "filter-process-archive";
+    let repo = t.remote_and_clone(name);
+    let url = t.ssh_remote(name);
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("test.dat", "test");
+    repo.git(["add", ".gitattributes", "test.dat"]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo.git(["push", "origin", "main"]).ok();
+
+    let dir = format!("{name}-2");
+    let run = t
+        .command(t.dir(), "git")
+        .args(["clone", &url, &dir])
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok();
+    let repo_dir = format!("{name}.git");
+    let execs = run.lines_with(&["lfs-ssh-echo", "git-lfs-transfer ", &repo_dir, " download"]);
+    assert!(!execs.is_empty(), "{run}");
+
+    t.repo(&dir)
+        .command("git")
+        .args(["archive", "-o", "foo.tar", "HEAD"])
+        .env("GIT_TRACE", "1")
+        .env("GIT_TRACE_PACKET", "1")
+        .merged()
+        .run()
+        .ok()
+        .lacks("pure SSH");
 }
 
 /// The file on disk is smaller than what Git sends, and smaller than a

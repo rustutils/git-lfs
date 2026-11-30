@@ -7,6 +7,10 @@
 //! `git lfs` in. Each command runs with only the environment set here, so
 //! the developer's config doesn't leak in.
 //!
+//! As in the shell suites, `lfs-ssh-echo` stands in for `ssh`, so SSH URLs
+//! work without a server. [`Test::pure_ssh`] gives it a `git-lfs-transfer`
+//! to run.
+//!
 //! Tests only reach `git-lfs` through its command line, as the shell suites
 //! do. They can also look at the server's state, which the shell suites
 //! can't.
@@ -195,6 +199,122 @@ impl Test {
         format!("{}.git/info/lfs", self.remote_url(name))
     }
 
+    /// The directory of the remote repository `name`.
+    pub fn remote_dir(&self, name: &str) -> PathBuf {
+        let remote = self.root.path().join("remote").canonicalize().unwrap();
+        remote.join(format!("{name}.git"))
+    }
+
+    /// The SSH URL of the remote repository `name`, like the shell suites'
+    /// `ssh_remote`. `lfs-ssh-echo` stands in for `ssh`, and runs the
+    /// remote command on the repository's directory.
+    pub fn ssh_remote(&self, name: &str) -> String {
+        format!("ssh://git@127.0.0.1{}", self.remote_dir(name).display())
+    }
+
+    fn pure_ssh_dir(&self) -> PathBuf {
+        self.root.path().join("pure-ssh")
+    }
+
+    /// Put a `git-lfs-transfer` on `PATH`, for the pure SSH protocol, like
+    /// the shell suites' `setup_pure_ssh`. Without this there is none, so
+    /// SSH remotes fall back to `git-lfs-authenticate`.
+    ///
+    /// It's our `lfstest-git-lfs-transfer`, or the one in
+    /// `LFSTEST_GIT_LFS_TRANSFER`, such as scutiger's, to check the tests
+    /// and our helper against it.
+    pub fn pure_ssh(&self) {
+        let program = std::env::var_os("LFSTEST_GIT_LFS_TRANSFER")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| helper_dir().join("lfstest-git-lfs-transfer"));
+        let dir = self.pure_ssh_dir();
+        std::fs::create_dir(&dir).unwrap();
+        std::os::unix::fs::symlink(program, dir.join("git-lfs-transfer")).unwrap();
+    }
+
+    /// Check that the remote repository `name` has the object `oid` with
+    /// `size` bytes in its own storage, where `git-lfs-transfer` puts it,
+    /// like the shell suites' `assert_remote_object`.
+    #[track_caller]
+    pub fn assert_remote_object(&self, name: &str, oid: &str, size: u64) {
+        let path = self.remote_object_path(name, oid);
+        let stored = std::fs::metadata(&path).map(|m| m.len()).ok();
+        assert_eq!(stored, Some(size), "{}", path.display());
+    }
+
+    /// Check that the remote repository `name` lacks the object `oid` in
+    /// its own storage.
+    #[track_caller]
+    pub fn refute_remote_object(&self, name: &str, oid: &str) {
+        let path = self.remote_object_path(name, oid);
+        assert!(!path.exists(), "{}", path.display());
+    }
+
+    fn remote_object_path(&self, name: &str, oid: &str) -> PathBuf {
+        self.remote_dir(name)
+            .join("lfs/objects")
+            .join(&oid[..2])
+            .join(&oid[2..4])
+            .join(oid)
+    }
+
+    /// The reply of `git-lfs-transfer` to `list-lock` for the remote
+    /// repository `name`, like the shell suites' `check_server_lock_ssh`.
+    #[track_caller]
+    fn list_locks_ssh(&self, name: &str) -> String {
+        let pkt = |text: &str| format!("{:04x}{text}\n", text.len() + 5);
+        let input = [
+            pkt("version 1").as_str(),
+            "0000",
+            pkt("list-lock").as_str(),
+            "0000",
+            pkt("quit").as_str(),
+            "0000",
+        ]
+        .concat();
+        let command = format!(
+            "git-lfs-transfer '{}' download",
+            self.remote_dir(name).display()
+        );
+        let run = self
+            .command(self.dir(), "lfs-ssh-echo")
+            .args(["git@127.0.0.1", &command])
+            .stdin(input)
+            .merged()
+            .run()
+            .ok();
+        // One for each of the three commands.
+        assert_eq!(run.count("status 200"), 3, "{run}");
+        run.output()
+    }
+
+    /// Check that `run`, a `git lfs lock --json`, locked `path`, and that
+    /// `git-lfs-transfer` reports the lock for the remote repository
+    /// `name`. Returns the lock's ID.
+    #[track_caller]
+    pub fn assert_lock_ssh(&self, name: &str, run: &Run, path: &str) -> String {
+        let id = lock_id(&run.stdout(), path).unwrap_or_else(|| panic!("no lock on {path}\n{run}"));
+        self.assert_server_lock_ssh(name, &id);
+        id
+    }
+
+    /// Check that the remote repository `name` has the lock `id`, as
+    /// `git-lfs-transfer` reports it.
+    #[track_caller]
+    pub fn assert_server_lock_ssh(&self, name: &str, id: &str) {
+        let locks = self.list_locks_ssh(name);
+        assert!(locks.contains(id), "no lock {id} in\n{locks}");
+    }
+
+    /// Check that the remote repository `name` doesn't have the lock `id`,
+    /// as `git-lfs-transfer` reports it.
+    #[track_caller]
+    pub fn refute_server_lock_ssh(&self, name: &str, id: &str) {
+        let locks = self.list_locks_ssh(name);
+        assert!(!locks.contains(id), "lock {id} in\n{locks}");
+    }
+
     /// Create an empty bare repository `name` on the server, like the shell
     /// suites' `setup_remote_repo`.
     pub fn remote(&self, name: &str) {
@@ -302,8 +422,9 @@ impl Test {
         let git_lfs = git_lfs();
         let bin_dir = git_lfs.parent().unwrap();
         let path = std::env::var_os("PATH").unwrap_or_default();
+        // The pure SSH directory only exists after `pure_ssh`.
         let path = std::env::join_paths(
-            [bin_dir, helper_dir()]
+            [&self.pure_ssh_dir(), bin_dir, helper_dir()]
                 .into_iter()
                 .map(Path::to_owned)
                 .chain(std::env::split_paths(&path)),
@@ -323,6 +444,7 @@ impl Test {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_LFS_FORCE_PROGRESS", "1")
+            .env("GIT_SSH", "lfs-ssh-echo")
             .env("GIT_TEMPLATE_DIR", templates)
             // Git doesn't look for a repository above the test's directory.
             .env(
@@ -850,6 +972,27 @@ impl Run {
     /// The number of lines in stdout and stderr that contain `text`.
     pub fn count(&self, text: &str) -> usize {
         self.output().lines().filter(|l| l.contains(text)).count()
+    }
+
+    /// The lines in stdout and stderr that contain each of `parts`, in
+    /// order and without overlap, in place of a shell test's `a.*b` regex.
+    pub fn lines_with(&self, parts: &[&str]) -> Vec<String> {
+        let has_parts = |line: &&str| {
+            let mut rest = *line;
+            parts.iter().all(|part| match rest.find(part) {
+                Some(at) => {
+                    rest = &rest[at + part.len()..];
+                    true
+                }
+                None => false,
+            })
+        };
+        let output = self.output();
+        output
+            .lines()
+            .filter(has_parts)
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The number of lines in stdout and stderr that start with `prefix`.
