@@ -253,7 +253,7 @@ pub(crate) struct User {
 
 /// Format `time` like Go's `time.RFC3339Nano`, in UTC, such as
 /// `2006-01-02T15:04:05.999999999Z`.
-pub(crate) fn rfc3339(time: SystemTime) -> String {
+pub fn rfc3339(time: SystemTime) -> String {
     let since = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default();

@@ -13,6 +13,7 @@ publish                = false
 [dependencies]
 git-lfs-pointer  = { workspace = true }
 git-lfs-store    = { workspace = true }
+lfstest-server   = { workspace = true }
 serde            = { workspace = true }
 serde_json       = { workspace = true }
 sha2             = { workspace = true }

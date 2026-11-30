@@ -16,5 +16,4 @@ go 1.24
 
 require (
 	github.com/git-lfs/pktline v0.0.0-20210330133718-06e9096e2825
-	github.com/google/shlex v0.0.0-20191202100458-e7afc7fbc510
 )

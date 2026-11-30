@@ -26,6 +26,8 @@ mod locks;
 mod state;
 mod storage;
 
+pub use state::rfc3339;
+
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
