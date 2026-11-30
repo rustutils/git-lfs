@@ -55,17 +55,17 @@ pub enum EndpointError {
 /// The parts of an SSH remote URL needed to run commands on the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SshInfo {
-    /// `<user>@<host>`, or just `<host>` if the URL has no user.
+    /// `<user>@<host>`, or just `<host>` if the URL has no user. An IPv6
+    /// address is without its square brackets, as `ssh` takes it.
     pub user_and_host: String,
     /// The repository path in upstream's form.
     ///
     /// `ssh://host/foo/bar.git` gives `/foo/bar.git`, with the leading
     /// slash. `git@host:foo/bar.git` gives `foo/bar.git`, without one.
     pub path: String,
-    /// The port of an `ssh://host:22/path` URL.
+    /// The port, as in `ssh://host:22/path` and `[git@host:22]:path`.
     ///
-    /// `None` for bare `git@host:path` URLs and for `ssh://` URLs without a
-    /// port.
+    /// `None` for a URL without one.
     pub port: Option<String>,
 }
 
@@ -389,7 +389,7 @@ pub fn derive_lfs_url(remote_url: &str) -> Result<String, EndpointError> {
 
     // Bare SSH form: `[user@]host:path`.
     if let Some((host_part, path)) = bare_ssh_split(trimmed) {
-        let host = host_part.split('@').next_back().unwrap_or(host_part);
+        let host = SshHost::parse(host_part).url_host();
         return Ok(append_lfs_path(&format!(
             "https://{host}/{}",
             path.trim_start_matches('/'),
@@ -419,15 +419,12 @@ pub fn parse_ssh_url(rawurl: &str) -> Option<SshInfo> {
         if authority.is_empty() {
             return None;
         }
-        let (user_and_host, port) = match authority.rsplit_once(':') {
-            Some((host, p)) => (host.to_owned(), Some(p.to_owned())),
-            None => (authority.to_owned(), None),
-        };
+        let host = SshHost::parse(authority);
         // As a URL, the path is percent-decoded, as in upstream.
         return Some(SshInfo {
-            user_and_host,
+            user_and_host: host.user_and_host,
             path: format!("/{}", percent_decode(path.trim_start_matches('/'))),
-            port,
+            port: host.port,
         });
     }
     if trimmed.starts_with("http://")
@@ -438,11 +435,99 @@ pub fn parse_ssh_url(rawurl: &str) -> Option<SshInfo> {
         return None;
     }
     let (host, path) = bare_ssh_split(trimmed)?;
+    let host = SshHost::parse(host);
     Some(SshInfo {
-        user_and_host: host.to_owned(),
+        user_and_host: host.user_and_host,
         path: path.trim_start_matches('/').to_owned(),
-        port: None,
+        port: host.port,
     })
+}
+
+/// The host part of an SSH URL, read the way Git reads it (`connect.c`).
+///
+/// It's `[user@]host[:port]`. Square brackets go around an IPv6 address,
+/// as in `[::1]:22` and `user@[::1]`, and may take in the user, as in
+/// `[user@::1]`. In the scp-like form, whose colon starts the path, they
+/// go around a host with a port: `[user@host:22]:path`.
+#[derive(Debug, PartialEq, Eq)]
+struct SshHost {
+    /// `user@host` or `host`, without brackets, as `ssh` takes it.
+    user_and_host: String,
+    /// The port, if there is one. `host:` has none.
+    port: Option<String>,
+}
+
+impl SshHost {
+    fn parse(authority: &str) -> Self {
+        // Brackets start the host, or follow the user's `@`.
+        let open = match authority.find("@[") {
+            Some(at) => Some(at + 1),
+            None => authority.starts_with('[').then_some(0),
+        };
+        let bracketed = open.and_then(|open| {
+            let close = open + authority[open..].find(']')?;
+            Some((open, close))
+        });
+        let Some((open, close)) = bracketed else {
+            return Self::split_port(authority);
+        };
+        let inside = format!("{}{}", &authority[..open], &authority[open + 1..close]);
+        match authority[close + 1..].strip_prefix(':') {
+            // A port after the brackets, as in `[::1]:22`.
+            Some(port) if is_port(port) => Self {
+                user_and_host: inside,
+                port: Some(port.to_owned()),
+            },
+            // Or inside them, as in `[host:22]`.
+            _ => Self::split_port(&inside),
+        }
+    }
+
+    /// Split `[user@]host[:port]` at the host's first colon, if a port
+    /// follows it. An IPv6 address has something else there, and is kept
+    /// whole. A colon with nothing after it is dropped.
+    fn split_port(user_and_host: &str) -> Self {
+        let host_start = user_and_host.rfind('@').map_or(0, |at| at + 1);
+        let colon = user_and_host[host_start..].find(':');
+        let Some(colon) = colon.map(|colon| host_start + colon) else {
+            return Self {
+                user_and_host: user_and_host.to_owned(),
+                port: None,
+            };
+        };
+        let (before, after) = (&user_and_host[..colon], &user_and_host[colon + 1..]);
+        if is_port(after) {
+            Self {
+                user_and_host: before.to_owned(),
+                port: Some(after.to_owned()),
+            }
+        } else if after.is_empty() {
+            Self {
+                user_and_host: before.to_owned(),
+                port: None,
+            }
+        } else {
+            Self {
+                user_and_host: user_and_host.to_owned(),
+                port: None,
+            }
+        }
+    }
+
+    /// The host as it goes in a URL: without the user, and with brackets
+    /// around an IPv6 address.
+    fn url_host(&self) -> String {
+        let host = self.user_and_host.rsplit('@').next().unwrap_or_default();
+        if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_owned()
+        }
+    }
+}
+
+fn is_port(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok()
 }
 
 /// Decode `%XX` escapes in `s`. Invalid escapes are kept as they are.
@@ -469,7 +554,9 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Split a bare SSH URL `[user@]host:path` at the first colon.
+/// Split a bare SSH URL `[user@]host:path` at the colon that starts the
+/// path: the first one, or the first after square brackets, as in
+/// `[::1]:path` and `user@[host:22]:path`.
 ///
 /// Returns `None` for local paths such as `/foo/bar`, `./foo`, or
 /// `C:\foo`.
@@ -481,7 +568,15 @@ fn bare_ssh_split(rawurl: &str) -> Option<(&str, &str)> {
         return None;
     }
 
-    let (host, path) = rawurl.split_once(':')?;
+    let open = match rawurl.find("@[") {
+        Some(at) => Some(at + 1),
+        None => rawurl.starts_with('[').then_some(0),
+    };
+    let host_end = open
+        .and_then(|open| Some(open + rawurl[open..].find(']')?))
+        .unwrap_or(0);
+    let colon = host_end + rawurl[host_end..].find(':')?;
+    let (host, path) = (&rawurl[..colon], &rawurl[colon + 1..]);
     if host.is_empty() || path.is_empty() {
         return None;
     }
@@ -502,8 +597,7 @@ fn ssh_to_https(rest: &str, scheme_for_error: &str) -> Result<String, EndpointEr
             reason: "missing host".into(),
         });
     }
-    let host_with_port = authority.split('@').next_back().unwrap_or(authority);
-    let host = host_with_port.split(':').next().unwrap_or(host_with_port);
+    let host = SshHost::parse(authority).url_host();
     Ok(append_lfs_path(&format!(
         "https://{host}/{}",
         path.trim_start_matches('/'),
@@ -526,8 +620,7 @@ pub fn guessed_https_url(url: &str) -> Option<String> {
         None if trimmed.contains("://") => return None,
         None => bare_ssh_split(trimmed)?,
     };
-    let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host.split(':').next().unwrap_or(host);
+    let host = SshHost::parse(authority).url_host();
     if host.is_empty() {
         return None;
     }
@@ -758,6 +851,75 @@ mod tests {
         let info = parse_ssh_url("ssh://git@host.example:2222/path").unwrap();
         assert_eq!(info.user_and_host, "git@host.example");
         assert_eq!(info.path, "/path");
+    }
+
+    /// The host forms Git's own tests accept (t5601-clone), with the host
+    /// and port Git gives `ssh` for each.
+    #[test]
+    fn ssh_hosts_are_read_like_git_reads_them() {
+        let cases = [
+            // An IPv6 address, with brackets, without, and with the user
+            // inside or outside them.
+            ("ssh://[::1]/repo", "::1", None, "/repo"),
+            ("ssh://::1/repo", "::1", None, "/repo"),
+            ("ssh://[::1]:/repo", "::1", None, "/repo"),
+            ("ssh://[::1]:22/repo", "::1", Some("22"), "/repo"),
+            ("ssh://git@[::1]/repo", "git@::1", None, "/repo"),
+            ("ssh://git@[::1]:22/repo", "git@::1", Some("22"), "/repo"),
+            ("ssh://[git@::1]/repo", "git@::1", None, "/repo"),
+            ("ssh://[git@::1]:22/repo", "git@::1", Some("22"), "/repo"),
+            (
+                "ssh://[fe80::1:2]:22/repo",
+                "fe80::1:2",
+                Some("22"),
+                "/repo",
+            ),
+            // A colon without a port.
+            ("ssh://host:/repo", "host", None, "/repo"),
+            ("ssh://git@host:/repo", "git@host", None, "/repo"),
+            (
+                "ssh://git@host:2222/repo",
+                "git@host",
+                Some("2222"),
+                "/repo",
+            ),
+            // The scp-like form, where brackets also hold a port.
+            ("[::1]:repo", "::1", None, "repo"),
+            ("git@[::1]:repo", "git@::1", None, "repo"),
+            ("[git@::1]:repo", "git@::1", None, "repo"),
+            ("[host:2222]:repo", "host", Some("2222"), "repo"),
+            ("[git@host:2222]:repo", "git@host", Some("2222"), "repo"),
+            ("git@[host:2222]:repo", "git@host", Some("2222"), "repo"),
+            ("[host]:repo", "host", None, "repo"),
+            ("git@host:repo", "git@host", None, "repo"),
+            ("host:dir/with:colon", "host", None, "dir/with:colon"),
+        ];
+        for (url, user_and_host, port, path) in cases {
+            let info = parse_ssh_url(url).unwrap_or_else(|| panic!("{url}: not SSH"));
+            assert_eq!(info.user_and_host, user_and_host, "{url}");
+            assert_eq!(info.port.as_deref(), port, "{url}");
+            assert_eq!(info.path, path, "{url}");
+        }
+    }
+
+    /// An IPv6 address keeps its brackets in an HTTPS URL, and loses the
+    /// user and the port.
+    #[test]
+    fn ssh_urls_with_brackets_become_https() {
+        let cases = [
+            ("ssh://[::1]/repo", "https://[::1]/repo"),
+            ("ssh://git@[::1]:22/repo", "https://[::1]/repo"),
+            ("ssh://[git@::1]:22/repo", "https://[::1]/repo"),
+            ("ssh://host:/repo", "https://host/repo"),
+            ("[::1]:repo", "https://[::1]/repo"),
+            ("git@[::1]:repo", "https://[::1]/repo"),
+            ("[git@host:2222]:repo", "https://host/repo"),
+        ];
+        for (url, https) in cases {
+            assert_eq!(guessed_https_url(url).as_deref(), Some(https), "{url}");
+            let endpoint = format!("{https}.git/info/lfs");
+            assert_eq!(derive_lfs_url(url).unwrap(), endpoint, "{url}");
+        }
     }
 
     #[test]

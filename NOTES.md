@@ -96,8 +96,6 @@ come from reading the code.
 - Askpass: the trace line prints without `GIT_TRACE`, and empty usernames
   and passwords are rejected. A failed `git credential approve` isn't
   rolled back from the cache.
-- IPv6: SSH URLs split at the wrong colon, `ssh://host:/path` gives an
-  empty port, and netrc keeps the brackets.
 - `read_fetch_head_url` reads the first line containing " of ", not just
   the first line.
 - `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
@@ -134,6 +132,15 @@ come from reading the code.
 - **`lfs.locksverify` accepts `yes` and `on`.** Upstream reads it with Go's
   `strconv.ParseBool`, which treats them as false, unlike its other
   booleans.
+- **SSH URLs with an IPv6 address work**, such as `ssh://git@[::1]:22/repo`
+  and `git@[::1]:repo`, and so does `ssh://host:/repo`. Hosts are read as
+  Git reads them. Upstream gives these URLs no endpoint, though Git clones
+  from them. The `SSH=` line of `git lfs env` shows the address in square
+  brackets.
+- **netrc entries match an IPv6 host without its brackets**, with or
+  without a port: `machine ::1` for `http://[::1]/` and
+  `http://[::1]:8080/`. Upstream only removes the brackets when the URL
+  has a port.
 
 ## Deferred improvements
 

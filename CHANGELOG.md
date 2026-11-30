@@ -10,6 +10,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- SSH remote URLs are read the way Git reads them. An IPv6 address works,
+  as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
+  in the scp-like form, `[git@host:2222]:repo`, and a colon without a
+  port, `ssh://host:/repo`. Before, these gave a broken host or LFS
+  endpoint.
+- A netrc entry matches an IPv6 host, as `machine ::1` for
+  `http://[::1]:8080/`. Before, no entry could.
 - Commands that read objects through `git cat-file` or scan history with
   `git log`, such as `git lfs status`, `fsck`, `prune`, and `fetch
   --recent`, no longer hang when Git writes a lot to stderr. When Git

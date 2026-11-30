@@ -3,6 +3,8 @@
 //! `lfs-ssh-echo` stands in for `ssh`. With `GIT_TRACE`, the SSH command
 //! line shows in the output as Git's trace of an `exec`, quoted for a shell,
 //! so the tests check the quoting there.
+//!
+//! "ssh with port in scp-like lfs.url" isn't from the shell suite.
 
 use crate::harness::{Repo, Run, Test, oid};
 
@@ -355,4 +357,29 @@ fn git_lfs_transfer_with_injected_command_lfs_pushurl_url_encoded_newline() {
         "pushurl",
         Injection::EncodedNewline,
     );
+}
+
+/// Git's scp-like form with a port, `[user@host:port]:path`. The port
+/// reaches `ssh` as `-p`, and the push goes through.
+#[test]
+fn ssh_with_port_in_scp_like_lfs_url() {
+    let t = Test::new();
+    let name = "ssh-scp-like-port";
+    let repo = commit_file(&t, name, "test.dat");
+    let host_port = host_port(&t);
+    let port = host_port.split_once(':').unwrap().1;
+    let url = format!("[git@{host_port}]:{name}");
+    repo.git(["config", "lfs.url", &url]).ok();
+
+    let run = traced_push(&repo).run().ok();
+    let port_option = format!("-p {port}");
+    let command = format!("git-lfs-authenticate {name} upload");
+    let execs = run.lines_with(&[
+        "exec: lfs-ssh-echo",
+        &port_option,
+        "git@127.0.0.1",
+        &command,
+    ]);
+    assert!(!execs.is_empty(), "{run}");
+    t.assert_server_objects(name, &[&oid("test")], &[]);
 }

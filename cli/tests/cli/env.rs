@@ -6,6 +6,9 @@
 //!
 //! "env with multiple ssh remotes" shows the `GIT_SSH` every test runs
 //! with, `lfs-ssh-echo`, but never runs it.
+//!
+//! "env with ipv6 ssh remotes" isn't from the shell suite. Upstream can't
+//! read such URLs, though Git can.
 
 use std::path::{Path, PathBuf};
 
@@ -670,4 +673,43 @@ fn env_with_basic_transfers_only() {
         .setting("DownloadTransfers", "basic")
         .setting("UploadTransfers", "basic")
         .check(&t);
+}
+
+/// SSH remotes with an IPv6 address, in the forms Git accepts. The HTTPS
+/// endpoint keeps the address's brackets, and drops the user and the port.
+#[test]
+fn env_with_ipv6_ssh_remotes() {
+    let t = Test::new();
+    let repo = t.init("env-with-ipv6-ssh");
+    for (remote, url) in [
+        ("origin", "ssh://git@[::1]:2222/user/repo.git"),
+        ("scp", "git@[::1]:user/repo.git"),
+        ("inside", "[git@::1]:user/repo.git"),
+        ("port", "[git@git-server.com:2222]:user/repo.git"),
+        ("colon", "ssh://git-server.com:/user/repo.git"),
+    ] {
+        repo.git(["remote", "add", remote, url]).ok();
+    }
+
+    let run = repo.lfs(["env"]).ok();
+    let stdout = run.stdout();
+    let mut actual: Vec<&str> = stdout
+        .lines()
+        .filter(|l| l.contains("Endpoint") || l.contains("  SSH="))
+        .collect();
+    actual.sort();
+    let mut expected = vec![
+        "Endpoint=https://[::1]/user/repo.git/info/lfs (auth=none)",
+        "  SSH=git@[::1]:/user/repo.git",
+        "Endpoint (scp)=https://[::1]/user/repo.git/info/lfs (auth=none)",
+        "  SSH=git@[::1]:user/repo.git",
+        "Endpoint (inside)=https://[::1]/user/repo.git/info/lfs (auth=none)",
+        "  SSH=git@[::1]:user/repo.git",
+        "Endpoint (port)=https://git-server.com/user/repo.git/info/lfs (auth=none)",
+        "  SSH=git@git-server.com:user/repo.git",
+        "Endpoint (colon)=https://git-server.com/user/repo.git/info/lfs (auth=none)",
+        "  SSH=git-server.com:/user/repo.git",
+    ];
+    expected.sort();
+    assert_eq!(actual, expected, "{run}");
 }

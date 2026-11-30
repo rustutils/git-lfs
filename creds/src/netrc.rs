@@ -146,12 +146,17 @@ impl Helper for NetrcCredentialHelper {
 
 /// Remove a `:port` suffix, so `machine localhost` matches `localhost:8080`.
 ///
-/// Cuts at the last colon. Unlike upstream's `net.SplitHostPort`, this
-/// keeps the brackets of an IPv6 address: `[::1]:8080` gives `[::1]`.
+/// An IPv6 address loses its square brackets too, with or without a port:
+/// `[::1]:8080` and `[::1]` both give `::1`, as a `machine` line has it.
+/// Upstream's `net.SplitHostPort` only does that when there is a port.
 fn strip_port(host: &str) -> &str {
+    if let Some((address, _)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) {
+        return address;
+    }
     match host.rsplit_once(':') {
-        Some((h, _)) => h,
-        None => host,
+        // More colons mean an IPv6 address without brackets or a port.
+        Some((h, _)) if !h.contains(':') => h,
+        _ => host,
     }
 }
 
@@ -404,5 +409,19 @@ mod tests {
         assert_eq!(go_quote(r#"a"b"#), "\"a\\\"b\"");
         assert_eq!(go_quote(r"a\b"), "\"a\\\\b\"");
         assert_eq!(go_quote(""), "\"\"");
+    }
+
+    #[test]
+    fn strip_port_handles_ipv6() {
+        for (host, stripped) in [
+            ("localhost", "localhost"),
+            ("localhost:8080", "localhost"),
+            ("[::1]:8080", "::1"),
+            ("[::1]", "::1"),
+            ("::1", "::1"),
+            ("[fe80::1:2]:443", "fe80::1:2"),
+        ] {
+            assert_eq!(strip_port(host), stripped, "{host}");
+        }
     }
 }

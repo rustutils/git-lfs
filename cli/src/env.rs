@@ -205,10 +205,19 @@ fn emit_endpoints(cwd: &Path) {
 }
 
 /// Print the `  SSH=<user@host>:<path>` line that follows an endpoint
-/// resolved from an SSH URL.
+/// resolved from an SSH URL. An IPv6 address goes in square brackets, to
+/// tell its colons from the one before the path.
 fn print_ssh_line(ssh: &Option<SshInfo>) {
     if let Some(info) = ssh {
-        println!("  SSH={}:{}", info.user_and_host, info.path);
+        let (user, host) = match info.user_and_host.rsplit_once('@') {
+            Some((user, host)) => (format!("{user}@"), host),
+            None => (String::new(), info.user_and_host.as_str()),
+        };
+        if host.contains(':') {
+            println!("  SSH={user}[{host}]:{}", info.path);
+        } else {
+            println!("  SSH={user}{host}:{}", info.path);
+        }
     }
 }
 
