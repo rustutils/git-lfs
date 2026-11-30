@@ -69,23 +69,27 @@ impl GitCredentialHelper {
         self
     }
 
+    /// Run `git credential <subcommand>` with the request for `query`.
+    ///
+    /// The whole request is checked before Git starts, like upstream.
+    /// Otherwise Git would get the request cut off at a refused value, and
+    /// could fill credentials for the host without the path.
     fn run(
         &self,
         subcommand: &str,
         query: &Query,
+        creds: Option<&Credentials>,
         ctx: Option<&FillContext>,
     ) -> Result<String, HelperError> {
         trace_call(subcommand, query);
+        let mut input = Vec::new();
+        write_input(&mut input, query, creds, ctx, self.protect_protocol)?;
         let mut child = spawn(&self.git_program, subcommand)?;
-
-        {
-            let stdin = child
-                .stdin
-                .as_mut()
-                .ok_or_else(|| HelperError::Failed("git stdin unavailable".into()))?;
-            write_input(stdin, query, None, ctx, self.protect_protocol)?;
+        // Git can exit before reading it all, so a failed write is left to
+        // the exit status.
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(&input);
         }
-
         let out = child.wait_with_output()?;
         if !out.status.success() {
             // `git credential fill` exits 128 when it can't get
@@ -104,7 +108,7 @@ impl GitCredentialHelper {
 
 impl Helper for GitCredentialHelper {
     fn fill(&self, query: &Query) -> Result<Option<Credentials>, HelperError> {
-        let stdout = self.run("fill", query, None)?;
+        let stdout = self.run("fill", query, None, None)?;
         Ok(parse_response(&stdout))
     }
 
@@ -113,39 +117,17 @@ impl Helper for GitCredentialHelper {
         query: &Query,
         ctx: &FillContext,
     ) -> Result<Option<Credentials>, HelperError> {
-        let stdout = self.run("fill", query, Some(ctx))?;
+        let stdout = self.run("fill", query, None, Some(ctx))?;
         Ok(parse_response(&stdout))
     }
 
     fn approve(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
-        trace_call("approve", query);
-        let mut child = spawn(&self.git_program, "approve")?;
-        if let Some(stdin) = child.stdin.as_mut() {
-            write_input(stdin, query, Some(creds), None, self.protect_protocol)?;
-        }
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            return Err(HelperError::Failed(format!(
-                "git credential approve exited {}",
-                out.status,
-            )));
-        }
+        self.run("approve", query, Some(creds), None)?;
         Ok(HelperOutcome::Handled)
     }
 
     fn reject(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
-        trace_call("reject", query);
-        let mut child = spawn(&self.git_program, "reject")?;
-        if let Some(stdin) = child.stdin.as_mut() {
-            write_input(stdin, query, Some(creds), None, self.protect_protocol)?;
-        }
-        let out = child.wait_with_output()?;
-        if !out.status.success() {
-            return Err(HelperError::Failed(format!(
-                "git credential reject exited {}",
-                out.status,
-            )));
-        }
+        self.run("reject", query, Some(creds), None)?;
         Ok(HelperOutcome::Handled)
     }
 }

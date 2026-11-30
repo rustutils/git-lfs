@@ -8,6 +8,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- A credential request whose URL has a line feed, a null byte, or, with
+  `credential.protectProtocol` on, a carriage return, is refused before Git
+  runs, like upstream. Before, Git got the request cut off at that value, so
+  a credential helper could still be asked, and even prompt, for the host's
+  credentials, and its output could get mixed into git-lfs's.
+
 ## [0.12.1] - 2026-11-30
 
 Fixes discrepancies with upstream that were found in the process of porting

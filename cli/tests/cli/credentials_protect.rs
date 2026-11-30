@@ -34,12 +34,13 @@ fn push(t: &Test, name: &str) -> Run {
         .run()
 }
 
-/// Check that the push failed for want of credentials, which Git refused
-/// with `reason`.
+/// Check that the push failed for want of credentials, which were refused
+/// with `reason`. Refused before Git ran, so a request without the path
+/// never reached the credential helper.
 #[track_caller]
 fn assert_refused(t: &Test, test_name: &str, run: Run, reason: &str) {
     let prefix = format!("batch response: Git credentials for {}", t.localhost_url());
-    let run = run.fails().has(reason);
+    let run = run.fails().has(reason).lacks("CREDS RECV");
     assert!(
         run.output()
             .lines()
