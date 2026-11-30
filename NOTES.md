@@ -101,8 +101,6 @@ come from reading the code.
 - `read_fetch_head_url` reads the first line containing " of ", not just
   the first line.
 - `git cat-file` stderr is never read, so lots of output could block.
-- Memory: `git lfs filter-process` and standalone `git lfs smudge` read
-  each file fully into memory.
 - `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
   repositories.
 - `git lfs fetch`: `--all` applies `lfs.fetchinclude`, conflicting flags

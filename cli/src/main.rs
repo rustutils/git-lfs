@@ -409,17 +409,16 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 let filter_passes = path
                     .as_deref()
                     .is_none_or(|p| fetch::path_passes_filter(Some(p), &include_set, &exclude_set));
-                // Buffer the input so the pointer can be written out if
-                // the download fails and `lfs.skipdownloaderrors` is
-                // set. Input that isn't a pointer is buffered whole.
-                let mut buf = Vec::new();
-                io::copy(&mut input, &mut buf)?;
+                // Keep the input, so the pointer can be written out if the
+                // download fails. Input that isn't a pointer can be a
+                // large file, which goes to a temporary file.
+                let mut input = git_lfs_filter::spool(&mut input, &store.tmp_dir())?;
                 if !filter_passes {
-                    output.write_all(&buf)?;
+                    io::copy(&mut input, &mut output)?;
                 } else {
                     let result = smudge_with_fetch(
                         &store,
-                        &mut buf.as_slice(),
+                        &mut input,
                         &mut output,
                         &path_str,
                         &smudge_extensions,
@@ -429,7 +428,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                         Ok(_) => {}
                         Err(e @ SmudgeError::FetchFailed { .. }) => {
                             // Like upstream, write the pointer instead.
-                            output.write_all(&buf)?;
+                            io::Seek::rewind(&mut input)?;
+                            io::copy(&mut input, &mut output)?;
                             output.flush()?;
                             if let Some(line) = e.download_error_line() {
                                 eprintln!("{line}");

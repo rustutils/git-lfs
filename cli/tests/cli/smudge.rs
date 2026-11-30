@@ -1,7 +1,7 @@
 //! `t-smudge.sh`.
 //!
 //! "smudge with temp file" runs in the first test's clone. Here it sets up
-//! its own.
+//! its own. "smudge with large invalid pointer" isn't from the shell suite.
 
 use crate::harness::{Repo, Run, Test, oid, pointer, sized};
 
@@ -92,6 +92,21 @@ fn smudge_with_invalid_pointer() {
         let run = run_smudge(&repo, &[], input).ok();
         assert_eq!(run.stdout(), input);
     }
+}
+
+/// The same for a file too large for our own in-memory buffer, which goes
+/// through a temporary file.
+#[test]
+fn smudge_with_large_invalid_pointer() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    let large = sized("large", 3 * 1024 * 1024);
+    let run = run_smudge(&repo, &[], large.as_str()).ok();
+    assert!(run.stdout() == large);
+    // The temporary file is gone.
+    let tmp = repo.git_dir().join("lfs/tmp");
+    let left: Vec<_> = std::fs::read_dir(&tmp).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]

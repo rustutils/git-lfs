@@ -4,13 +4,16 @@
 //! framing, and each one is answered with [`clean`] or [`smudge_with_fetch`].
 
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 
 use git_lfs_git::pktline;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
-use crate::{CleanExtension, FetchError, SmudgeExtension, SmudgeOutcome, clean, smudge_with_fetch};
+use crate::{
+    CleanExtension, FetchError, SmudgeExtension, SmudgeOutcome, Spooled, clean, smudge_with_fetch,
+    spool,
+};
 
 /// Things that can go wrong while running [`filter_process`].
 #[derive(Debug, thiserror::Error)]
@@ -33,10 +36,14 @@ pub enum FilterProcessError {
 /// Serve git's long-running filter protocol on `input` and `output`.
 ///
 /// `input` and `output` are usually stdin and stdout. Returns when git
-/// closes its end. Each request's content is read fully into memory before
-/// it's processed. A failed clean or smudge is reported to git as
+/// closes its end. A failed clean or smudge is reported to git as
 /// `status=error` and the session continues. A malformed request ends it
 /// with an error.
+///
+/// A file's content is never held in memory whole. A clean request's
+/// content goes to the store as git sends it. A smudge request's content
+/// is read with [`spool`] before the reply starts, since git sends all of
+/// it before reading any reply.
 ///
 /// `fetch` downloads missing objects, as for [`smudge_with_fetch`]. A
 /// closure that always fails makes every missing object a `status=error`.
@@ -100,7 +107,7 @@ where
             Err(e) => return Err(e),
         };
 
-        let payload = read_payload(&mut reader)?;
+        let mut payload = Payload::new(&mut reader);
         let command = headers
             .get("command")
             .ok_or(FilterProcessError::MissingHeader("command"))?
@@ -112,16 +119,21 @@ where
         };
 
         match command.as_str() {
-            "clean" => process_clean(store, &mut writer, &payload, pathname, clean_extensions)?,
-            "smudge" if skip_smudge => process_smudge_passthrough(&mut writer, &payload)?,
-            "smudge" if !smudge_path_filter(pathname) => {
-                process_smudge_passthrough(&mut writer, &payload)?;
+            "clean" => {
+                process_clean(store, &mut writer, &mut payload, pathname, clean_extensions)?;
             }
             "smudge" => {
+                let mut content = spool(&mut payload, &store.tmp_dir())?;
+                payload.finish()?;
+                if skip_smudge || !smudge_path_filter(pathname) {
+                    process_smudge_passthrough(&mut writer, &mut content)?;
+                    writer.flush()?;
+                    continue;
+                }
                 let outcome = process_smudge(
                     store,
                     &mut writer,
-                    &payload,
+                    &mut content,
                     &request,
                     smudge_extensions,
                     &mut fetch,
@@ -232,30 +244,92 @@ fn insert_kv(map: &mut HashMap<String, String>, line: &str) {
     }
 }
 
-fn read_payload<R: Read>(reader: &mut pktline::Reader<R>) -> Result<Vec<u8>, FilterProcessError> {
-    let mut payload = Vec::new();
-    while let Some(packet) = reader.read_packet()? {
-        payload.extend_from_slice(&packet);
+/// The content of one request: the data of each packet up to the flush
+/// packet, read from git as it's needed.
+struct Payload<'a, R: Read> {
+    reader: &'a mut pktline::Reader<R>,
+    packet: Vec<u8>,
+    position: usize,
+    /// Whether the flush packet has been read.
+    ended: bool,
+    /// Why reading failed, if it did. The request can't be finished then.
+    failed: Option<(io::ErrorKind, String)>,
+}
+
+impl<'a, R: Read> Payload<'a, R> {
+    fn new(reader: &'a mut pktline::Reader<R>) -> Self {
+        Self {
+            reader,
+            packet: Vec::new(),
+            position: 0,
+            ended: false,
+            failed: None,
+        }
     }
-    Ok(payload)
+
+    /// Read the next packet, if the current one is used up.
+    fn fill(&mut self) -> io::Result<()> {
+        if let Some((kind, message)) = &self.failed {
+            return Err(io::Error::new(*kind, message.clone()));
+        }
+        while self.position == self.packet.len() && !self.ended {
+            match self.reader.read_packet() {
+                Ok(Some(packet)) => {
+                    self.packet = packet;
+                    self.position = 0;
+                }
+                Ok(None) => self.ended = true,
+                Err(e) => {
+                    self.failed = Some((e.kind(), e.to_string()));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Read past whatever is left, so the next request starts where it
+    /// should. Fails if reading failed at any point, also earlier.
+    fn finish(&mut self) -> io::Result<()> {
+        loop {
+            self.position = self.packet.len();
+            self.fill()?;
+            if self.ended {
+                return Ok(());
+            }
+        }
+    }
+}
+
+impl<R: Read> Read for Payload<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.fill()?;
+        let n = buf.len().min(self.packet.len() - self.position);
+        buf[..n].copy_from_slice(&self.packet[self.position..self.position + n]);
+        self.position += n;
+        Ok(n)
+    }
 }
 
 /// Answer one clean request.
 ///
 /// The reply is `status=success` and a flush, the content and a flush, then
-/// the final status and a flush.
-fn process_clean<W: Write>(
+/// the final status and a flush. The content is a pointer, so it's made
+/// before any of the reply is written, while git is still sending the file.
+fn process_clean<R: Read, W: Write>(
     store: &Store,
     writer: &mut pktline::Writer<W>,
-    payload: &[u8],
+    payload: &mut Payload<'_, R>,
     pathname: &str,
     extensions: &[CleanExtension],
 ) -> Result<(), FilterProcessError> {
+    let mut pointer = Vec::new();
+    let cleaned = clean(store, payload, &mut pointer, pathname, extensions);
+    payload.finish()?;
     write_initial_status(writer)?;
-    let result = run_through_sink(writer, |sink| {
-        clean(store, &mut { payload }, sink, pathname, extensions)
-            .map(|_| ())
-            .map_err(|e| io::Error::other(e.to_string()))
+    let result = run_through_sink(writer, |sink| match &cleaned {
+        Ok(_) => sink.write_all(&pointer),
+        Err(e) => Err(io::Error::other(e.to_string())),
     });
     write_final_status(writer, result.is_ok())?;
     Ok(())
@@ -264,10 +338,10 @@ fn process_clean<W: Write>(
 /// Answer a smudge request with the pointer unchanged.
 fn process_smudge_passthrough<W: Write>(
     writer: &mut pktline::Writer<W>,
-    payload: &[u8],
+    payload: &mut Spooled,
 ) -> Result<(), FilterProcessError> {
     write_initial_status(writer)?;
-    let result = run_through_sink(writer, |sink| sink.write_all(payload));
+    let result = run_through_sink(writer, |sink| io::copy(payload, sink).map(|_| ()));
     write_final_status(writer, result.is_ok())?;
     Ok(())
 }
@@ -275,7 +349,7 @@ fn process_smudge_passthrough<W: Write>(
 fn process_smudge<W, F>(
     store: &Store,
     writer: &mut pktline::Writer<W>,
-    payload: &[u8],
+    payload: &mut Spooled,
     request: &SmudgeRequest,
     smudge_extensions: &[SmudgeExtension],
     fetch: &mut F,
@@ -291,7 +365,7 @@ where
         // Git only learns success or error, so say why on stderr.
         match smudge_with_fetch(
             store,
-            &mut { payload },
+            payload,
             sink,
             request.pathname,
             smudge_extensions,
@@ -309,7 +383,8 @@ where
                 // Only a failed download is skipped, and nothing has been
                 // written yet, so the pointer goes out in its place.
                 if skip_download_errors && line.is_some() {
-                    sink.write_all(payload)?;
+                    payload.rewind()?;
+                    io::copy(payload, sink)?;
                     return Ok(());
                 }
                 Err(io::Error::other(e.to_string()))
@@ -643,5 +718,114 @@ mod tests {
         // Handshake is 6 tokens, and so is each clean response.
         // (status=success, flush, content, flush, status=success, flush)
         assert_eq!(toks.len(), 6 + 6 + 6, "got tokens: {toks:?}");
+    }
+
+    fn clean_request(content: &[&[u8]]) -> PktBuilder {
+        let mut request = PktBuilder::new()
+            .text("command=clean")
+            .text("pathname=a.bin")
+            .flush();
+        for packet in content {
+            request = request.data(packet);
+        }
+        request.flush()
+    }
+
+    #[test]
+    fn clean_reads_content_from_many_packets() {
+        let (_t, store) = fixture();
+        let packets: Vec<Vec<u8>> = (0..3u8).map(|i| vec![i; 60_000]).collect();
+        let request = clean_request(&[&packets[0], b"", &packets[1], &packets[2]]);
+        let mut input = handshake_input().build();
+        input.extend(request.build());
+
+        let output = run(&store, input);
+        let (oid, size) = store.insert(&mut packets.concat().as_slice()).unwrap();
+        assert_eq!(size, 180_000);
+        let pointer = Pointer::new(oid, size).encode();
+        let toks = decode(&output);
+        assert_eq!(
+            toks[6..],
+            [
+                Tok::Text("status=success".into()),
+                Tok::Flush,
+                Tok::Text(pointer.trim_end_matches('\n').to_owned()),
+                Tok::Flush,
+                Tok::Text("status=success".into()),
+                Tok::Flush,
+            ],
+        );
+    }
+
+    /// A clean that fails before it has read its content leaves the rest
+    /// of it unread. That must be skipped, or it's taken for the next
+    /// request.
+    #[test]
+    fn failed_clean_skips_the_rest_of_its_content() {
+        let (_t, store) = fixture();
+        let packet = vec![b'x'; 60_000];
+        let mut input = handshake_input().build();
+        for _ in 0..2 {
+            input.extend(clean_request(&[&packet, &packet, &packet]).build());
+        }
+        // An extension without a command fails once the content turns out
+        // not to be a pointer, after its first kilobyte.
+        let extension = CleanExtension {
+            name: "broken".into(),
+            priority: 0,
+            command: String::new(),
+        };
+
+        let mut output = Vec::new();
+        filter_process(
+            &store,
+            Cursor::new(input),
+            &mut output,
+            no_fetch,
+            false,
+            false,
+            &[extension],
+            &[],
+            &|_| true,
+        )
+        .unwrap();
+        let failed = [
+            Tok::Text("status=success".into()),
+            Tok::Flush,
+            Tok::Flush,
+            Tok::Text("status=error".into()),
+            Tok::Flush,
+        ];
+        let toks = decode(&output);
+        assert_eq!(toks[6..11], failed);
+        assert_eq!(toks[11..], failed);
+    }
+
+    #[test]
+    fn content_that_ends_early_ends_the_session_with_an_error() {
+        let (_t, store) = fixture();
+        for command in ["clean", "smudge"] {
+            let input = handshake_input()
+                .text(&format!("command={command}"))
+                .text("pathname=a.bin")
+                .flush()
+                .data(&[b'x'; 2000])
+                .build();
+            let result = filter_process(
+                &store,
+                Cursor::new(input),
+                Vec::new(),
+                no_fetch,
+                false,
+                false,
+                &[],
+                &[],
+                &|_| true,
+            );
+            assert!(
+                matches!(&result, Err(FilterProcessError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof),
+                "{command}: {result:?}"
+            );
+        }
     }
 }

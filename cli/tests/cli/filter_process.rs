@@ -7,8 +7,11 @@
 //! `lfstest-badlocalfile` between Git and the filter, to empty the file
 //! while Git sends it. Here the test talks to the filter itself, with the
 //! file already empty.
+//!
+//! The two large-file tests at the end aren't from the shell suite, whose
+//! files all fit in one packet.
 
-use crate::harness::{Repo, Test, oid, pointer};
+use crate::harness::{Repo, Test, oid, pointer, sized};
 
 /// Upstream's largest pointer, from `lfstest-getlimit --max-pointer-size`.
 const MAX_POINTER_SIZE: usize = 1024;
@@ -377,4 +380,57 @@ fn filter_process_ignore_file_size_on_disk_when_cleaning() {
         String::from_utf8(content).unwrap(),
         pointer(&oid(&contents), contents.len())
     );
+}
+
+/// Run `git` with `args` and only `filter-process` configured.
+fn git_with_filter_process(repo: &Repo, args: &[&str]) -> crate::harness::Run {
+    repo.command("git")
+        .args(FILTER_PROCESS_ONLY)
+        .args(args)
+        .merged()
+        .run()
+}
+
+/// A file of many packets goes through Git's `add` and `checkout`
+/// unchanged. The filter reads it as Git sends it.
+#[test]
+fn filter_process_large_file() {
+    let t = Test::new();
+    let repo = t.init("filter-process-large");
+    repo.lfs(["track", "*.dat"]).ok();
+    let contents = sized("large", 5 * 1024 * 1024);
+    repo.write("large.dat", &contents);
+
+    git_with_filter_process(&repo, &["add", ".gitattributes", "large.dat"]).ok();
+    repo.git(["commit", "-m", "add large.dat"]).ok();
+    repo.assert_pointer("main", "large.dat", &oid(&contents), contents.len());
+    repo.assert_local_object(&oid(&contents), contents.len());
+
+    std::fs::remove_file(repo.path().join("large.dat")).unwrap();
+    git_with_filter_process(&repo, &["checkout", "--", "large.dat"]).ok();
+    assert!(repo.read("large.dat") == contents);
+}
+
+/// A large file that was committed before it was tracked isn't a pointer,
+/// so the smudge filter gives it back as it is. Git sends all of it before
+/// reading the reply, so the filter must take it all in first.
+#[test]
+fn filter_process_large_file_that_is_not_a_pointer() {
+    let t = Test::new();
+    let repo = t.init("filter-process-large-not-a-pointer");
+    let contents = sized("large", 3 * 1024 * 1024);
+    repo.write("large.dat", &contents);
+    repo.git(["add", "large.dat"]).ok();
+    repo.git(["commit", "-m", "add large.dat"]).ok();
+    repo.write(
+        ".gitattributes",
+        "*.dat filter=lfs diff=lfs merge=lfs -text\n",
+    );
+
+    std::fs::remove_file(repo.path().join("large.dat")).unwrap();
+    git_with_filter_process(&repo, &["checkout", "--", "large.dat"])
+        .ok()
+        .has("Encountered 1 file that should have been a pointer, but wasn't:")
+        .has("\tlarge.dat");
+    assert!(repo.read("large.dat") == contents);
 }

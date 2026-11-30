@@ -10,6 +10,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs filter-process` no longer holds each file in memory, so
+  `git add` on a large file takes a few megabytes. Before, it took about
+  three times the file's size. `git lfs smudge` no longer does either, for
+  a file that isn't a pointer.
 - `git lfs` without a command exits 0 after printing the help, like
   upstream. Before, it exited 1.
 - A credential request whose URL has a line feed, a null byte, or, with
