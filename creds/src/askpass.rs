@@ -167,14 +167,31 @@ mod tests {
 
     /// An executable script in a directory whose name has a space, which
     /// must still run as one program.
+    ///
+    /// A shell writes it, so this process never has it open for writing.
+    /// If it did, a child that another test's thread starts meanwhile
+    /// would hold a copy of that handle until its `exec`, and running the
+    /// script in that moment fails with "text file busy".
     #[cfg(unix)]
     fn script(tmp: &tempfile::TempDir, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
+        use std::io::Write;
+        use std::process::{Command, Stdio};
         let dir = tmp.path().join("my tools");
         std::fs::create_dir_all(&dir).unwrap();
         let prog = dir.join("ask");
-        std::fs::write(&prog, body).unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut shell = Command::new("sh")
+            .args(["-c", r#"cat >"$1" && chmod 755 "$1""#, "sh"])
+            .arg(&prog)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        shell
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        assert!(shell.wait().unwrap().success());
         prog.display().to_string()
     }
 
