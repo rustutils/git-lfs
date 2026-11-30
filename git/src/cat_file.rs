@@ -4,13 +4,15 @@
 //! [`CatFileBatch`] reads whole objects. Each keeps one `git cat-file`
 //! process alive across lookups, since starting one per object would
 //! dominate the cost of scanning thousands of them. The process exits
-//! when the value is dropped.
+//! when the value is dropped. What it writes to stderr is read as it runs,
+//! and goes into the error if it exits early.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::Error;
+use crate::child_stderr::{Drain, with_stderr};
 
 /// An object header, from [`CatFileBatchCheck::check`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,51 +53,74 @@ pub struct BlobContent {
 /// Use it to skip objects not worth reading in full, such as blobs too
 /// large to be a pointer.
 pub struct CatFileBatchCheck {
+    process: Process,
+}
+
+/// A running `git cat-file` with its pipes.
+struct Process {
+    /// `cat-file` and its option, for error messages.
+    name: &'static str,
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
+    stderr: Drain,
     child: Child,
 }
 
-impl CatFileBatchCheck {
-    /// Start `git cat-file --batch-check` in `cwd`.
-    pub fn spawn(cwd: &Path) -> Result<Self, Error> {
-        let mut child = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(["cat-file", "--batch-check"])
+impl Process {
+    /// Start `git cat-file <option>` in `cwd`.
+    fn spawn(cwd: &Path, option: &'static str) -> Result<Self, Error> {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(cwd).args(["cat-file", option]);
+        let name = match option {
+            "--batch-check" => "cat-file --batch-check",
+            _ => "cat-file --batch",
+        };
+        Self::start(command, name)
+    }
+
+    fn start(mut command: Command, name: &'static str) -> Result<Self, Error> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = BufReader::new(child.stdout.take().expect("piped"));
         Ok(Self {
-            stdin: Some(stdin),
-            stdout,
+            name,
+            stdin: child.stdin.take(),
+            stdout: BufReader::new(child.stdout.take().expect("piped")),
+            stderr: Drain::start(&mut child),
             child,
         })
     }
 
-    /// Read the header of the object named `oid`.
-    pub fn check(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
+    /// Ask for the object named `oid`, and read the header line of the
+    /// reply.
+    fn request(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
         let stdin = self
             .stdin
             .as_mut()
-            .ok_or_else(|| Error::Failed("cat-file --batch-check stdin closed".into()))?;
-        writeln!(stdin, "{oid}")?;
-        stdin.flush()?;
+            .ok_or_else(|| Error::Failed(format!("{} stdin closed", self.name)))?;
+        // A failed write means it has exited, which the read shows too.
+        let _ = writeln!(stdin, "{oid}").and_then(|()| stdin.flush());
         let mut line = String::new();
         self.stdout.read_line(&mut line)?;
         if line.is_empty() {
-            return Err(Error::Failed(
-                "cat-file --batch-check exited unexpectedly".into(),
-            ));
+            return Err(self.exited());
         }
         parse_header(line.trim_end_matches('\n'))
     }
+
+    /// The error for a process that exited before it replied, with what it
+    /// wrote to stderr.
+    fn exited(&mut self) -> Error {
+        drop(self.stdin.take());
+        let _ = self.child.wait();
+        let what = format!("{} exited unexpectedly", self.name);
+        Error::Failed(with_stderr(&what, &self.stderr.finish()))
+    }
 }
 
-impl Drop for CatFileBatchCheck {
+impl Drop for Process {
     fn drop(&mut self) {
         // Closing stdin makes cat-file exit.
         drop(self.stdin.take());
@@ -103,53 +128,42 @@ impl Drop for CatFileBatchCheck {
     }
 }
 
+impl CatFileBatchCheck {
+    /// Start `git cat-file --batch-check` in `cwd`.
+    pub fn spawn(cwd: &Path) -> Result<Self, Error> {
+        let process = Process::spawn(cwd, "--batch-check")?;
+        Ok(Self { process })
+    }
+
+    /// Read the header of the object named `oid`.
+    pub fn check(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
+        self.process.request(oid)
+    }
+}
+
 /// A `git cat-file --batch` process, for reading whole objects.
 pub struct CatFileBatch {
-    stdin: Option<ChildStdin>,
-    stdout: BufReader<ChildStdout>,
-    child: Child,
+    process: Process,
 }
 
 impl CatFileBatch {
     /// Start `git cat-file --batch` in `cwd`.
     pub fn spawn(cwd: &Path) -> Result<Self, Error> {
-        let mut child = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(["cat-file", "--batch"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = BufReader::new(child.stdout.take().expect("piped"));
-        Ok(Self {
-            stdin: Some(stdin),
-            stdout,
-            child,
-        })
+        let process = Process::spawn(cwd, "--batch")?;
+        Ok(Self { process })
     }
 
     /// Read the object named `oid`, or `None` if it's missing.
     pub fn read(&mut self, oid: &str) -> Result<Option<BlobContent>, Error> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| Error::Failed("cat-file --batch stdin closed".into()))?;
-        writeln!(stdin, "{oid}")?;
-        stdin.flush()?;
-        let mut line = String::new();
-        self.stdout.read_line(&mut line)?;
-        if line.is_empty() {
-            return Err(Error::Failed("cat-file --batch exited unexpectedly".into()));
-        }
-        match parse_header(line.trim_end_matches('\n'))? {
+        let header = self.process.request(oid)?;
+        let stdout = &mut self.process.stdout;
+        match header {
             CatFileHeader::Missing { .. } => Ok(None),
             CatFileHeader::Found { oid, kind, size } => {
                 let mut content = vec![0u8; size as usize];
-                self.stdout.read_exact(&mut content)?;
+                stdout.read_exact(&mut content)?;
                 let mut nl = [0u8; 1];
-                self.stdout.read_exact(&mut nl)?;
+                stdout.read_exact(&mut nl)?;
                 if nl[0] != b'\n' {
                     return Err(Error::Failed(format!(
                         "cat-file --batch: expected trailing newline, got byte 0x{:02x}",
@@ -164,13 +178,6 @@ impl CatFileBatch {
                 }))
             }
         }
-    }
-}
-
-impl Drop for CatFileBatch {
-    fn drop(&mut self) {
-        drop(self.stdin.take());
-        let _ = self.child.wait();
     }
 }
 
@@ -333,5 +340,44 @@ mod tests {
         }
         sizes.sort_unstable();
         assert_eq!(sizes, vec![3, 4, 5]);
+    }
+
+    /// Stderr that nobody read would block `cat-file` once the pipe is
+    /// full, before it answers.
+    #[test]
+    fn a_lot_of_stderr_does_not_block() {
+        use crate::child_stderr::tests::{noisy, within_ten_seconds};
+        let repo = init_repo();
+        commit_file(&repo, "a.txt", b"hello");
+        let cat_file = format!(
+            "exec git -C '{}' cat-file --batch-check",
+            repo.path().display()
+        );
+        let header = within_ten_seconds(move || {
+            let mut process = Process::start(noisy(&cat_file), "cat-file --batch-check").unwrap();
+            process.request("HEAD:a.txt")
+        });
+        assert!(
+            matches!(header, Ok(CatFileHeader::Found { size: 5, .. })),
+            "{header:?}"
+        );
+    }
+
+    #[test]
+    fn an_early_exit_says_what_git_said() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // Not a repository, and nothing above it is taken for one.
+        let mut command = Command::new("git");
+        command
+            .arg("-C")
+            .arg(tmp.path())
+            .args(["cat-file", "--batch"])
+            .env("GIT_CEILING_DIRECTORIES", tmp.path().parent().unwrap());
+        let mut process = Process::start(command, "cat-file --batch").unwrap();
+        let error = process.request("HEAD").unwrap_err().to_string();
+        assert!(
+            error.contains("cat-file --batch exited unexpectedly: fatal: not a git repository"),
+            "{error}"
+        );
     }
 }

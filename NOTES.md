@@ -100,7 +100,6 @@ come from reading the code.
   empty port, and netrc keeps the brackets.
 - `read_fetch_head_url` reads the first line containing " of ", not just
   the first line.
-- `git cat-file` stderr is never read, so lots of output could block.
 - `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
   repositories.
 - `git lfs fetch`: `--all` applies `lfs.fetchinclude`, conflicting flags

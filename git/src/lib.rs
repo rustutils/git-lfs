@@ -20,6 +20,7 @@ use std::process::Command;
 pub mod aliases;
 pub mod attr;
 pub mod cat_file;
+mod child_stderr;
 pub mod config;
 pub mod diff_index;
 pub mod endpoint;

@@ -10,6 +10,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Commands that read objects through `git cat-file` or scan history with
+  `git log`, such as `git lfs status`, `fsck`, `prune`, and `fetch
+  --recent`, no longer hang when Git writes a lot to stderr. When Git
+  fails there, the error now says what Git said.
 - `git lfs filter-process` no longer holds each file in memory, so
   `git add` on a large file takes a few megabytes. Before, it took about
   three times the file's size. `git lfs smudge` no longer does either, for

@@ -25,6 +25,7 @@ use git_lfs_pointer::{Extension, MAX_POINTER_SIZE, Oid, Pointer};
 
 use crate::Error;
 use crate::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
+use crate::child_stderr::{Drain, with_stderr};
 
 /// One LFS pointer discovered by the scanner.
 #[derive(Debug, Clone)]
@@ -607,29 +608,49 @@ pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
         for sha in &stash_shas {
             args.push(format!("{sha}^..{sha}"));
         }
-        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let mut child = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(&arg_refs)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let stdout = child.stdout.take().expect("piped");
-        let mut parser = LogScanner::new(LogDiffDirection::Additions);
-        for line in BufReader::new(stdout).lines() {
-            let line = line?;
-            if let Some(entry) = parser.feed(&line) {
-                entries.push(entry);
-            }
-        }
-        if let Some(entry) = parser.flush() {
-            entries.push(entry);
-        }
-        // Upstream's `scanStashed` ignores this exit status too.
-        let _ = child.wait();
+        let mut command = Command::new("git");
+        command.arg("-C").arg(cwd).args(&args);
+        // Upstream's `scanStashed` ignores the exit status too.
+        let log = scan_log(command, LogDiffDirection::Additions)?;
+        entries.extend(log.entries);
     }
     Ok(entries)
+}
+
+/// The pointers in a `git log -p` run.
+struct ScannedLog {
+    entries: Vec<PointerEntry>,
+    status: std::process::ExitStatus,
+    /// What `git log` wrote to stderr.
+    stderr: String,
+}
+
+/// Run `command`, a `git log -p` with [`LogScanner`]'s format, and collect
+/// the pointers on the `direction` side of its diffs.
+fn scan_log(mut command: Command, direction: LogDiffDirection) -> Result<ScannedLog, Error> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stderr = Drain::start(&mut child);
+    let stdout = child.stdout.take().expect("piped");
+    let mut parser = LogScanner::new(direction);
+    let mut entries = Vec::new();
+    for line in BufReader::new(stdout).lines() {
+        let line = line?;
+        if let Some(entry) = parser.feed(&line) {
+            entries.push(entry);
+        }
+    }
+    if let Some(entry) = parser.flush() {
+        entries.push(entry);
+    }
+    let status = child.wait()?;
+    Ok(ScannedLog {
+        entries,
+        status,
+        stderr: stderr.finish(),
+    })
 }
 
 /// Find the LFS pointers that commits on `reference` since `since`
@@ -649,45 +670,26 @@ pub fn scan_previous_versions(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let since_arg = format!("--since=@{since_unix}");
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "log",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--color=never",
-            "-G",
-            "oid sha256:",
-            "-p",
-            "-U12",
-            "--format=lfs-commit-sha: %H %P",
-            &since_arg,
-            reference,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let stdout = child.stdout.take().expect("piped");
-    let mut parser = LogScanner::new(LogDiffDirection::Deletions);
-    let mut entries = Vec::new();
-    for line in BufReader::new(stdout).lines() {
-        let line = line?;
-        if let Some(entry) = parser.feed(&line) {
-            entries.push(entry);
-        }
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args([
+        "log",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--color=never",
+        "-G",
+        "oid sha256:",
+        "-p",
+        "-U12",
+        "--format=lfs-commit-sha: %H %P",
+        &since_arg,
+        reference,
+    ]);
+    let log = scan_log(command, LogDiffDirection::Deletions)?;
+    if !log.status.success() {
+        let what = format!("git log failed: exit {:?}", log.status.code());
+        return Err(Error::Failed(with_stderr(&what, &log.stderr)));
     }
-    if let Some(entry) = parser.flush() {
-        entries.push(entry);
-    }
-    let status = child.wait()?;
-    if !status.success() {
-        return Err(Error::Failed(format!(
-            "git log failed: exit {:?}",
-            status.code()
-        )));
-    }
-    Ok(entries)
+    Ok(log.entries)
 }
 
 /// Which side of a unified diff to capture pointer bodies from.
@@ -1110,5 +1112,29 @@ mod tests {
         let out = feed_log(LogDiffDirection::Deletions, lines);
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(out[0].path.as_deref(), Some(Path::new("my file.bin")));
+    }
+
+    #[test]
+    fn scan_log_reads_a_lot_of_stderr() {
+        use crate::child_stderr::tests::{noisy, within_ten_seconds};
+        let log =
+            within_ten_seconds(|| scan_log(noisy("exit 3"), LogDiffDirection::Additions).unwrap());
+        assert_eq!(log.status.code(), Some(3));
+        assert!(log.entries.is_empty());
+        assert!(!log.stderr.is_empty());
+    }
+
+    #[test]
+    fn scan_previous_versions_says_what_git_said() {
+        let repo = init_repo();
+        commit_file(&repo, "a.txt", b"a");
+        let error = scan_previous_versions(repo.path(), "no-such-ref", SystemTime::UNIX_EPOCH)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("git log failed: exit Some(128): fatal: "),
+            "{error}"
+        );
+        assert!(error.contains("no-such-ref"), "{error}");
     }
 }
