@@ -10,6 +10,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs` without a command exits 0 after printing the help, like
+  upstream. Before, it exited 1.
 - A credential request whose URL has a line feed, a null byte, or, with
   `credential.protectProtocol` on, a carriage return, is refused before Git
   runs, like upstream. Before, Git got the request cut off at that value, so

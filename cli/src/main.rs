@@ -104,9 +104,10 @@ fn main() -> ExitCode {
         println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    // Without a command, print the help and exit 0, like upstream.
     let Some(command) = cli.command else {
         Cli::command().print_help().ok();
-        return ExitCode::FAILURE;
+        return ExitCode::SUCCESS;
     };
     match dispatch(command) {
         Ok(code) => ExitCode::from(code),
