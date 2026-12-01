@@ -55,6 +55,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   when `git credential approve` fails, the credentials aren't kept for the
   rest of the run either, like upstream. `credential fill error` is only
   printed with `GIT_TRACE`.
+- `git lfs push --object-id` finds an object that is only in a Git
+  alternate, as a push of a branch already did.
 - `lfs.storage` is supported: it names the directory for LFS objects and
   temporary files, in place of `.git/lfs`. A relative path is taken from
   the Git directory. Before, the setting was ignored.

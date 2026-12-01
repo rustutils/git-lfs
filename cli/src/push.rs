@@ -143,6 +143,8 @@ fn push_by_oid(
     let mut to_upload: Vec<ObjectSpec> = Vec::with_capacity(oids.len());
     for raw in oids {
         let oid = parse_oid(raw)?;
+        // This also links the object in from an alternate that has it.
+        store.contains(oid);
         let path = store.object_path(oid);
         let size = std::fs::metadata(&path).map(|m| m.len()).map_err(|_| {
             PushCommandError::Usage(format!("object {oid} not found in local LFS store"))

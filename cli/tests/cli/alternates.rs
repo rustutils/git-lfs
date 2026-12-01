@@ -141,3 +141,30 @@ fn alternates_os_environment_multiple() {
     let dirs = [alternates[1].clone(), alternates[0].clone()];
     assert_environment_alternates(&repo, &dirs);
 }
+
+/// Not in t-alternates: an object that is only in an alternate is
+/// pushed, with its branch and by its ID. Upstream reports it missing.
+#[test]
+fn alternates_push() {
+    let t = Test::new();
+    for (name, by_id) in [
+        ("alternates-push-branch", false),
+        ("alternates-push-object-id", true),
+    ] {
+        let (repo, alternates) = with_alternates(&t, name, false);
+        write_alternates(&repo, &[display(&alternates[0])]);
+        let oid = crate::harness::oid("a.txt\n");
+        repo.refute_local_object(&oid);
+
+        let other = format!("{name}-other");
+        t.remote(&other);
+        repo.git(["remote", "add", "other", &t.remote_url(&other)])
+            .ok();
+        if by_id {
+            repo.lfs(["push", "--object-id", "other", &oid]).ok();
+        } else {
+            repo.git(["push", "other", "main"]).ok();
+        }
+        t.assert_server_objects(&other, &[&oid], &[]);
+    }
+}

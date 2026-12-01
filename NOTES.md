@@ -91,8 +91,6 @@ come from reading the code.
 - URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
   key's URL is a plain prefix of the request's. Upstream also matches `*`
   in host names, default ports, and a username in the key.
-- `git lfs push --object-id` doesn't find objects that exist only in an
-  alternate store.
 - `git lfs migrate --everything` doesn't rewrite remote-tracking branches,
   which upstream does. Rewriting them would leave them out of step with the
   server until the next fetch, so this may be worth keeping.
@@ -108,6 +106,9 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **Objects in a Git alternate are pushed**, with a branch and with `git
+  lfs push --object-id`. Upstream reports them as missing, although it
+  reads them from there for a checkout.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
 - **Batch requests answered with 408 or 5xx are retried** with backoff,
