@@ -212,3 +212,24 @@ fn uninstall_file() {
         Some("global smudge")
     );
 }
+
+/// Not in t-uninstall: hooks written from an older template are removed
+/// too.
+#[test]
+fn uninstall_hooks_from_an_older_template() {
+    let t = Test::new();
+    let repo = installed_repo(&t, "t-uninstall-older-hooks");
+    for name in HOOKS {
+        let hook = format!(
+            "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || {{ echo >&2 \"\\nThis \
+             repository is configured for Git LFS but 'git-lfs' was not found on your \
+             path. If you no longer wish to use Git LFS, remove this hook by deleting \
+             '.git/hooks/{name}'.\\n\"; exit 2; }}\ngit lfs {name} \"$@\"\n"
+        );
+        repo.write(&format!(".git/hooks/{name}"), hook);
+    }
+
+    repo.lfs(["uninstall", "hooks"]).ok();
+
+    assert_hooks_exist(&repo, false);
+}

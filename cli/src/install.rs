@@ -571,16 +571,11 @@ fn uninstall_all_hooks(cwd: &Path) -> Result<(), InstallError> {
     Ok(())
 }
 
+/// Remove the hook if it's ours: the current template or an older one.
 fn uninstall_one_hook(hooks_dir: &Path, hook: &str) -> Result<(), InstallError> {
     let path = hooks_dir.join(hook);
-    let wanted = HOOK_TEMPLATE.replace("{{Command}}", hook);
-    match fs::read_to_string(&path) {
-        Ok(existing) if existing.trim() == wanted.trim() => {
-            fs::remove_file(&path)?;
-            Ok(())
-        }
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(InstallError::Io(e)),
+    match classify_hook(&path, hook)? {
+        HookStatus::Current | HookStatus::Legacy => Ok(fs::remove_file(&path)?),
+        HookStatus::Missing | HookStatus::Conflict { .. } => Ok(()),
     }
 }

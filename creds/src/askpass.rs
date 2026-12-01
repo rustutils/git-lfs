@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 use crate::helper::{Credentials, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
+use crate::trace::trace_enabled;
 
 /// A [`Helper`] that asks an askpass program for the username and password.
 ///
@@ -13,8 +14,8 @@ use crate::query::Query;
 /// stdout. If it exits non-zero or writes anything to stderr, fill fails. An
 /// empty answer makes fill return `Ok(None)`. Approve and reject do nothing.
 ///
-/// Before each run, `creds: filling with GIT_ASKPASS: <command>` is printed
-/// to stderr, even without `GIT_TRACE`.
+/// Under `GIT_TRACE`, `creds: filling with GIT_ASKPASS: <command>` is
+/// printed to stderr before each run.
 ///
 /// The Git LFS CLI takes the program from `GIT_ASKPASS`, `core.askpass`, or
 /// `SSH_ASKPASS`, in that order, and uses this helper only when no
@@ -43,13 +44,14 @@ impl AskpassHelper {
         }
         let args = [prompt];
 
-        let mut e = std::io::stderr().lock();
-        let _ = write!(e, "creds: filling with GIT_ASKPASS: {prog}");
-        for a in &args {
-            let _ = write!(e, " {a}");
+        if trace_enabled() {
+            let mut e = std::io::stderr().lock();
+            let _ = write!(e, "creds: filling with GIT_ASKPASS: {prog}");
+            for a in &args {
+                let _ = write!(e, " {a}");
+            }
+            let _ = writeln!(e);
         }
-        let _ = writeln!(e);
-        drop(e);
 
         let out = match Command::new(prog)
             .args(args)
@@ -61,8 +63,10 @@ impl AskpassHelper {
             Ok(o) => o,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // t-credentials-no-prompt.sh greps for this line.
-                let mut e2 = std::io::stderr().lock();
-                let _ = writeln!(e2, "creds: failed to find GIT_ASKPASS command: {prog}");
+                if trace_enabled() {
+                    let mut e2 = std::io::stderr().lock();
+                    let _ = writeln!(e2, "creds: failed to find GIT_ASKPASS command: {prog}");
+                }
                 return Err(e.into());
             }
             Err(e) => return Err(e.into()),

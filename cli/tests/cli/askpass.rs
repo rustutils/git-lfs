@@ -186,3 +186,28 @@ fn askpass_defaults_to_provided_credentials() {
     .lacks("filling with GIT_ASKPASS")
     .has("main -> main");
 }
+
+/// Not in t-askpass: the lines about running the askpass program are
+/// trace output, so they need `GIT_TRACE`.
+#[test]
+fn askpass_is_quiet_without_git_trace() {
+    let t = Test::new();
+    let name = "askpass-without-trace";
+    let repo = setup(&t, name, "quiet\n");
+    let push = |program: &str| {
+        repo.command("git")
+            .args(["push", "origin", "main"])
+            .env("LFS_ASKPASS_USERNAME", "user")
+            .env("LFS_ASKPASS_PASSWORD", "pass")
+            .env("GIT_ASKPASS", program)
+            .merged()
+            .run()
+    };
+    // A program that doesn't exist isn't reported either.
+    push("lfs-askpass-missing").lacks("GIT_ASKPASS");
+    push("lfs-askpass")
+        .ok()
+        .has("main -> main")
+        .lacks("GIT_ASKPASS");
+    t.assert_server_objects(name, &[&oid("quiet\n")], &[]);
+}

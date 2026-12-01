@@ -90,18 +90,14 @@ come from reading the code.
   a path, which exit 0 there.
 - `git lfs env` looks up `AccessUpload` for the default remote, not the
   push remote.
-- Askpass: the trace line prints without `GIT_TRACE`, and empty usernames
-  and passwords are rejected. A failed `git credential approve` isn't
-  rolled back from the cache.
+- Askpass: empty usernames and passwords are rejected. A failed `git
+  credential approve` isn't rolled back from the cache. `credential fill
+  error` prints without `GIT_TRACE`.
 - `read_fetch_head_url` reads the first line containing " of ", not just
   the first line.
-- `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
-  repositories.
 - `git lfs fetch --recent` without a remote looks at every remote.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
-- `git lfs uninstall` only removes hooks that exactly match the current
-  template.
 - `git lfs migrate --everything` doesn't rewrite remote-tracking branches,
   which upstream does. Rewriting them would leave them out of step with the
   server until the next fetch, so this may be worth keeping.

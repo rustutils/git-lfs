@@ -444,3 +444,27 @@ fn pointer_extension_with_multiple_files() {
     }
     assert_eq!(log.matches("clean:").count(), 3, "{log}");
 }
+
+/// Not in t-pointer: in a SHA-256 repository the blob ID is the one Git
+/// gives there.
+#[test]
+fn pointer_in_a_sha256_repository() {
+    let t = Test::new();
+    t.command(t.dir(), "git")
+        .args(["init", "--object-format=sha256", "sha256"])
+        .run()
+        .ok();
+    let repo = t.repo("sha256");
+    repo.write("some-file", "simple\n");
+    repo.write("pointer", format!("{POINTER}\n"));
+    let blob = repo
+        .git(["hash-object", "pointer"])
+        .ok()
+        .stdout()
+        .trim()
+        .to_owned();
+    assert_eq!(blob.len(), 64);
+
+    let run = pointer(&repo, &["--file=some-file", "--pointer=pointer"], "");
+    assert_eq!(run.ok().count(&format!("Git blob OID: {blob}")), 2);
+}

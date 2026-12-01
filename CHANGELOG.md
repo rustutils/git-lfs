@@ -52,6 +52,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs fetch` says on stderr what it fetches, like upstream: `Fetching
   reference refs/heads/main` for each ref, `Fetching all references...`
   with `--all`, and the recent branches and days that `--recent` covers.
+- `git lfs pointer` prints SHA-256 blob IDs in a SHA-256 repository, as
+  `git hash-object` does there. Before, they were SHA-1.
+- The `creds: filling with GIT_ASKPASS` lines are only printed with
+  `GIT_TRACE`, like upstream.
+- `git lfs uninstall` also removes hooks that an older version of Git LFS
+  installed. Before, it left them unless they matched the current hook.
 - A command line that can't be parsed, such as an unknown command or
   flag, exits 127, like upstream. Before, it exited 2.
 - `git lfs fetch` refuses `--all` with `--recent`, `--include`, or

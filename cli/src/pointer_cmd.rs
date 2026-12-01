@@ -229,15 +229,35 @@ fn emit_compared_section(
     Ok(())
 }
 
-/// The SHA-1 Git blob ID of `content`.
-///
-/// Upstream runs `git hash-object`, which gives a SHA-256 ID in a SHA-256
-/// repository. This is always SHA-1.
+/// The Git blob ID of `content`, as `git hash-object` gives it in the
+/// current directory: SHA-256 in a SHA-256 repository, and SHA-1 in any
+/// other and outside a repository.
 fn git_blob_oid(content: &[u8]) -> String {
-    let mut h = Sha1::new();
-    h.update(format!("blob {}\0", content.len()).as_bytes());
-    h.update(content);
-    let bytes: [u8; 20] = h.finalize().into();
+    static SHA256_REPOSITORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let sha256 = *SHA256_REPOSITORY.get_or_init(|| {
+        std::process::Command::new("git")
+            .args(["rev-parse", "--show-object-format"])
+            .stderr(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"sha256")
+    });
+    blob_oid(content, sha256)
+}
+
+/// The Git blob ID of `content`, with SHA-256 or SHA-1.
+fn blob_oid(content: &[u8], sha256: bool) -> String {
+    let header = format!("blob {}\0", content.len());
+    let bytes: Vec<u8> = if sha256 {
+        let mut h = Sha256::new();
+        h.update(header.as_bytes());
+        h.update(content);
+        h.finalize().to_vec()
+    } else {
+        let mut h = Sha1::new();
+        h.update(header.as_bytes());
+        h.update(content);
+        h.finalize().to_vec()
+    };
     bytes.iter().fold(String::new(), |mut s, b| {
         use std::fmt::Write;
         let _ = write!(s, "{b:02x}");
@@ -374,8 +394,17 @@ mod tests {
     #[test]
     fn git_blob_oid_matches_known_value() {
         // `printf hello | git hash-object --stdin`
-        let oid = git_blob_oid(b"hello");
+        let oid = blob_oid(b"hello", false);
         assert_eq!(oid, "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0");
+    }
+
+    #[test]
+    fn blob_oid_matches_known_sha256_value() {
+        // The same, in a repository made with `--object-format=sha256`.
+        assert_eq!(
+            blob_oid(b"hello", true),
+            "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60",
+        );
     }
 
     #[test]
@@ -386,7 +415,7 @@ mod tests {
              size 7\n"
             .to_string();
         assert_eq!(
-            git_blob_oid(pointer.as_bytes()),
+            blob_oid(pointer.as_bytes(), false),
             "e18acd45d7e3ce0451d1d637f9697aa508e07dee",
         );
     }
