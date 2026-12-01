@@ -458,27 +458,56 @@ fn build_api_client_with(
     let endpoint =
         http_compatible_endpoint(&info.url).map_err(|e| format!("invalid LFS endpoint: {e}"))?;
     let mut url = url::Url::parse(&endpoint).map_err(|e| format!("invalid LFS endpoint: {e}"))?;
-    // Credentials in the endpoint URL become the initial auth, so the first
-    // request doesn't have to get a 401 first. Upstream's
-    // `setRequestAuthFromURL` only does this when there's a password. Here
-    // a username alone also gives Basic auth, with an empty password.
-    let initial_auth = take_url_basic_auth(&mut url);
+    // What follows is upstream's `getCredURLForAPI`. A username and
+    // password in the endpoint URL become the initial auth, so the first
+    // request doesn't have to get a 401 first. A username alone doesn't:
+    // it's sent with the credential query, to get that user's password.
+    let endpoint_with_user = url.clone();
+    let mut initial_auth = take_url_basic_auth(&mut url);
+    // Requests go out without the username, which would otherwise be
+    // sent as Basic auth with an empty password.
+    let _ = url.set_username("");
     let use_http_path = read_bool_default(cwd, "credential.useHttpPath", false);
     // Credential queries use the Git remote's URL when it has the same
-    // scheme, host, and port as the endpoint, else the endpoint. Only a
-    // remote the caller names is checked, so with `None` it's always the
-    // endpoint. The helper chain uses this URL to find
-    // `credential.<url>.helper`, and the API client uses it in prompts and
-    // the credentials-not-found error.
-    let resolved_cred_url = remote
-        .and_then(|r| git_lfs_git::endpoint::remote_url(cwd, r).ok().flatten())
-        .and_then(|raw| url::Url::parse(&raw).ok())
-        .filter(|gu| {
-            gu.scheme() == url.scheme()
-                && gu.host_str() == url.host_str()
-                && gu.port() == url.port()
-        });
-    let cred_url_for_helper = resolved_cred_url.clone().unwrap_or_else(|| url.clone());
+    // scheme, host, and port as the endpoint, else the endpoint. The
+    // remote is the one named or the default one. The API client uses
+    // this URL in prompts and the credentials-not-found error too.
+    let mut resolved_cred_url = None;
+    if matches!(initial_auth, Auth::None) {
+        let default = default_remote(cwd);
+        let remote_name = remote.unwrap_or(&default);
+        let pushurl = match operation {
+            EndpointOperation::Upload => {
+                git_lfs_git::config::get_effective(cwd, &format!("remote.{remote_name}.pushurl"))
+                    .ok()
+                    .flatten()
+            }
+            EndpointOperation::Download => None,
+        };
+        let mut git_url = pushurl
+            .or_else(|| {
+                git_lfs_git::endpoint::remote_url(cwd, remote_name)
+                    .ok()
+                    .flatten()
+            })
+            .and_then(|raw| url::Url::parse(&raw).ok())
+            .filter(|gu| {
+                gu.scheme() == url.scheme()
+                    && gu.host_str() == url.host_str()
+                    && gu.port() == url.port()
+            });
+        if let Some(gu) = git_url.as_mut() {
+            initial_auth = take_url_basic_auth(gu);
+        }
+        if matches!(initial_auth, Auth::None) {
+            resolved_cred_url = git_url.or_else(|| {
+                (!endpoint_with_user.username().is_empty()).then_some(endpoint_with_user)
+            });
+        }
+    }
+    // `credential.<url>.*` keys are matched without the username.
+    let mut cred_url_for_helper = resolved_cred_url.clone().unwrap_or_else(|| url.clone());
+    let _ = cred_url_for_helper.set_username("");
     let skip_wwwauth = url_scoped_credential_bool(cwd, &cred_url_for_helper, "skipwwwauth", false);
     let mut client = ApiClient::with_http_client(url.clone(), initial_auth, http)
         .with_credential_helper(default_helper_chain(cwd, &cred_url_for_helper))
@@ -806,18 +835,17 @@ impl SshResolver for SshAuthAdapter {
     }
 }
 
-/// Remove the user info from `url` and return it as [`Auth::Basic`].
-///
-/// A username without a password gives an empty password. Returns
-/// [`Auth::None`] if the URL has no user info.
+/// If `url` has a password, remove its user info and return it as
+/// [`Auth::Basic`], with upstream's warning. Otherwise return
+/// [`Auth::None`] and leave any username in place.
 fn take_url_basic_auth(url: &mut url::Url) -> Auth {
-    let user = url.username().to_owned();
-    let pass = url.password().map(str::to_owned).unwrap_or_default();
-    if user.is_empty() && pass.is_empty() {
+    let Some(pass) = url.password().map(str::to_owned) else {
         return Auth::None;
-    }
+    };
+    let user = url.username().to_owned();
     let _ = url.set_username("");
     let _ = url.set_password(None);
+    eprintln!("warning: current Git remote contains credentials");
     Auth::Basic {
         username: user,
         password: pass,

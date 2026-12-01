@@ -48,6 +48,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - The URL of the last `git fetch` is used as a last resort only when it's
   on the first line of `FETCH_HEAD` and is made of letters, digits, and
   `/.-:_`, like upstream.
+- Credentials are asked for with the URL of the default remote when no
+  remote is named, as Git itself asks, like upstream. Before, the query
+  had the LFS endpoint's URL, so with `credential.useHttpPath` a helper
+  kept a second entry.
+- A username in a remote's URL, as in `https://alice@example.com/repo`,
+  is sent with the credential query, to get that user's password, and an
+  askpass program is asked for the password only, like upstream. Before,
+  the first request went out with that username and an empty password.
+- `warning: current Git remote contains credentials` is printed when a
+  URL has a password, like upstream.
 - An askpass program may answer with an empty username or password, like
   upstream. A token as the username often has no password. Before, the
   credentials were dropped.

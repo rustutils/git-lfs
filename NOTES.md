@@ -100,9 +100,9 @@ come from reading the code.
   everything staged.
 - `git lfs track` doesn't print `Tracking "<pattern>"` for a pattern it
   then refuses as forbidden. Upstream prints it first.
-- With no remote named, credential queries use the LFS endpoint URL
-  rather than origin's, and a URL with only a username sends Basic
-  credentials with an empty password.
+- An API request goes out without credentials first, also when
+  `lfs.<url>.access` is `basic` from an earlier run. Upstream then asks
+  for credentials before the first request, which saves a round trip.
 
 ## Deliberate differences from upstream
 

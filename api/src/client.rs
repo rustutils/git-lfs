@@ -558,11 +558,18 @@ impl Client {
             // Advertise the capabilities this client can act on.
             let query = self.cred_query();
             let cred_url_str = self.cred_url_string();
+            // A username in the credential URL asks for that user's
+            // password.
+            let username = self
+                .cred_url
+                .as_ref()
+                .map(|url| url.username().to_owned())
+                .filter(|username| !username.is_empty());
             let ctx = FillContext {
                 wwwauth: wwwauth.clone(),
                 state: state.clone(),
                 capabilities: vec!["authtype".to_owned(), "state".to_owned()],
-                ..FillContext::default()
+                username,
             };
             let creds =
                 match fill_for_endpoint(helper.clone(), query.clone(), &cred_url_str, ctx).await? {

@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use crate::helper::{Credentials, Helper, HelperError, HelperOutcome};
+use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
 use crate::trace::trace_enabled;
 
@@ -91,10 +91,21 @@ impl AskpassHelper {
 
 impl Helper for AskpassHelper {
     fn fill(&self, query: &Query) -> Result<Option<Credentials>, HelperError> {
+        self.fill_with_context(query, &FillContext::default())
+    }
+
+    fn fill_with_context(
+        &self,
+        query: &Query,
+        ctx: &FillContext,
+    ) -> Result<Option<Credentials>, HelperError> {
         // The password prompt's URL includes the username, as upstream's
-        // does.
+        // does. A username that's already known isn't asked for.
         let bare_url = format_url(query, None);
-        let username = self.spawn(&format!("Username for \"{bare_url}\""))?;
+        let username = match ctx.username.as_deref() {
+            Some(username) if !username.is_empty() => username.to_owned(),
+            _ => self.spawn(&format!("Username for \"{bare_url}\""))?,
+        };
         // Without a username, the password prompt's URL has none either.
         let user_url = format_url(query, Some(username.as_str()).filter(|u| !u.is_empty()));
         let password = self.spawn(&format!("Password for \"{user_url}\""))?;

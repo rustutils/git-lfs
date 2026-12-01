@@ -211,3 +211,29 @@ fn askpass_is_quiet_without_git_trace() {
         .lacks("GIT_ASKPASS");
     t.assert_server_objects(name, &[&oid("quiet\n")], &[]);
 }
+
+/// Not in t-askpass: with a username in the remote's URL, only the
+/// password is asked for.
+#[test]
+fn askpass_with_username_in_the_url() {
+    let t = Test::new();
+    let name = "askpass-username-in-url";
+    let repo = setup(&t, name, "known user\n");
+    push(&repo, &[("GIT_ASKPASS", "lfs-askpass")]).ok();
+    repo.remove_local_objects();
+    let with_user = t.remote_url(name).replacen("http://", "http://user@", 1);
+    repo.git(["config", "remote.origin.url", &with_user]).ok();
+
+    let run = repo
+        .lfs_command()
+        .args(["fetch"])
+        .env("GIT_TRACE", "1")
+        .env("GIT_ASKPASS", "lfs-askpass")
+        .merged()
+        .run()
+        .ok();
+    assert_eq!(run.count("lfs-askpass Username for"), 0, "{run}");
+    let prompt = format!("lfs-askpass Password for \"{with_user}\"");
+    assert_eq!(run.count(&prompt), 1, "{run}");
+    repo.assert_local_object(&oid("known user\n"), 11);
+}

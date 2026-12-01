@@ -653,3 +653,49 @@ fn credential_helper_stderr_passes_through() {
         .has("CREDS SEND: password=pass")
         .has("CREDS received command: store (ignored)");
 }
+
+/// Not in t-credentials: without a remote on the command line, the
+/// credential query is for the default remote's URL, as Git's own is, not
+/// for the LFS endpoint.
+#[test]
+fn credentials_query_uses_the_default_remote_url() {
+    let t = Test::new();
+    let name = "creds-default-remote";
+    let repo = t.remote_with_file(name, "a.dat");
+    repo.git(["config", "credential.useHttpPath", "true"]).ok();
+    repo.remove_local_objects();
+
+    let run = lfs_traced(&repo, &["fetch"]).ok();
+    let host = t.server().url().trim_start_matches("http://").to_owned();
+    let fill = format!(r#"creds: git credential fill ("http", "{host}", "{name}")"#);
+    assert_eq!(run.count(&fill), 1, "{run}");
+    assert_eq!(run.count("CREDS RECV: username="), 0, "{run}");
+    repo.assert_local_object(&oid("a.dat\n"), 6);
+}
+
+/// Not in t-credentials: a username in the remote's URL is sent with the
+/// credential query, to get that user's password. One in `lfs.url` isn't,
+/// when the remote's URL is on the same host.
+#[test]
+fn credentials_query_sends_the_username_from_the_url() {
+    let t = Test::new();
+    let name = "creds-username-in-url";
+    let repo = t.remote_with_file(name, "a.dat");
+    let host = t.server().url().trim_start_matches("http://").to_owned();
+
+    repo.remove_local_objects();
+    let with_user = format!("http://user@{host}/{name}");
+    repo.git(["config", "remote.origin.url", &with_user]).ok();
+    let run = lfs_traced(&repo, &["fetch"]).ok();
+    assert_eq!(run.count("CREDS RECV: username=user"), 1, "{run}");
+    repo.assert_local_object(&oid("a.dat\n"), 6);
+
+    repo.remove_local_objects();
+    repo.git(["config", "remote.origin.url", &t.remote_url(name)])
+        .ok();
+    let lfs_url = format!("http://user@{host}/{name}.git/info/lfs");
+    repo.git(["config", "lfs.url", &lfs_url]).ok();
+    let run = lfs_traced(&repo, &["fetch"]).ok();
+    assert_eq!(run.count("CREDS RECV: username="), 0, "{run}");
+    repo.assert_local_object(&oid("a.dat\n"), 6);
+}
