@@ -713,3 +713,98 @@ fn env_with_ipv6_ssh_remotes() {
     expected.sort();
     assert_eq!(actual, expected, "{run}");
 }
+
+/// Not from the shell suite: the lines come in upstream's order, without
+/// blank lines after the versions, and the fetch filters and extensions
+/// follow the transfer lines.
+#[test]
+fn env_shows_fetch_filters_and_extensions_in_order() {
+    let t = Test::new();
+    let repo = t.init("env-filters-extensions");
+    for (key, value) in [
+        ("lfs.fetchinclude", " a/, b ,c "),
+        ("lfs.fetchexclude", "x,,y/"),
+        ("lfs.extension.foo.clean", "foo-clean %f"),
+        ("lfs.extension.foo.smudge", "foo-smudge %f"),
+        ("lfs.extension.foo.priority", "2"),
+        ("lfs.extension.bar.clean", "bar-clean %f"),
+        ("lfs.extension.bar.smudge", "bar-smudge %f"),
+        ("lfs.extension.bar.priority", "1"),
+    ] {
+        repo.git(["config", key, value]).ok();
+    }
+    let stdout = repo.lfs(["env"]).ok().stdout();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[2], "", "{stdout}");
+    assert!(lines[3..].iter().all(|l| !l.is_empty()), "{stdout}");
+
+    let follows = |first: &str, rest: &[&str]| {
+        let at = lines.iter().position(|l| l.starts_with(first));
+        let at = at.unwrap_or_else(|| panic!("no {first} in\n{stdout}"));
+        for (i, line) in rest.iter().enumerate() {
+            let actual = lines[at + 1 + i];
+            assert!(actual.starts_with(line), "{line} after {first}\n{stdout}");
+        }
+    };
+    follows("PruneRemoteName=", &["LfsStorageDir=", "AccessDownload="]);
+    follows(
+        "UploadTransfers=",
+        &[
+            "FetchExclude=x, , y",
+            "FetchInclude=a, b, c",
+            "Extension[",
+            "Extension[",
+            "GIT_",
+        ],
+    );
+    // Upstream prints the extensions in any order. We sort them.
+    for line in ["Extension[1]=bar", "Extension[2]=foo"] {
+        assert!(lines.contains(&line), "{stdout}");
+    }
+}
+
+/// Not from the shell suite: the access lines show `lfs.<url>.access` for
+/// the download and upload endpoints, looked up without the URL's
+/// username and password, and `private` means `basic`.
+#[test]
+fn env_shows_access_modes() {
+    let t = Test::new();
+    let repo = t.init("env-access");
+    for (key, value) in [
+        ("lfs.url", "https://user:pass@example.com/down"),
+        ("lfs.pushurl", "https://example.com/up"),
+        ("lfs.https://example.com/down.access", "NEGOTIATE"),
+        ("lfs.https://example.com/up.access", "private"),
+    ] {
+        repo.git(["config", key, value]).ok();
+    }
+    let run = repo.lfs(["env"]).ok();
+    assert_eq!(run.lines_with(&["Endpoint=", "(auth=negotiate)"]).len(), 1);
+    assert_eq!(run.count("AccessDownload=negotiate"), 1, "{run}");
+    assert_eq!(run.count("AccessUpload=basic"), 1, "{run}");
+}
+
+/// Not from the shell suite: the LFS objects of a repository in Git's
+/// alternates file are listed as a reference directory.
+#[test]
+fn env_shows_reference_dirs() {
+    let t = Test::new();
+    let other = t.init("env-reference-source");
+    let objects = canonical(other.path()).join(".git/lfs/objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    let repo = t.init("env-reference");
+    repo.write(
+        ".git/objects/info/alternates",
+        format!(
+            "{}\n",
+            objects
+                .parent()
+                .unwrap()
+                .with_file_name("objects")
+                .display()
+        ),
+    );
+    let run = repo.lfs(["env"]).ok();
+    let line = format!("LocalReferenceDirs={}", objects.display());
+    assert_eq!(run.count(&line), 1, "{run}");
+}

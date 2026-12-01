@@ -88,8 +88,8 @@ come from reading the code.
   can't be parsed exits 127 like upstream, but also where upstream accepts
   it, as in `git lfs migrate` without a command and `git lfs lock` without
   a path, which exit 0 there.
-- `git lfs env` doesn't print the `FetchInclude`, `FetchExclude`, or
-  `Extension[N]` lines.
+- `git lfs env` looks up `AccessUpload` for the default remote, not the
+  push remote.
 - Askpass: the trace line prints without `GIT_TRACE`, and empty usernames
   and passwords are rejected. A failed `git credential approve` isn't
   rolled back from the cache.
@@ -119,6 +119,8 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
+  them, and the output of `git lfs env` is often pasted into bug reports.
 - **Batch requests answered with 408 or 5xx are retried** with backoff,
   like object transfers. Upstream only retries a 429 and fails at once on a
   5xx from the batch API, although it retries a 5xx from storage. A 502 or

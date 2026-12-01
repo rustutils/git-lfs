@@ -1,13 +1,7 @@
 //! `git lfs env`: print the Git LFS settings for the current repository.
 //!
-//! It prints the same keys as upstream, since `t-env.sh` compares the whole
-//! output. Some values are fixed rather than read from config: the
-//! `FetchRecent*` and `Prune*` lines always show the defaults, and
-//! `AccessDownload` and `AccessUpload` always show `none`. The
-//! `FetchInclude`, `FetchExclude`, and `Extension[N]` lines upstream adds
-//! when those are set are never printed.
-//!
-//! Endpoint URLs are printed as resolved, but without any password.
+//! It prints the same lines as upstream, in the same order, except that
+//! endpoint URLs are printed without any password.
 //!
 //! Like upstream, it warns about `lfs.*` keys set more than once with
 //! different values.
@@ -16,7 +10,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-use git_lfs_git::endpoint::{SshInfo, resolve_endpoint};
+use git_lfs_git::endpoint::{Operation, SshInfo, resolve_endpoint, resolve_endpoint_for};
 
 /// The filter settings printed at the end, as their raw config values.
 ///
@@ -53,8 +47,15 @@ pub fn run(cwd: &Path) -> Result<(), EnvError> {
     }
 
     emit_settings(cwd);
-    println!("AccessDownload=none");
-    println!("AccessUpload=none");
+    match git_dir.as_ref() {
+        Some(_) => {
+            let lfs_dir = git_lfs_git::lfs_dir(cwd).unwrap_or_default();
+            println!("LfsStorageDir={}", lfs_dir.display());
+        }
+        None => println!("LfsStorageDir=lfs"),
+    }
+    println!("AccessDownload={}", endpoint_access(cwd, false));
+    println!("AccessUpload={}", endpoint_access(cwd, true));
     let tus = bool_config(cwd, "lfs.tustransfers");
     let basic_only = bool_config(cwd, "lfs.basictransfersonly");
     let customs = custom_transfer_methods(cwd);
@@ -66,16 +67,23 @@ pub fn run(cwd: &Path) -> Result<(), EnvError> {
         "UploadTransfers={}",
         transfer_list(&customs, tus, basic_only)
     );
-
-    // In a repository this line was printed with the other paths.
-    if git_dir.is_none() {
-        println!("LfsStorageDir=lfs");
+    // Upstream prints the excludes first.
+    for (name, key) in [
+        ("FetchExclude", "lfs.fetchexclude"),
+        ("FetchInclude", "lfs.fetchinclude"),
+    ] {
+        let paths = clean_paths(cwd, key);
+        if !paths.is_empty() {
+            println!("{name}={}", paths.join(", "));
+        }
+    }
+    for ext in git_lfs_git::extension::list_extensions(cwd) {
+        println!("Extension[{}]={}", ext.priority, ext.name);
     }
 
     // Every `GIT_` environment variable, like upstream. Path variables
     // like `GIT_DIR` were made absolute at startup, so print the values
     // the user set instead.
-    println!();
     let mut vars: Vec<(String, String)> = std::env::vars()
         .filter(|(k, _)| k.starts_with("GIT_"))
         .map(|(k, v)| {
@@ -92,7 +100,6 @@ pub fn run(cwd: &Path) -> Result<(), EnvError> {
 
     // Outside a repository this still finds global and system values. A
     // config that can't be read prints `""`.
-    println!();
     for key in FILTER_KEYS {
         let value = git_lfs_git::config::get_effective(cwd, key)
             .ok()
@@ -222,7 +229,7 @@ fn print_ssh_line(ssh: &Option<SshInfo>) {
 }
 
 fn emit_paths_in_repo(cwd: &Path, git_dir: &Path, common_dir: &Path) {
-    let lfs_dir = common_dir.join("lfs");
+    let lfs_dir = git_lfs_git::lfs_dir(cwd).unwrap_or_else(|_| common_dir.join("lfs"));
     let media_dir = lfs_dir.join("objects");
     let tmp_dir = lfs_dir.join("tmp");
     let working_dir = working_dir(cwd);
@@ -239,9 +246,13 @@ fn emit_paths_in_repo(cwd: &Path, git_dir: &Path, common_dir: &Path) {
     // `.git`.
     println!("LocalGitStorageDir={}", common_dir.display());
     println!("LocalMediaDir={}", media_dir.display());
-    println!("LocalReferenceDirs=");
+    let references: Vec<String> = git_lfs_git::lfs_alternate_dirs(cwd)
+        .unwrap_or_default()
+        .iter()
+        .map(|dir| dir.display().to_string())
+        .collect();
+    println!("LocalReferenceDirs={}", references.join(", "));
     println!("TempDir={}", tmp_dir.display());
-    println!("LfsStorageDir={}", lfs_dir.display());
 }
 
 fn emit_paths_outside_repo() {
@@ -342,12 +353,68 @@ fn concurrent_transfers(cwd: &Path) -> usize {
 }
 
 /// The `lfs.<url>.access` value for `url`, or `none`.
+///
+/// Like upstream, the key has the URL without its username and password,
+/// the value is lowercased, and `private` means `basic`.
 fn access_for(cwd: &Path, url: &str) -> String {
-    let key = format!("lfs.{url}.access");
-    git_lfs_git::config::get_effective(cwd, &key)
+    let access_url = match url::Url::parse(url) {
+        Ok(mut parsed) if !parsed.username().is_empty() || parsed.password().is_some() => {
+            let _ = parsed.set_password(None);
+            let _ = parsed.set_username("");
+            parsed.to_string()
+        }
+        _ => url.to_owned(),
+    };
+    // `.lfsconfig` may set it too, under the exact URL.
+    let value = git_lfs_git::lfs_url_value(cwd, &access_url, "access").or_else(|| {
+        let key = format!("lfs.{access_url}.access");
+        git_lfs_git::config::get_effective(cwd, &key).ok().flatten()
+    });
+    match value {
+        Some(value) if !value.is_empty() => match value.to_lowercase().as_str() {
+            "private" => "basic".to_owned(),
+            other => other.to_owned(),
+        },
+        _ => "none".to_owned(),
+    }
+}
+
+/// The access mode of the default remote's endpoint for downloads, or
+/// for uploads if `upload`.
+fn endpoint_access(cwd: &Path, upload: bool) -> String {
+    let operation = if upload {
+        Operation::Upload
+    } else {
+        Operation::Download
+    };
+    match resolve_endpoint_for(cwd, None, operation) {
+        Ok(info) => access_for(cwd, &info.url),
+        Err(_) => "none".to_owned(),
+    }
+}
+
+/// The paths in a comma-separated config value such as `lfs.fetchinclude`,
+/// each trimmed and without one trailing slash, like upstream's
+/// `CleanPaths`.
+fn clean_paths(cwd: &Path, key: &str) -> Vec<String> {
+    let value = git_lfs_git::config::get_effective(cwd, key)
         .ok()
         .flatten()
-        .unwrap_or_else(|| "none".to_owned())
+        .unwrap_or_default();
+    if value.trim().is_empty() {
+        return Vec::new();
+    }
+    value
+        .trim()
+        .split(',')
+        .map(|part| {
+            let part = part.trim();
+            part.strip_suffix('/')
+                .or_else(|| part.strip_suffix('\\'))
+                .unwrap_or(part)
+                .to_owned()
+        })
+        .collect()
 }
 
 fn git_version() -> String {

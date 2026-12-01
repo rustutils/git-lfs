@@ -33,6 +33,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
   error, and so `--above` used a different threshold than upstream. A bare
   `k`, `m`, or `g` is now an error, as in upstream.
+- `git lfs env` prints what upstream does, in the same order:
+  - `AccessDownload`, `AccessUpload`, and the `auth=` of an endpoint show
+    `lfs.<url>.access` also when the URL has a username, and in lower
+    case. Before, the two access lines always said `none`.
+  - `LocalReferenceDirs` lists the LFS objects of repositories in Git's
+    alternates file. Before, it was always empty.
+  - The `FetchExclude`, `FetchInclude`, and `Extension[N]` lines are
+    printed when those are configured.
+  - The blank lines before the `GIT_` variables and the filter settings
+    are gone, and `LfsStorageDir` comes after `PruneRemoteName`.
 - A command line that can't be parsed, such as an unknown command or
   flag, exits 127, like upstream. Before, it exited 2.
 - `git lfs fetch` refuses `--all` with `--recent`, `--include`, or
