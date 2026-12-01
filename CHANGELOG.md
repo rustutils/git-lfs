@@ -10,125 +10,119 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
-- `git lfs track` escapes a backslash and a `#` anywhere in a pattern,
-  like upstream. Before, `git lfs track 'a\b.bin'` wrote a line that
-  matched `ab.bin` instead.
+- `git lfs track` escapes a backslash and a `#` anywhere in a pattern, like
+  upstream. Before, `git lfs track 'a\b.bin'` wrote a line that matched
+  `ab.bin` instead.
 - `git lfs track` skips a pattern that matches a forbidden file such as
-  `.gitattributes`, and tracks the others, like upstream. It only fails if
-  that leaves nothing new to track. Before, one such pattern stopped them
-  all.
-- `git lfs track` marks read-only files as modified too, such as lockable
-  ones, so Git converts them. Before, they were silently left out. If a
-  file can't be marked, it says so and exits 2, like upstream.
-- `GIT_LFS_TRACK_NO_INSTALL_HOOKS` is read as a boolean, like upstream, so
-  `0` or `false` leaves the hooks on. Before, any value turned them off.
-- `git lfs status` in a subdirectory shows paths relative to it, like
-  upstream: `a.dat`, not `../../sub/dir/a.dat`.
-- Sizes are printed like upstream's, in powers of 1000 and rounded: `2.5
-  KB` and `12 KB`. Before, `git lfs ls-files --size`, `prune`, and
-  `migrate` used powers of 1024 with two decimals, and the progress lines
-  wrote `kB`.
-- `git lfs migrate --above` and `migrate info --unit` read units like
-  upstream: `kb`, `mb`, and so on as powers of 1000, and `kib`, `mib`, and
-  so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
-  error, and so `--above` used a different threshold than upstream. A bare
-  `k`, `m`, or `g` is now an error, as in upstream.
-- Without a remote on the command line, the remote that the current
-  branch tracks is used, then `remote.lfsdefault`, then the only remote or
-  `origin`, like upstream. Before, it was always `origin` or the only
-  remote, so a branch that tracks another remote fetched its objects from
-  the wrong server. `git lfs env` shows `Endpoint=` only when that remote
-  is `origin`, and `AccessUpload` is the push remote's.
-- `git lfs fetch --recent` without a remote looks at the recent branches
-  of the default remote only, like upstream. Before, it looked at every
-  remote's.
+  `.gitattributes`, and tracks the others, like upstream. It only fails if that
+  leaves nothing new to track. Before, one such pattern stopped them all.
+- `git lfs track` marks read-only files as modified too, such as lockable ones,
+  so Git converts them. Before, they were silently left out. If a file can't be
+  marked, it says so and exits 2, like upstream.
+- `GIT_LFS_TRACK_NO_INSTALL_HOOKS` is read as a boolean, like upstream, so `0`
+  or `false` leaves the hooks on. Before, any value turned them off.
+- `git lfs status` in a subdirectory shows paths relative to it, like upstream:
+  `a.dat`, not `../../sub/dir/a.dat`.
+- Sizes are printed like upstream's, in powers of 1000 and rounded: `2.5 KB`
+  and `12 KB`. Before, `git lfs ls-files --size`, `prune`, and `migrate` used
+  powers of 1024 with two decimals, and the progress lines wrote `kB`.
+- `git lfs migrate --above` and `migrate info --unit` read units like upstream:
+  `kb`, `mb`, and so on as powers of 1000, and `kib`, `mib`, and so on as
+  powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an error, and so
+  `--above` used a different threshold than upstream. A bare `k`, `m`, or `g`
+  is now an error, as in upstream.
+- Without a remote on the command line, the remote that the current branch
+  tracks is used, then `remote.lfsdefault`, then the only remote or `origin`,
+  like upstream. Before, it was always `origin` or the only remote, so a branch
+  that tracks another remote fetched its objects from the wrong server. `git
+  lfs env` shows `Endpoint=` only when that remote is `origin`, and
+  `AccessUpload` is the push remote's.
+- `git lfs fetch --recent` without a remote looks at the recent branches of the
+  default remote only, like upstream. Before, it looked at every remote's.
 - A setting for a repository's URL, such as
-  `lfs.https://example.com/org/repo.access`, also applies to its LFS
-  endpoint, `https://example.com/org/repo.git/info/lfs`, like upstream.
-- The URL of the last `git fetch` is used as a last resort only when it's
-  on the first line of `FETCH_HEAD` and is made of letters, digits, and
-  `/.-:_`, like upstream.
-- Credentials are asked for with the URL of the default remote when no
-  remote is named, as Git itself asks, like upstream. Before, the query
-  had the LFS endpoint's URL, so with `credential.useHttpPath` a helper
-  kept a second entry.
-- A username in a remote's URL, as in `https://alice@example.com/repo`,
-  is sent with the credential query, to get that user's password, and an
-  askpass program is asked for the password only, like upstream. Before,
-  the first request went out with that username and an empty password.
-- `warning: current Git remote contains credentials` is printed when a
-  URL has a password, like upstream.
-- `git lfs migrate` fetches the remotes before it leaves out what they
-  already have, like upstream. `--skip-fetch` turns that off. Before, it
-  never fetched, so the flag did nothing. In a bare repository, nothing
-  is left out.
-- `git lfs migrate import --no-rewrite` commits only the files it
-  converts. Before, anything else that was staged went into the commit.
+  `lfs.https://example.com/org/repo.access`, also applies to its LFS endpoint,
+  `https://example.com/org/repo.git/info/lfs`, like upstream.
+- The URL of the last `git fetch` is used as a last resort only when it's on
+  the first line of `FETCH_HEAD` and is made of letters, digits, and `/.-:_`,
+  like upstream.
+- Credentials are asked for with the URL of the default remote when no remote
+  is named, as Git itself asks, like upstream. Before, the query had the LFS
+  endpoint's URL, so with `credential.useHttpPath` a helper kept a second
+  entry.
+- A username in a remote's URL, as in `https://alice@example.com/repo`, is sent
+  with the credential query, to get that user's password, and an askpass
+  program is asked for the password only, like upstream. Before, the first
+  request went out with that username and an empty password.
+- `warning: current Git remote contains credentials` is printed when a URL has
+  a password, like upstream.
+- `git lfs migrate` fetches the remotes before it leaves out what they already
+  have, like upstream. `--skip-fetch` turns that off. Before, it never fetched,
+  so the flag did nothing. In a bare repository, nothing is left out.
+- `git lfs migrate import --no-rewrite` commits only the files it converts.
+  Before, anything else that was staged went into the commit.
 - An askpass program may answer with an empty username or password, like
   upstream. A token as the username often has no password. Before, the
   credentials were dropped.
-- A credential helper that fails isn't asked again in the same run, and
-  when `git credential approve` fails, the credentials aren't kept for the
-  rest of the run either, like upstream. `credential fill error` is only
-  printed with `GIT_TRACE`.
-- `git lfs push --object-id` finds an object that is only in a Git
-  alternate, as a push of a branch already did.
+- A credential helper that fails isn't asked again in the same run, and when
+  `git credential approve` fails, the credentials aren't kept for the rest of
+  the run either, like upstream. `credential fill error` is only printed with
+  `GIT_TRACE`.
+- `git lfs push --object-id` finds an object that is only in a Git alternate,
+  as a push of a branch already did.
 - `lfs.storage` is supported: it names the directory for LFS objects and
-  temporary files, in place of `.git/lfs`. A relative path is taken from
-  the Git directory. Before, the setting was ignored.
+  temporary files, in place of `.git/lfs`. A relative path is taken from the
+  Git directory. Before, the setting was ignored.
 - `git lfs env` prints what upstream does, in the same order:
   - `AccessDownload`, `AccessUpload`, and the `auth=` of an endpoint show
-    `lfs.<url>.access` also when the URL has a username, and in lower
-    case. Before, the two access lines always said `none`.
+    `lfs.<url>.access` also when the URL has a username, and in lower case.
+    Before, the two access lines always said `none`.
   - `LocalReferenceDirs` lists the LFS objects of repositories in Git's
     alternates file. Before, it was always empty.
-  - The `FetchExclude`, `FetchInclude`, and `Extension[N]` lines are
-    printed when those are configured.
-  - The blank lines before the `GIT_` variables and the filter settings
-    are gone, and `LfsStorageDir` comes after `PruneRemoteName`.
-- `git lfs fetch --all` fetches every object, whatever `lfs.fetchinclude`
-  and `lfs.fetchexclude` say, like upstream, and says that it ignores
-  them. Before, it left out the objects they exclude.
+  - The `FetchExclude`, `FetchInclude`, and `Extension[N]` lines are printed
+    when those are configured.
+  - The blank lines before the `GIT_` variables and the filter settings are
+    gone, and `LfsStorageDir` comes after `PruneRemoteName`.
+- `git lfs fetch --all` fetches every object, whatever `lfs.fetchinclude` and
+  `lfs.fetchexclude` say, like upstream, and says that it ignores them. Before,
+  it left out the objects they exclude.
 - `git lfs fetch` says on stderr what it fetches, like upstream: `Fetching
-  reference refs/heads/main` for each ref, `Fetching all references...`
-  with `--all`, and the recent branches and days that `--recent` covers.
-- `git lfs pointer` prints SHA-256 blob IDs in a SHA-256 repository, as
-  `git hash-object` does there. Before, they were SHA-1.
+  reference refs/heads/main` for each ref, `Fetching all references...` with
+  `--all`, and the recent branches and days that `--recent` covers.
+- `git lfs pointer` prints SHA-256 blob IDs in a SHA-256 repository, as `git
+  hash-object` does there. Before, they were SHA-1.
 - The `creds: filling with GIT_ASKPASS` lines are only printed with
   `GIT_TRACE`, like upstream.
 - `git lfs uninstall` also removes hooks that an older version of Git LFS
   installed. Before, it left them unless they matched the current hook.
-- A command line that can't be parsed, such as an unknown command or
-  flag, exits 127, like upstream. Before, it exited 2.
-- `git lfs fetch` refuses `--all` with `--recent`, `--include`, or
-  `--exclude`, and `--json` with `--prune`, like upstream. Before, it
-  accepted them.
+- A command line that can't be parsed, such as an unknown command or flag,
+  exits 127, like upstream. Before, it exited 2.
+- `git lfs fetch` refuses `--all` with `--recent`, `--include`, or `--exclude`,
+  and `--json` with `--prune`, like upstream. Before, it accepted them.
 - `git lfs fetch` exits 2 when objects fail to download or an argument is
-  wrong, like upstream. Before, it exited 1. `git lfs logs show` does the
-  same for a log that doesn't exist.
-- `git lfs status` in a bare repository exits 128, like upstream. Before,
-  it exited 1.
-- SSH remote URLs are read the way Git reads them. An IPv6 address works,
-  as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
-  in the scp-like form, `[git@host:2222]:repo`, and a colon without a
-  port, `ssh://host:/repo`. Before, these gave a broken host or LFS
-  endpoint.
+  wrong, like upstream. Before, it exited 1. `git lfs logs show` does the same
+  for a log that doesn't exist.
+- `git lfs status` in a bare repository exits 128, like upstream. Before, it
+  exited 1.
+- SSH remote URLs are read the way Git reads them. An IPv6 address works, as in
+  `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port in the
+  scp-like form, `[git@host:2222]:repo`, and a colon without a port,
+  `ssh://host:/repo`. Before, these gave a broken host or LFS endpoint.
 - A netrc entry matches an IPv6 host, as `machine ::1` for
   `http://[::1]:8080/`. Before, no entry could.
-- Commands that read objects through `git cat-file` or scan history with
-  `git log`, such as `git lfs status`, `fsck`, `prune`, and `fetch
-  --recent`, no longer hang when Git writes a lot to stderr. When Git
-  fails there, the error now says what Git said.
-- `git lfs filter-process` no longer holds each file in memory, so
-  `git add` on a large file takes a few megabytes. Before, it took about
-  three times the file's size. `git lfs smudge` no longer does either, for
-  a file that isn't a pointer.
-- `git lfs` without a command exits 0 after printing the help, like
-  upstream. Before, it exited 1.
+- Commands that read objects through `git cat-file` or scan history with `git
+  log`, such as `git lfs status`, `fsck`, `prune`, and `fetch --recent`, no
+  longer hang when Git writes a lot to stderr. When Git fails there, the error
+  now says what Git said.
+- `git lfs filter-process` no longer holds each file in memory, so `git add` on
+  a large file takes a few megabytes. Before, it took about three times the
+  file's size. `git lfs smudge` no longer does either, for a file that isn't a
+  pointer.
+- `git lfs` without a command exits 0 after printing the help, like upstream.
+  Before, it exited 1.
 - A credential request whose URL has a line feed, a null byte, or, with
   `credential.protectProtocol` on, a carriage return, is refused before Git
-  runs, like upstream. Before, Git got the request cut off at that value, so
-  a credential helper could still be asked, and even prompt, for the host's
+  runs, like upstream. Before, Git got the request cut off at that value, so a
+  credential helper could still be asked, and even prompt, for the host's
   credentials, and its output could get mixed into git-lfs's.
 
 ## [0.12.1] - 2026-11-30
