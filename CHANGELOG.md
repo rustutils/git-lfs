@@ -10,6 +10,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- A file whose name isn't UTF-8, such as one in Latin-1, can be added and
+  checked out. Before, Git's filter stopped with `invalid utf-8 sequence` and
+  the `git add` or checkout failed.
 - `git lfs track` escapes a backslash and a `#` anywhere in a pattern, like
   upstream. Before, `git lfs track 'a\b.bin'` wrote a line that matched
   `ab.bin` instead.

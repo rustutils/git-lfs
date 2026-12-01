@@ -434,3 +434,32 @@ fn filter_process_large_file_that_is_not_a_pointer() {
         .has("\tlarge.dat");
     assert!(repo.read("large.dat") == contents);
 }
+
+/// Not from the shell suite. Git sends a file's name as the bytes it is,
+/// and one that isn't UTF-8 used to end the whole session.
+#[cfg(target_os = "linux")]
+#[test]
+fn filter_process_takes_a_file_name_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write(".gitattributes", "*.dat filter=lfs -text\n");
+    // café.dat, in Latin-1.
+    let name = OsStr::from_bytes(b"caf\xe9.dat");
+    let file = repo.path().join(name);
+    std::fs::write(&file, "contents\n").unwrap();
+
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add"]).ok();
+    repo.assert_local_object(&oid("contents\n"), 9);
+
+    std::fs::remove_file(&file).unwrap();
+    repo.command("git")
+        .args(["checkout", "--"])
+        .args([name])
+        .run()
+        .ok();
+    assert_eq!(std::fs::read(&file).unwrap(), b"contents\n");
+}

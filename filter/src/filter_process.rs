@@ -225,17 +225,33 @@ fn handshake<R: Read, W: Write>(
 fn read_headers<R: Read>(
     reader: &mut pktline::Reader<R>,
 ) -> Result<Option<HashMap<String, String>>, FilterProcessError> {
-    let first = reader.read_text()?;
+    let first = read_header(reader)?;
     let Some(first) = first else {
         // Git doesn't send a bare flush here. Treat it as the end.
         return Ok(None);
     };
     let mut map = HashMap::new();
     insert_kv(&mut map, &first);
-    while let Some(line) = reader.read_text()? {
+    while let Some(line) = read_header(reader)? {
         insert_kv(&mut map, &line);
     }
     Ok(Some(map))
+}
+
+/// Read one header line, or `None` for a flush packet.
+///
+/// A file name needn't be UTF-8, and failing here would end the whole
+/// session. Bytes that aren't are replaced, which only changes the name
+/// shown in messages, matched against the fetch filters, and given to
+/// extensions.
+fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<String>> {
+    let Some(mut bytes) = reader.read_packet()? else {
+        return Ok(None);
+    };
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn insert_kv(map: &mut HashMap<String, String>, line: &str) {
