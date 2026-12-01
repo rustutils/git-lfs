@@ -19,3 +19,14 @@ fn logs() {
     let last = repo.lfs(["logs", "last"]).ok().stdout();
     assert_eq!(last.trim_end(), log.trim_end());
 }
+
+/// Not in t-logs: a log that doesn't exist is an error with exit code 2.
+#[test]
+fn logs_show_missing_log() {
+    let t = Test::new();
+    let repo = t.init("logs-missing");
+    let run = repo.lfs(["logs", "show", "nope"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(run.stderr(), "Error reading log: nope\n", "{run}");
+}

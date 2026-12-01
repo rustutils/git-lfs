@@ -389,13 +389,9 @@ fn status_without_a_working_copy() {
         .args(["init", "--bare", name])
         .run()
         .ok();
-    let run = t
-        .repo(name)
-        .lfs_command()
-        .args(["status"])
-        .merged()
-        .run()
-        .fails();
+    let run = t.repo(name).lfs_command().args(["status"]).merged().run();
+    // Not checked by t-status, but upstream exits 128 here.
+    assert_eq!(run.code(), Some(128), "{run}");
     assert_output(&run, "This operation must be run in a work tree.");
 }
 

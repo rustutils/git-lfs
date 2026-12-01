@@ -84,6 +84,9 @@ fn strip_backticks_in_arg(arg: Arg) -> Arg {
     arg
 }
 
+/// The exit code for a command line that can't be parsed.
+const USAGE_ERROR: u8 = 127;
+
 fn main() -> ExitCode {
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the
@@ -99,8 +102,18 @@ fn main() -> ExitCode {
             return ExitCode::from(completion::run_complete(cmd, rest, descriptions));
         }
     }
-    let matches = cmd.get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let cli = match cmd
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+    {
+        Ok(cli) => cli,
+        Err(e) => {
+            e.print().ok();
+            // Help and version requests exit 0. A command line that
+            // can't be parsed exits 127, like upstream.
+            return ExitCode::from(if e.use_stderr() { USAGE_ERROR } else { 0 });
+        }
+    };
     if cli.version {
         println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
@@ -638,12 +651,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             match fetch::fetch(&cwd, &opts) {
                 Ok(outcome) => {
                     if !outcome.report.failed.is_empty() {
-                        // Upstream exits 2 here, not 1.
-                        return Err(format!(
+                        eprintln!(
                             "error: failed to fetch some objects from '{}'",
                             outcome.endpoint
-                        )
-                        .into());
+                        );
+                        return Ok(2);
                     }
                 }
                 Err(fetch::FetchCommandError::Usage(msg)) if msg == "Not in a Git repository." => {
@@ -654,6 +666,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 }
                 Err(fetch::FetchCommandError::Prune(e)) if e.exits_2() => {
                     eprintln!("{e}");
+                    return Ok(2);
+                }
+                Err(fetch::FetchCommandError::Usage(msg)) => {
+                    // Like upstream's `Exit`.
+                    eprintln!("{msg}");
                     return Ok(2);
                 }
                 Err(e) => return Err(e.into()),
@@ -1056,9 +1073,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     return Ok(128);
                 }
                 Err(status::StatusError::NotInWorkTree) => {
-                    // A bare repository. Upstream exits 128 here.
+                    // A bare repository.
                     println!("This operation must be run in a work tree.");
-                    return Ok(1);
+                    return Ok(128);
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -1219,7 +1236,14 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return match sub {
                 None => Ok(logs::list(&cwd)?),
                 Some(LogsSub::Last) => Ok(logs::last(&cwd)?),
-                Some(LogsSub::Show { name }) => Ok(logs::show(&cwd, &name)?),
+                Some(LogsSub::Show { name }) => match logs::show(&cwd, &name) {
+                    Err(e @ logs::LogsError::Read(_)) => {
+                        // Like upstream's `Exit`.
+                        eprintln!("{e}");
+                        Ok(2)
+                    }
+                    other => Ok(other?),
+                },
                 Some(LogsSub::Clear) => Ok(logs::clear(&cwd)?),
                 Some(LogsSub::Boomtown) => Ok(logs::boomtown(&cwd, &argv)?),
             };

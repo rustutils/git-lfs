@@ -433,9 +433,46 @@ fn fetch_with_missing_object() {
     t.server().delete_object(NAME, &oid("b"));
 
     // It fails, but fetches the other objects.
-    clone.lfs(["fetch", "origin", "main", "newbranch"]).fails();
+    let run = clone.lfs(["fetch", "origin", "main", "newbranch"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    let last = run.stderr().lines().last().unwrap_or_default().to_owned();
+    assert!(
+        last.starts_with("error: failed to fetch some objects from '"),
+        "{run}"
+    );
     clone.assert_local_object(&oid("a"), 1);
     clone.refute_local_object(&oid("b"));
+}
+
+/// Not in t-fetch: `--all` can't be combined with `--recent` or with path
+/// filters, and a bad argument exits 2.
+#[test]
+fn fetch_refuses_bad_arguments() {
+    let t = Test::new();
+    let clone = clone_with_newbranch(&t);
+    clone.remove_local_objects();
+    let all = "Cannot combine --all with --include or --exclude";
+    for (args, message) in [
+        (
+            &["fetch", "--all", "--recent"][..],
+            "Cannot combine --all with --recent",
+        ),
+        (&["fetch", "--all", "-I", "*.dat"], all),
+        (&["fetch", "--all", "-X", "*.dat"], all),
+        (
+            &["fetch", "--json", "--prune"],
+            "Cannot combine --json with --prune",
+        ),
+        (&["fetch", "origin", "nope"], "Invalid ref argument: "),
+    ] {
+        let run = clone.lfs(args.iter().copied());
+        assert_eq!(run.code(), Some(2), "{args:?}\n{run}");
+        assert_eq!(run.stdout(), "", "{args:?}\n{run}");
+        let stderr = run.stderr();
+        let first = stderr.lines().next().unwrap_or_default();
+        assert!(first.starts_with(message), "{args:?}\n{run}");
+        clone.refute_local_object(&oid("a"));
+    }
 }
 
 #[test]

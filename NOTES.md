@@ -83,9 +83,11 @@ come from reading the code.
 
 ### Minor differences from upstream
 
-- Exit codes: `fetch` with failed objects and `logs show` for a missing log
-  exit 1 where upstream exits 2. `status` in a bare repository exits 1, not
-  128.
+- Exit codes: an error without a case of its own prints with a `git-lfs:`
+  prefix and exits 1, where upstream mostly exits 2. A command line that
+  can't be parsed exits 127 like upstream, but also where upstream accepts
+  it, as in `git lfs migrate` without a command and `git lfs lock` without
+  a path, which exit 0 there.
 - `git lfs env` doesn't print the `FetchInclude`, `FetchExclude`, or
   `Extension[N]` lines.
 - Askpass: the trace line prints without `GIT_TRACE`, and empty usernames
@@ -95,10 +97,9 @@ come from reading the code.
   the first line.
 - `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
   repositories.
-- `git lfs fetch`: `--all` applies `lfs.fetchinclude`, conflicting flags
-  such as `--all --recent` are accepted, and `--recent` without a remote
-  looks at every remote. It doesn't print "Fetching reference" for each
-  ref on stderr.
+- `git lfs fetch`: `--all` applies `lfs.fetchinclude`, and `--recent`
+  without a remote looks at every remote. It doesn't print "Fetching
+  reference" for each ref on stderr.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
 - `git lfs uninstall` only removes hooks that exactly match the current

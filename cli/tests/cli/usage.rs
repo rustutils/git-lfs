@@ -24,3 +24,22 @@ fn usage_no_command_specified() {
         assert!(out.stdout().contains(USAGE), "git-lfs {args:?}\n{out}");
     }
 }
+
+/// Not in t-usage: a command line that can't be parsed exits 127, and
+/// says why on stderr.
+#[test]
+fn usage_errors_exit_127() {
+    let t = Test::new();
+    let repo = t.init("usage-errors");
+    for args in [
+        &["bogus"][..],
+        &["--bogus"],
+        &["fetch", "--bogus"],
+        &["fetch", "--recent=x"],
+        &["track", "--bogus"],
+    ] {
+        let run = repo.lfs(args.iter().copied());
+        assert_eq!(run.code(), Some(127), "{args:?}\n{run}");
+        assert!(!run.stderr().is_empty(), "{args:?}\n{run}");
+    }
+}

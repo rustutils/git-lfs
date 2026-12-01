@@ -128,6 +128,23 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         }
     }
 
+    // Upstream refuses these combinations, in this order.
+    if opts.json && opts.prune {
+        return Err(FetchCommandError::Usage(
+            "Cannot combine --json with --prune".into(),
+        ));
+    }
+    if opts.all && opts.recent {
+        return Err(FetchCommandError::Usage(
+            "Cannot combine --all with --recent".into(),
+        ));
+    }
+    if opts.all && (!opts.include.is_empty() || !opts.exclude.is_empty()) {
+        return Err(FetchCommandError::Usage(
+            "Cannot combine --all with --include or --exclude".into(),
+        ));
+    }
+
     let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
     if let Some(v) = crate::shared_repo_config(cwd) {

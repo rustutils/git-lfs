@@ -33,6 +33,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
   error, and so `--above` used a different threshold than upstream. A bare
   `k`, `m`, or `g` is now an error, as in upstream.
+- A command line that can't be parsed, such as an unknown command or
+  flag, exits 127, like upstream. Before, it exited 2.
+- `git lfs fetch` refuses `--all` with `--recent`, `--include`, or
+  `--exclude`, and `--json` with `--prune`, like upstream. Before, it
+  accepted them.
+- `git lfs fetch` exits 2 when objects fail to download or an argument is
+  wrong, like upstream. Before, it exited 1. `git lfs logs show` does the
+  same for a log that doesn't exist.
+- `git lfs status` in a bare repository exits 128, like upstream. Before,
+  it exited 1.
 - SSH remote URLs are read the way Git reads them. An IPv6 address works,
   as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
   in the scp-like form, `[git@host:2222]:repo`, and a colon without a
