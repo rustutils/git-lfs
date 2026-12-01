@@ -10,6 +10,18 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs track` escapes a backslash and a `#` anywhere in a pattern,
+  like upstream. Before, `git lfs track 'a\b.bin'` wrote a line that
+  matched `ab.bin` instead.
+- `git lfs track` skips a pattern that matches a forbidden file such as
+  `.gitattributes`, and tracks the others, like upstream. It only fails if
+  that leaves nothing new to track. Before, one such pattern stopped them
+  all.
+- `git lfs track` marks read-only files as modified too, such as lockable
+  ones, so Git converts them. Before, they were silently left out. If a
+  file can't be marked, it says so and exits 2, like upstream.
+- `GIT_LFS_TRACK_NO_INSTALL_HOOKS` is read as a boolean, like upstream, so
+  `0` or `false` leaves the hooks on. Before, any value turned them off.
 - SSH remote URLs are read the way Git reads them. An IPv6 address works,
   as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
   in the scp-like form, `[git@host:2222]:repo`, and a colon without a

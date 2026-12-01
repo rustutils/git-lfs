@@ -295,16 +295,19 @@ fn git_autocrlf(cwd: &Path) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
-/// Escape a pattern for `.gitattributes`.
+/// Escape a pattern for a `.gitattributes` line, as upstream does.
 ///
-/// Spaces become `[[:space:]]`, and a leading `#` is escaped so it isn't
-/// read as a comment.
+/// Doubles each backslash, writes a space as `[[:space:]]` so it doesn't
+/// end the pattern, and puts a backslash before each `#`. Glob characters
+/// stay, since the pattern is a glob. On Windows, upstream turns
+/// backslashes into slashes instead. This doesn't.
 pub fn escape_attr_pattern(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len());
-    for (i, c) in pattern.chars().enumerate() {
+    for c in pattern.chars() {
         match c {
+            '\\' => out.push_str("\\\\"),
             ' ' => out.push_str("[[:space:]]"),
-            '#' if i == 0 => out.push_str("\\#"),
+            '#' => out.push_str("\\#"),
             _ => out.push(c),
         }
     }
@@ -332,69 +335,62 @@ pub fn unescape_attr_pattern(escaped: &str) -> String {
 
 /// Escape a file name for `.gitattributes`, for `track --filename`.
 ///
-/// Backslashes are doubled, then `*`, `?`, `[`, and `]` are escaped, and
-/// spaces and a leading `#` are escaped as in [`escape_attr_pattern`]. On
-/// Windows, upstream turns backslashes into slashes instead. This doesn't.
+/// Like [`escape_attr_pattern`], and `*`, `?`, `[`, and `]` get a
+/// backslash too, so they stand for themselves.
 pub fn escape_glob_characters(pattern: &str) -> String {
-    // Double backslashes first, so the escapes added below stay single.
-    let mut step1 = String::with_capacity(pattern.len());
+    let mut out = String::with_capacity(pattern.len());
     for c in pattern.chars() {
-        if c == '\\' {
-            step1.push_str("\\\\");
-        } else {
-            step1.push(c);
-        }
-    }
-    let mut out = String::with_capacity(step1.len());
-    for (i, c) in step1.chars().enumerate() {
         match c {
+            '\\' => out.push_str("\\\\"),
             '*' | '?' | '[' | ']' => {
                 out.push('\\');
                 out.push(c);
             }
             ' ' => out.push_str("[[:space:]]"),
-            '#' if i == 0 => out.push_str("\\#"),
+            '#' => out.push_str("\\#"),
             _ => out.push(c),
         }
     }
     out
 }
 
-/// The name of a file in the index that `pattern` matches and that starts
-/// with `.git` or `.lfs`, if there is one.
+/// The files in the index that `pattern` matches and whose names start
+/// with `.git` or `.lfs`, as Git lists them.
 ///
 /// Like upstream's `blocklistItem`, this checks files Git lists for the
 /// pattern, not the pattern's text, so `*` is fine until such a file is
 /// added.
-pub fn forbidden_match(cwd: &Path, pattern: &str) -> Option<String> {
+pub fn forbidden_matches(cwd: &Path, pattern: &str) -> Vec<String> {
     // `git ls-files -x` doesn't handle a leading `/`.
     let safe = pattern.strip_prefix('/').unwrap_or(pattern);
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["ls-files", "--ignored", "--cached", "-z", "-x", safe])
-        .output()
-        .ok()?;
+        .output();
+    let Ok(out) = out else {
+        return Vec::new();
+    };
     if !out.status.success() {
-        return None;
+        return Vec::new();
     }
-    for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let path = std::str::from_utf8(record).ok()?;
-        let base = Path::new(path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if FORBIDDEN_PREFIXES.iter().any(|p| base.starts_with(p)) {
-            return Some(base);
-        }
-    }
-    None
+    let is_forbidden = |path: &&str| {
+        let base = Path::new(path).file_name().unwrap_or_default();
+        let base = base.to_string_lossy();
+        FORBIDDEN_PREFIXES.iter().any(|p| base.starts_with(p))
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .filter(is_forbidden)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Add a line for each pattern to `cwd/.gitattributes`.
 ///
 /// The file is only written if a line changed and this isn't a dry run.
-/// Patterns aren't checked with [`forbidden_match`] here.
+/// Patterns aren't checked with [`forbidden_matches`] here.
 pub fn track(
     cwd: &Path,
     patterns: &[String],
@@ -595,11 +591,19 @@ mod tests {
     }
 
     #[test]
-    fn escape_pattern_handles_spaces_and_leading_hash() {
+    fn escape_pattern_handles_spaces_hashes_and_backslashes() {
         assert_eq!(escape_attr_pattern(" "), "[[:space:]]");
         assert_eq!(escape_attr_pattern("foo bar/*"), "foo[[:space:]]bar/*");
         assert_eq!(escape_attr_pattern("#"), "\\#");
-        assert_eq!(escape_attr_pattern("foo#bar"), "foo#bar");
+        assert_eq!(escape_attr_pattern("foo#bar"), "foo\\#bar");
+        assert_eq!(escape_attr_pattern("a\\b"), "a\\\\b");
+        for pattern in ["a\\b #c", "\\#", "*.d\\at"] {
+            assert_eq!(
+                unescape_attr_pattern(&escape_attr_pattern(pattern)),
+                pattern
+            );
+        }
+        assert_eq!(escape_glob_characters("a#b\\c"), "a\\#b\\\\c");
     }
 
     #[test]

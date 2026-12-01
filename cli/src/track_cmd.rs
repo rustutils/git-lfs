@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use git_lfs_git::config::{self, ConfigScope};
 
+use crate::env::go_quote;
 use crate::install;
 use crate::lockable::{self, HeldLocks};
 use crate::track::{self, LockableMode, TrackOptions, TrackResult, unescape_attr_pattern};
@@ -52,10 +53,8 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
         work_tree.clone()
     };
 
-    // Best effort, like upstream. Any value of
-    // `GIT_LFS_TRACK_NO_INSTALL_HOOKS` turns it off, where upstream reads
-    // it as a boolean.
-    if std::env::var_os("GIT_LFS_TRACK_NO_INSTALL_HOOKS").is_none() {
+    // Best effort, like upstream.
+    if !git_lfs_git::config::env_bool("GIT_LFS_TRACK_NO_INSTALL_HOOKS", false) {
         let _ = install::try_install_hooks(args.cwd);
     }
 
@@ -63,14 +62,23 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
         return list(args.cwd, args.json, args.no_excluded);
     }
 
-    // t-track.sh greps stdout for this message. Unlike upstream, one
-    // forbidden pattern stops the others from being tracked too.
+    // A pattern that matches a forbidden file is left out, as in
+    // upstream, and the others are tracked. t-track.sh greps stdout for
+    // the message.
+    let mut allowed: Vec<String> = Vec::new();
     for pat in args.patterns {
-        if let Some(forbidden) = track::forbidden_match(args.cwd, pat) {
-            println!("Pattern '{pat}' matches forbidden file '{forbidden}'");
-            return Ok(1);
+        let forbidden = track::forbidden_matches(args.cwd, pat);
+        for file in &forbidden {
+            println!(
+                "Pattern '{pat}' matches forbidden file '{file}'. If you would like \
+                 to track {file}, modify '.gitattributes' manually."
+            );
+        }
+        if forbidden.is_empty() {
+            allowed.push(pat.clone());
         }
     }
+    let any_forbidden = allowed.len() < args.patterns.len();
 
     let lockable = if args.lockable {
         LockableMode::Yes
@@ -100,9 +108,9 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     let mut already_supported: Vec<String> = Vec::new();
     let mut to_track: Vec<String> = Vec::new();
     if args.no_modify_attrs {
-        to_track.extend(args.patterns.iter().cloned());
+        to_track.extend(allowed.iter().cloned());
     } else {
-        for pat in args.patterns {
+        for pat in &allowed {
             let full = join_repo_relative(&cwd_prefix, pat);
             let already = known_full.iter().any(|(p, lockable_flag)| {
                 *p == full
@@ -141,9 +149,9 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // Report in argument order. `outcome.patterns` holds the arguments
     // that weren't already supported, in order.
     let mut tracked_iter = outcome.patterns.iter();
-    for pat in args.patterns {
+    for pat in &allowed {
         if already_supported.iter().any(|p| p == pat) {
-            println!("\"{pat}\" already supported");
+            println!("{} already supported", go_quote(pat));
             continue;
         }
         let Some(p) = tracked_iter.next() else {
@@ -152,10 +160,10 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
         let display = unescape_attr_pattern(&p.pattern);
         match p.result {
             TrackResult::Added | TrackResult::Replaced => {
-                println!("Tracking \"{display}\"");
+                println!("Tracking {}", go_quote(&display));
             }
             TrackResult::AlreadyTracked => {
-                println!("\"{display}\" already supported");
+                println!("{} already supported", go_quote(&display));
             }
         }
     }
@@ -171,6 +179,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // when no file matches.
     let mut attrs: Option<git_lfs_git::AttrSet> = None;
     let mut held: Option<HeldLocks> = None;
+    let mut saw_error = false;
 
     for p in &outcome.patterns {
         let restage = !matches!(p.result, TrackResult::AlreadyTracked);
@@ -187,8 +196,11 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
                 if args.verbose || args.dry_run {
                     println!("Touching \"{path}\"");
                 }
-                if !args.dry_run {
-                    let _ = touch_mtime(args.cwd, path);
+                if !args.dry_run
+                    && let Err(e) = touch_mtime(args.cwd, path)
+                {
+                    eprintln!("Error marking {} modified: {e}", go_quote(path));
+                    saw_error = true;
                 }
             }
         }
@@ -220,6 +232,15 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
         }
     }
 
+    if saw_error {
+        return Ok(2);
+    }
+    // Like upstream, it's only an error if the forbidden patterns left
+    // nothing new to track.
+    let added = |p: &track::TrackedPattern| matches!(p.result, TrackResult::Added);
+    if any_forbidden && !outcome.patterns.iter().any(added) {
+        return Ok(1);
+    }
     Ok(0)
 }
 
@@ -382,11 +403,15 @@ fn git_rev_parse_show_prefix(cwd: &Path) -> Option<String> {
 
 /// Set the mtime of `cwd/path` to now.
 ///
-/// Opens the file for writing, so a read-only file fails. The caller
-/// ignores errors, where upstream reports them and exits 2.
+/// A read-only file, such as a lockable one, is fine: on Unix its owner
+/// can set the time through a handle opened for reading. Windows needs
+/// one opened for writing, which is tried next.
 fn touch_mtime(cwd: &Path, path: &str) -> std::io::Result<()> {
     let full = cwd.join(path);
     let now = std::time::SystemTime::now();
-    let f = std::fs::OpenOptions::new().write(true).open(&full)?;
-    f.set_modified(now)
+    let touched = std::fs::File::open(&full).and_then(|f| f.set_modified(now));
+    touched.or_else(|_| {
+        let f = std::fs::OpenOptions::new().write(true).open(&full)?;
+        f.set_modified(now)
+    })
 }

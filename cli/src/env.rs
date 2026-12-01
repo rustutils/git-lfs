@@ -127,7 +127,7 @@ fn warn_clashes(cwd: &Path) {
 }
 
 /// Quote `s` like Go's `%q`, which upstream prints config values with.
-fn go_quote(s: &str) -> String {
+pub(crate) fn go_quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

@@ -1,4 +1,8 @@
 //! `t-track.sh`.
+//!
+//! "track escapes backslash and hash", "track with a forbidden pattern
+//! tracks the others", and "track touches read-only files" aren't from the
+//! shell suite.
 
 use crate::harness::{Repo, Run, Test, git_lfs, oid};
 
@@ -424,6 +428,15 @@ fn track_git_lfs_track_no_install_hooks() {
         .run()
         .ok();
     assert_no_hooks();
+
+    // The shell test stops here. The variable is a boolean, so a false
+    // value leaves the hooks on.
+    repo.lfs_command()
+        .args(["track"])
+        .env("GIT_LFS_TRACK_NO_INSTALL_HOOKS", "0")
+        .run()
+        .ok();
+    assert!(repo.git_dir().join("hooks/pre-push").exists());
 }
 
 #[test]
@@ -599,4 +612,97 @@ fn json_output() {
     );
     let run = repo.lfs(["track", "--json"]).ok();
     assert_eq!(run.stdout(), expected, "{run}");
+}
+
+/// A backslash or a `#` anywhere in a pattern is escaped in
+/// `.gitattributes`, so the pattern matches the file it names. Unescaped,
+/// `back\slash.x` would match `backslash.x`.
+#[test]
+fn track_escapes_backslash_and_hash() {
+    let t = Test::new();
+    let repo = t.init("track-backslash-hash");
+    let files = [r"back\slash.x", "a#b.x", "#lead.x"];
+    let run = repo.command(git_lfs()).args(["track"]).args(files).run();
+    // The names are quoted as Go's `%q` does, which doubles a backslash.
+    run.ok()
+        .has(r#"Tracking "back\\slash.x""#)
+        .has(r##"Tracking "a#b.x""##)
+        .has(r##"Tracking "#lead.x""##);
+    // Upstream writes the lines in another order.
+    let attributes = repo.read(".gitattributes");
+    let mut lines: Vec<&str> = attributes.lines().collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            r"\#lead.x filter=lfs diff=lfs merge=lfs -text",
+            r"a\#b.x filter=lfs diff=lfs merge=lfs -text",
+            r"back\\slash.x filter=lfs diff=lfs merge=lfs -text",
+        ]
+    );
+
+    // Tracking them again finds them, and adds nothing.
+    let run = repo.command(git_lfs()).args(["track"]).args(files).run();
+    assert_eq!(run.ok().count("already supported"), 3);
+    assert_eq!(repo.read(".gitattributes").lines().count(), 3);
+
+    // Git reads the lines as these files, and not as `backslash.x`.
+    let run = repo
+        .command("git")
+        .args(["check-attr", "filter", "--"])
+        .args(files)
+        .args(["backslash.x"])
+        .run()
+        .ok();
+    assert_eq!(run.count(": filter: lfs"), 3, "{run}");
+    assert!(
+        run.stdout().contains("backslash.x: filter: unspecified"),
+        "{run}"
+    );
+}
+
+/// A pattern that matches a forbidden file is left out with a message, and
+/// the other patterns are tracked.
+#[test]
+fn track_with_a_forbidden_pattern_tracks_the_others() {
+    let t = Test::new();
+    let repo = attributes_committed(&t, "track-forbidden-and-others");
+    let run = repo.lfs(["track", ".gitattributes", "*.zzz"]).ok();
+    run.has(
+        "Pattern '.gitattributes' matches forbidden file '.gitattributes'. \
+         If you would like to track .gitattributes, modify '.gitattributes' manually.",
+    )
+    .has(r#"Tracking "*.zzz""#);
+    assert_eq!(
+        repo.read(".gitattributes"),
+        "*.zzz filter=lfs diff=lfs merge=lfs -text\n"
+    );
+
+    // With nothing left to track, it fails.
+    let run = repo.lfs(["track", ".gitattributes", "*.zzz"]);
+    assert_eq!(run.code(), Some(1), "{run}");
+    assert_eq!(repo.read(".gitattributes").lines().count(), 1);
+}
+
+/// Files a new pattern matches get a new modification time, so Git takes
+/// another look at them. That includes read-only files, such as lockable
+/// ones.
+#[test]
+fn track_touches_read_only_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    let repo = t.init("track-touch-read-only");
+    repo.write("a.dat", "a");
+    repo.git(["add", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a.dat"]).ok();
+    repo.age(&["a.dat"]);
+    let path = repo.path().join("a.dat");
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    repo.lfs(["track", "*.dat"]).ok();
+    let after = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert!(after > before, "{before:?} to {after:?}");
+    // Git now sees that the file should be a pointer.
+    repo.git(["status", "--porcelain"]).ok().has(" M a.dat");
 }

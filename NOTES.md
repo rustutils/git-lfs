@@ -115,10 +115,8 @@ come from reading the code.
   `--skip-fetch` does nothing. It excludes remote-tracking refs in a bare
   repository too, which upstream doesn't. `--no-rewrite` commits
   everything staged.
-- `git lfs track`: any value of `GIT_LFS_TRACK_NO_INSTALL_HOOKS` disables
-  the hook install, one forbidden pattern stops the others, a failed touch
-  of a read-only file is ignored, and `escape_attr_pattern` only escapes a
-  leading `#`.
+- `git lfs track` doesn't print `Tracking "<pattern>"` for a pattern it
+  then refuses as forbidden. Upstream prints it first.
 - With no remote named, credential queries use the LFS endpoint URL
   rather than origin's, and a URL with only a username sends Basic
   credentials with an empty password.
