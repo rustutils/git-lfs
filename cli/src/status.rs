@@ -365,11 +365,13 @@ fn repo_root(cwd: &Path) -> Option<std::path::PathBuf> {
     }
 }
 
-/// Make a repo-relative path relative to `cwd`.
+/// Make a repo-relative path relative to `cwd`, like upstream's
+/// `relativize`.
 ///
-/// Climbs to the root with one `..` per level below it, so a file under
-/// `cwd` shows as `../dir/file`. Falls back to the repo-relative path if
-/// either directory can't be canonicalized.
+/// The directories the two share are dropped, and each of the others
+/// above `cwd` becomes a `..`. From `sub/deep`, `sub/deep/a` shows as `a`
+/// and `sub/b` as `../b`. Falls back to the repo-relative path if either
+/// directory can't be canonicalized.
 fn display_path(cwd: &Path, repo_root: &Path, repo_rel: &str) -> String {
     let (Ok(cwd_abs), Ok(root_abs)) = (cwd.canonicalize(), repo_root.canonicalize()) else {
         return repo_rel.to_owned();
@@ -377,15 +379,25 @@ fn display_path(cwd: &Path, repo_root: &Path, repo_rel: &str) -> String {
     let Ok(rel_in_repo) = cwd_abs.strip_prefix(&root_abs) else {
         return repo_rel.to_owned();
     };
-    let depth = rel_in_repo.components().count();
-    if depth == 0 {
-        return repo_rel.to_owned();
-    }
-    let mut prefix = String::new();
-    for _ in 0..depth {
-        prefix.push_str("../");
-    }
-    format!("{prefix}{repo_rel}")
+    let from: Vec<String> = rel_in_repo
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    relativize(&from, repo_rel)
+}
+
+/// The path `to` as seen from the directory with the components `from`,
+/// both relative to the same directory.
+fn relativize(from: &[String], to: &str) -> String {
+    let to: Vec<&str> = to.split('/').collect();
+    let shared = from
+        .iter()
+        .zip(&to)
+        .take_while(|(from, to)| from == to)
+        .count();
+    let mut out = "../".repeat(from.len() - shared);
+    out.push_str(&to[shared..].join("/"));
+    out
 }
 
 fn current_head(cwd: &Path) -> Option<String> {
@@ -566,5 +578,29 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!(r[0].src_name, "a");
         assert_eq!(r[1].src_name, "c");
+    }
+
+    #[test]
+    fn relativize_drops_shared_directories() {
+        let from = |dir: &str| -> Vec<String> {
+            dir.split('/')
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        for (dir, path, shown) in [
+            ("", "a.dat", "a.dat"),
+            ("", "sub/a.dat", "sub/a.dat"),
+            ("sub", "a.dat", "../a.dat"),
+            ("sub", "sub/a.dat", "a.dat"),
+            ("sub/deep", "sub/deep/a.dat", "a.dat"),
+            ("sub/deep", "sub/deep/below/a.dat", "below/a.dat"),
+            ("sub/deep", "sub/a.dat", "../a.dat"),
+            ("sub/deep", "sub/beside/a.dat", "../beside/a.dat"),
+            ("sub/deep", "other/a.dat", "../../other/a.dat"),
+            ("sub/deep", "subx/a.dat", "../../subx/a.dat"),
+        ] {
+            assert_eq!(relativize(&from(dir), path), shown, "{path} from {dir:?}");
+        }
     }
 }

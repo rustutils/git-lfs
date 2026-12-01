@@ -1,4 +1,7 @@
 //! `t-status.sh`.
+//!
+//! "status in a nested sub directory" isn't from the shell suite, whose
+//! sub directory test only has a file above the directory.
 
 use crate::harness::{Repo, Run, Test, git_lfs, oid};
 
@@ -144,6 +147,47 @@ fn status_in_a_sub_directory() {
             None,
             &[],
             &["../file.dat (LFS: f0e4c2f -> File: 99b3bcf)".into()],
+        ),
+    );
+}
+
+/// Paths are relative to the current directory: plain for a file in it,
+/// and through `..` for one above it or beside it.
+#[test]
+fn status_in_a_nested_sub_directory() {
+    let t = Test::new();
+    let repo = tracked(&t, "status-nested-sub-directory");
+    repo.write("above.dat", "asdf");
+    repo.git(["add", ".gitattributes", "above.dat"]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo.write("above.dat", "ASDF");
+    for file in [
+        "sub/deep/here.dat",
+        "sub/deep/below/it.dat",
+        "sub/beside/it.dat",
+    ] {
+        repo.write(file, file);
+    }
+    repo.git(["add", "sub"]).ok();
+
+    let run = repo.at("sub/deep").lfs(["status"]).ok();
+    let staged = ["../beside/it.dat", "below/it.dat", "here.dat"];
+    let files = [
+        "sub/beside/it.dat",
+        "sub/deep/below/it.dat",
+        "sub/deep/here.dat",
+    ];
+    let staged: Vec<String> = staged
+        .iter()
+        .zip(files)
+        .map(|(shown, file)| format!("{shown} (LFS: {})", short(file)))
+        .collect();
+    assert_output(
+        &run,
+        &expected(
+            None,
+            &staged,
+            &["../../above.dat (LFS: f0e4c2f -> File: 99b3bcf)".into()],
         ),
     );
 }

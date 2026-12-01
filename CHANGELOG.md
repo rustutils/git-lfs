@@ -22,6 +22,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   file can't be marked, it says so and exits 2, like upstream.
 - `GIT_LFS_TRACK_NO_INSTALL_HOOKS` is read as a boolean, like upstream, so
   `0` or `false` leaves the hooks on. Before, any value turned them off.
+- `git lfs status` in a subdirectory shows paths relative to it, like
+  upstream: `a.dat`, not `../../sub/dir/a.dat`.
 - SSH remote URLs are read the way Git reads them. An IPv6 address works,
   as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
   in the scp-like form, `[git@host:2222]:repo`, and a colon without a
