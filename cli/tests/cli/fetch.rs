@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::harness::{Commit, Repo, Test, oid};
+use crate::harness::{Commit, Repo, Run, Test, oid};
 
 const NAME: &str = "t-fetch";
 
@@ -473,6 +473,76 @@ fn fetch_refuses_bad_arguments() {
         assert!(first.starts_with(message), "{args:?}\n{run}");
         clone.refute_local_object(&oid("a"));
     }
+}
+
+/// The lines of a run's stderr that start with `Fetching` or `Ignoring`.
+fn announcements(run: &Run) -> Vec<String> {
+    run.stderr()
+        .lines()
+        .filter(|l| l.starts_with("Fetching") || l.starts_with("Ignoring"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Not in t-fetch: `fetch` names each ref on stderr with its full name,
+/// and `pull` doesn't.
+#[test]
+fn fetch_announces_references() {
+    let t = Test::new();
+    let clone = clone_with_newbranch(&t);
+    let head = clone.rev_parse("HEAD");
+    let main = "Fetching reference refs/heads/main";
+
+    assert_eq!(announcements(&clone.lfs(["fetch"]).ok()), [main]);
+    let run = clone.lfs(["fetch", "origin", "HEAD", "newbranch", &head]);
+    assert_eq!(
+        announcements(&run.ok()),
+        [
+            main,
+            "Fetching reference refs/heads/newbranch",
+            &format!("Fetching reference {head}"),
+        ]
+    );
+    let run = clone.lfs(["fetch", "origin", "origin/newbranch"]).ok();
+    assert_eq!(
+        announcements(&run),
+        ["Fetching reference refs/remotes/origin/newbranch"]
+    );
+    assert_eq!(
+        announcements(&clone.lfs(["fetch", "--all"]).ok()),
+        ["Fetching all references..."]
+    );
+    assert_eq!(announcements(&clone.lfs(["pull"]).ok()), [""; 0]);
+
+    clone.git(["checkout", "--detach"]).ok();
+    assert_eq!(
+        announcements(&clone.lfs(["fetch"]).ok()),
+        ["Fetching reference HEAD"]
+    );
+}
+
+/// Not in t-fetch: `--all` fetches every object, whatever
+/// `lfs.fetchinclude` and `lfs.fetchexclude` say, and says so.
+#[test]
+fn fetch_all_ignores_configured_paths() {
+    let t = Test::new();
+    let clone = clone_with_newbranch(&t);
+    clone.git(["config", "lfs.fetchexclude", "*.dat"]).ok();
+
+    clone.lfs(["fetch", "origin", "main", "newbranch"]).ok();
+    clone.refute_local_object(&oid("a"));
+    clone.refute_local_object(&oid("b"));
+
+    let run = clone.lfs(["fetch", "--all"]).ok();
+    assert_eq!(
+        announcements(&run),
+        [
+            "Ignoring global include / exclude paths to fulfil --all",
+            "Fetching all references...",
+        ]
+    );
+    clone.assert_local_object(&oid("a"), 1);
+    clone.assert_local_object(&oid("b"), 1);
 }
 
 #[test]

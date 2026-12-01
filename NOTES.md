@@ -97,9 +97,7 @@ come from reading the code.
   the first line.
 - `git lfs pointer` always computes SHA-1 blob IDs, even in SHA-256
   repositories.
-- `git lfs fetch`: `--all` applies `lfs.fetchinclude`, and `--recent`
-  without a remote looks at every remote. It doesn't print "Fetching
-  reference" for each ref on stderr.
+- `git lfs fetch --recent` without a remote looks at every remote.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
 - `git lfs uninstall` only removes hooks that exactly match the current

@@ -13,10 +13,6 @@
 //! history (see [`recent_walk`]). Then the include and exclude patterns
 //! drop objects by path, and objects already in the store are dropped
 //! unless `--refetch` is given.
-//!
-//! Unlike upstream, `--all` doesn't ignore `lfs.fetchinclude` and
-//! `lfs.fetchexclude`, and isn't rejected together with `--recent`,
-//! `--include`, or `--exclude`.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -66,6 +62,9 @@ pub struct FetchOptions<'a> {
     pub include: &'a [String],
     /// Values of `--exclude`, used like `include` with `lfs.fetchexclude`.
     pub exclude: &'a [String],
+    /// Print `Fetching reference <ref>` on stderr for each ref, as `git
+    /// lfs fetch` does and `git lfs pull` doesn't.
+    pub announce_refs: bool,
 }
 
 /// The result of [`fetch`].
@@ -143,6 +142,34 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         return Err(FetchCommandError::Usage(
             "Cannot combine --all with --include or --exclude".into(),
         ));
+    }
+
+    if opts.all {
+        let set = |key| {
+            git_lfs_git::config::get_effective(cwd, key)
+                .ok()
+                .flatten()
+                .is_some_and(|v| !v.trim().is_empty())
+        };
+        if set("lfs.fetchinclude") || set("lfs.fetchexclude") {
+            eprintln!("Ignoring global include / exclude paths to fulfil --all");
+        }
+        if opts.announce_refs && ref_args.is_empty() {
+            eprintln!("Fetching all references...");
+        }
+    }
+    if opts.announce_refs && !opts.all {
+        let head = ["HEAD".to_owned()];
+        let names = if ref_args.is_empty() {
+            &head[..]
+        } else {
+            &ref_args[..]
+        };
+        for name in names {
+            if let Some(full) = full_ref_name(cwd, name) {
+                eprintln!("Fetching reference {full}");
+            }
+        }
     }
 
     let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
@@ -235,11 +262,25 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         } else {
             walk_refs.clone()
         };
-        recent_walk(cwd, &fp_cfg, remote.as_deref(), &anchors, &mut pointers)?;
+        recent_walk(
+            cwd,
+            &fp_cfg,
+            remote.as_deref(),
+            &anchors,
+            &mut pointers,
+            opts.announce_refs,
+        )?;
     }
 
-    let include_set = build_pattern_set(cwd, opts.include, "lfs.fetchinclude")?;
-    let exclude_set = build_pattern_set(cwd, opts.exclude, "lfs.fetchexclude")?;
+    // `--all` means every object, so it leaves the configured paths out.
+    let (include_set, exclude_set) = if opts.all {
+        (None, None)
+    } else {
+        (
+            build_pattern_set(cwd, opts.include, "lfs.fetchinclude")?,
+            build_pattern_set(cwd, opts.exclude, "lfs.fetchexclude")?,
+        )
+    };
     let filtered: Vec<PointerEntry> = pointers
         .into_iter()
         .filter(|p| paths_pass_filter(&p.paths, &include_set, &exclude_set))
@@ -678,6 +719,38 @@ fn is_remote_or_url(cwd: &Path, name: &str) -> bool {
     matches!(git_lfs_git::config::get_effective(cwd, &key), Ok(Some(_)))
 }
 
+/// The output of `git rev-parse <args>`, if it succeeds.
+fn rev_parse(cwd: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .arg("rev-parse")
+        .args(args)
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The ID of the commit that `name` resolves to.
+fn commit_id(cwd: &Path, name: &str) -> Option<String> {
+    rev_parse(cwd, &["--verify", "--quiet", &format!("{name}^{{commit}}")])
+}
+
+/// `name` as upstream prints it: the full name of a ref, such as
+/// `refs/heads/main` for `main` or for a `HEAD` that is on it, and
+/// anything else as it was given.
+fn full_ref_name(cwd: &Path, name: &str) -> Option<String> {
+    let full = rev_parse(cwd, &["--symbolic-full-name", name])?;
+    Some(if full.is_empty() {
+        name.to_owned()
+    } else {
+        full
+    })
+}
+
 pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
     // `git rev-parse --verify` rejects ranges, which `git lfs fsck`
     // accepts, so check each side.
@@ -713,6 +786,7 @@ fn recent_walk(
     remote: Option<&str>,
     named_refs: &[String],
     pointers: &mut Vec<PointerEntry>,
+    announce: bool,
 ) -> Result<(), FetchCommandError> {
     use std::collections::HashSet;
     use std::time::{Duration, SystemTime};
@@ -736,7 +810,29 @@ fn recent_walk(
             cfg.fetch_recent_refs_include_remotes,
             only_remote,
         )?;
+        if announce {
+            let days = cfg.fetch_recent_refs_days;
+            let unit = if days == 1 { "day" } else { "days" };
+            eprintln!("Fetching recent branches within {days} {unit}");
+        }
+        // Like upstream, skip a ref at a commit that another ref
+        // already covers.
+        let mut seen: HashSet<String> = named_refs
+            .iter()
+            .filter_map(|r| commit_id(cwd, r))
+            .collect();
         for r in refs {
+            if !seen.insert(r.oid.clone()) {
+                continue;
+            }
+            if announce {
+                let short = r
+                    .full
+                    .strip_prefix("refs/heads/")
+                    .or_else(|| r.full.strip_prefix("refs/remotes/"))
+                    .unwrap_or(&r.full);
+                eprintln!("Fetching reference {short}");
+            }
             recent_refs.push(r.full);
         }
     }
@@ -766,6 +862,14 @@ fn recent_walk(
             let Some(tip_unix) = ref_tip_unix(cwd, r) else {
                 continue;
             };
+            if announce {
+                let days = cfg.fetch_recent_commits_days;
+                let unit = if days == 1 { "day" } else { "days" };
+                let name = rev_parse(cwd, &["--abbrev-ref", r])
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| (*r).to_owned());
+                eprintln!("Fetching changes within {days} {unit} of {name}");
+            }
             let commits_since = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64)
                 - day * cfg.fetch_recent_commits_days as u32;
             for entry in git_lfs_git::scanner::scan_previous_versions(cwd, r, commits_since)? {

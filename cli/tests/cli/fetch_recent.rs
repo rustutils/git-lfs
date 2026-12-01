@@ -229,3 +229,46 @@ fn fetch_recent_window_for_each_recent_branch() {
         clone.assert_local_object(&oid(contents), 2);
     }
 }
+
+/// Not in t-fetch-recent: `--recent` says on stderr which refs and
+/// history it looks at. A recent ref at a commit that was already named
+/// isn't looked at again.
+#[test]
+fn fetch_recent_announces_what_it_fetches() {
+    let t = Test::new();
+    let clone = clone(
+        &t,
+        &[
+            ("lfs.fetchrecentrefsdays", "7"),
+            ("lfs.fetchrecentremoterefs", "false"),
+            ("lfs.fetchrecentcommitsdays", "1"),
+        ],
+    );
+    clone.git(["branch", "same_as_main"]).ok();
+
+    let run = clone.lfs(["fetch", "--recent", "origin", "main"]).ok();
+    let stderr = run.stderr();
+    let mut lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("Fetching"))
+        .collect();
+    assert_eq!(
+        lines[..3],
+        [
+            "Fetching reference refs/heads/main",
+            "Fetching recent branches within 7 days",
+            "Fetching reference other_branch",
+        ],
+        "{run}"
+    );
+    // Upstream prints these two in any order.
+    lines[3..].sort();
+    assert_eq!(
+        lines[3..],
+        [
+            "Fetching changes within 1 day of main",
+            "Fetching changes within 1 day of other_branch",
+        ],
+        "{run}"
+    );
+}

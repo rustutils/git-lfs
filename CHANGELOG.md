@@ -46,6 +46,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
     printed when those are configured.
   - The blank lines before the `GIT_` variables and the filter settings
     are gone, and `LfsStorageDir` comes after `PruneRemoteName`.
+- `git lfs fetch --all` fetches every object, whatever `lfs.fetchinclude`
+  and `lfs.fetchexclude` say, like upstream, and says that it ignores
+  them. Before, it left out the objects they exclude.
+- `git lfs fetch` says on stderr what it fetches, like upstream: `Fetching
+  reference refs/heads/main` for each ref, `Fetching all references...`
+  with `--all`, and the recent branches and days that `--recent` covers.
 - A command line that can't be parsed, such as an unknown command or
   flag, exits 127, like upstream. Before, it exited 2.
 - `git lfs fetch` refuses `--all` with `--recent`, `--include`, or

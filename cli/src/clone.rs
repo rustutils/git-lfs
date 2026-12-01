@@ -109,6 +109,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
                 recent: false,
                 include: &decoded.include,
                 exclude: &decoded.exclude,
+                announce_refs: false,
             };
             fetch::fetch(&clonedir, &opts)?;
         } else {

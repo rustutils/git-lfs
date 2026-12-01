@@ -647,6 +647,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 recent,
                 include: &include,
                 exclude: &exclude,
+                announce_refs: true,
             };
             match fetch::fetch(&cwd, &opts) {
                 Ok(outcome) => {

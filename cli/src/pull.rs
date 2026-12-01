@@ -56,6 +56,7 @@ pub fn pull_with_filter(
         recent: false,
         include,
         exclude,
+        announce_refs: false,
     };
     let outcome = fetch::fetch(cwd, &opts)?;
     // Like upstream, the objects that did download are checked out before
