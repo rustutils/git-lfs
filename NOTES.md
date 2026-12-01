@@ -94,8 +94,6 @@ come from reading the code.
 - Askpass: empty usernames and passwords are rejected. A failed `git
   credential approve` isn't rolled back from the cache. `credential fill
   error` prints without `GIT_TRACE`.
-- `read_fetch_head_url` reads the first line containing " of ", not just
-  the first line.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
 - `git lfs migrate --everything` doesn't rewrite remote-tracking branches,

@@ -45,6 +45,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A setting for a repository's URL, such as
   `lfs.https://example.com/org/repo.access`, also applies to its LFS
   endpoint, `https://example.com/org/repo.git/info/lfs`, like upstream.
+- The URL of the last `git fetch` is used as a last resort only when it's
+  on the first line of `FETCH_HEAD` and is made of letters, digits, and
+  `/.-:_`, like upstream.
 - `lfs.storage` is supported: it names the directory for LFS objects and
   temporary files, in place of `.git/lfs`. A relative path is taken from
   the Git directory. Before, the setting was ignored.

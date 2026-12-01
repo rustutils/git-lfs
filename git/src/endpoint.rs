@@ -220,10 +220,9 @@ pub fn resolve_endpoint_for(
 
 /// Read the source URL of the last `git fetch` from `FETCH_HEAD`.
 ///
-/// Takes the URL after `of` on the first line that has one, as in
-/// `<oid>\t\tbranch 'main' of <url>`. Like upstream, this finds no URL
-/// when only `HEAD` was fetched, since git then writes `<oid>\t\t<url>`.
-/// Returns `None` if the file is missing or has no such line.
+/// Like upstream, only the first line is read. See
+/// [`fetch_head_line_url`] for the lines that have a URL. Returns `None`
+/// if the file is missing or its first line has none.
 fn read_fetch_head_url(cwd: &Path) -> Result<Option<String>, EndpointError> {
     let git_dir = match crate::path::git_dir(cwd) {
         Ok(p) => p,
@@ -235,15 +234,43 @@ fn read_fetch_head_url(cwd: &Path) -> Result<Option<String>, EndpointError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(EndpointError::Git(Error::Io(e))),
     };
-    for line in content.lines() {
-        if let Some(idx) = line.rfind(" of ") {
-            let url = line[idx + 4..].trim();
-            if !url.is_empty() {
-                return Ok(Some(url.to_owned()));
-            }
-        }
+    Ok(content
+        .lines()
+        .next()
+        .and_then(fetch_head_line_url)
+        .map(str::to_owned))
+}
+
+/// The URL in a line of `FETCH_HEAD`, such as
+/// `<oid>\t\tbranch 'main' of <url>`.
+///
+/// This follows upstream's pattern: an object ID, a tab, an optional
+/// `not-for-merge`, a tab, an optional `tag ` or `branch `, a quoted
+/// name, ` of `, and a URL of letters, digits, and `/.-:_` only. So
+/// there's no URL when only `HEAD` was fetched, since git then writes
+/// `<oid>\t\t<url>`, and none for a URL with other characters, such as
+/// the `@` of `git@host:repo`.
+fn fetch_head_line_url(line: &str) -> Option<&str> {
+    let (oid, rest) = line.split_once('\t')?;
+    let is_oid = (40..=64).contains(&oid.len())
+        && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !is_oid {
+        return None;
     }
-    Ok(None)
+    let rest = rest.strip_prefix("not-for-merge").unwrap_or(rest);
+    let rest = rest.strip_prefix('\t')?;
+    let rest = rest
+        .strip_prefix("tag ")
+        .or_else(|| rest.strip_prefix("branch "))
+        .unwrap_or(rest);
+    let rest = rest.strip_prefix('\'')?;
+    // The name may itself hold `' of `, so take the last one.
+    let (_, url) = rest.rsplit_once("' of ")?;
+    let is_url = !url.is_empty()
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/.-:_".contains(&b));
+    is_url.then_some(url)
 }
 
 /// The remote to use when none is named, like upstream's `Remote`.
@@ -670,6 +697,33 @@ fn append_lfs_path(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fetch_head_line_url_follows_upstream_pattern() {
+        let oid = "a".repeat(40);
+        let url = "https://example.com/org/repo.git";
+        for line in [
+            format!("{oid}\t\tbranch 'main' of {url}"),
+            format!("{oid}\tnot-for-merge\tbranch 'main' of {url}"),
+            format!("{oid}\tnot-for-merge\ttag 'v1' of {url}"),
+            format!("{oid}\t\t'refs/pull/1/head' of {url}"),
+            format!("{}\t\tbranch 'main' of {url}", "b".repeat(64)),
+        ] {
+            assert_eq!(fetch_head_line_url(&line), Some(url), "{line}");
+        }
+        for line in [
+            // Only `HEAD` was fetched.
+            format!("{oid}\t\t{url}"),
+            format!("{oid}\t\tbranch 'main' of git@example.com:org/repo"),
+            format!("{oid}\t\tbranch 'main' of {url} extra"),
+            format!("{oid} \tbranch 'main' of {url}"),
+            format!("abc\t\tbranch 'main' of {url}"),
+            format!("{oid}\t\tbranch main of {url}"),
+            format!("{oid}\t\tbranch 'main' of "),
+        ] {
+            assert_eq!(fetch_head_line_url(&line), None, "{line}");
+        }
+    }
 
     #[test]
     fn ssh_url_path_is_percent_decoded() {
