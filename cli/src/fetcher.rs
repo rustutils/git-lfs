@@ -508,11 +508,17 @@ fn build_api_client_with(
     // `credential.<url>.*` keys are matched without the username.
     let mut cred_url_for_helper = resolved_cred_url.clone().unwrap_or_else(|| url.clone());
     let _ = cred_url_for_helper.set_username("");
+    // `private` is upstream's older name for `basic`.
+    let basic_access = git_lfs_git::lfs_url_value(cwd, url.as_str(), "access").is_some_and(|v| {
+        let v = v.trim().to_ascii_lowercase();
+        v == "basic" || v == "private"
+    });
     let skip_wwwauth = url_scoped_credential_bool(cwd, &cred_url_for_helper, "skipwwwauth", false);
     let mut client = ApiClient::with_http_client(url.clone(), initial_auth, http)
         .with_credential_helper(default_helper_chain(cwd, &cred_url_for_helper))
         .with_use_http_path(use_http_path)
         .with_skip_wwwauth(skip_wwwauth)
+        .with_basic_access(basic_access)
         .with_batch_retries(positive_setting(cwd, "lfs.transfer.maxretries").unwrap_or(8))
         .with_extra_headers(extra_header_source(cwd));
     if let Some(git_url) = resolved_cred_url {

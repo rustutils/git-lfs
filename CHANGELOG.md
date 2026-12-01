@@ -45,6 +45,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - The URL of the last `git fetch` is used as a last resort only when it's on
   the first line of `FETCH_HEAD` and is made of letters, digits, and `/.-:_`,
   like upstream.
+- Once a server is known to want a username and password, they are sent
+  with the first request of each command, like upstream. Before, every
+  command first made a request without them and got a 401.
 - Credentials are asked for with the URL of the default remote when no remote
   is named, as Git itself asks, like upstream. Before, the query had the LFS
   endpoint's URL, so with `credential.useHttpPath` a helper kept a second

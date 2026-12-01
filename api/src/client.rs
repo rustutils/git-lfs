@@ -70,6 +70,8 @@ pub struct Client {
     /// Whether to leave authenticate headers out of credential fills
     /// (`credential.<url>.skipwwwauth`).
     pub(crate) skip_wwwauth: bool,
+    /// Whether the endpoint is known to want Basic auth.
+    pub(crate) basic_access: bool,
     /// How many times a batch request that fails to connect is sent again.
     pub(crate) batch_retries: u32,
 }
@@ -112,6 +114,7 @@ impl Client {
             ssh_resolver: None,
             extra_headers: None,
             skip_wwwauth: false,
+            basic_access: false,
             batch_retries: 8,
         }
     }
@@ -185,6 +188,18 @@ impl Client {
     #[must_use]
     pub fn with_skip_wwwauth(mut self, on: bool) -> Self {
         self.skip_wwwauth = on;
+        self
+    }
+
+    /// Say that the endpoint is known to want Basic auth, as recorded in
+    /// `lfs.<url>.access` by an earlier run.
+    ///
+    /// When `true`, the helpers are asked for credentials before the first
+    /// request, which saves the round trip of a 401. If they have none,
+    /// the request goes out without.
+    #[must_use]
+    pub fn with_basic_access(mut self, on: bool) -> Self {
+        self.basic_access = on;
         self
     }
 
@@ -306,6 +321,23 @@ impl Client {
             q
         } else {
             q.without_path()
+        }
+    }
+
+    /// What a fill sends besides the query: the capabilities this client
+    /// can act on, and the username in the credential URL, if any, to get
+    /// that user's password.
+    fn fill_context(&self, wwwauth: Vec<String>, state: Vec<String>) -> FillContext {
+        let username = self
+            .cred_url
+            .as_ref()
+            .map(|url| url.username().to_owned())
+            .filter(|username| !username.is_empty());
+        FillContext {
+            wwwauth,
+            state,
+            capabilities: vec!["authtype".to_owned(), "state".to_owned()],
+            username,
         }
     }
 
@@ -459,6 +491,34 @@ impl Client {
             }
         }
 
+        // With basic access, ask for credentials before the first request,
+        // as upstream's `getCreds` does.
+        let anonymous = matches!(*self.auth.lock().unwrap(), Auth::None);
+        // An `Authorization` header from `http.extraHeader` is the
+        // request's auth already.
+        let has_auth_header = || {
+            build().build().is_ok_and(|request| {
+                request
+                    .headers()
+                    .contains_key(reqwest::header::AUTHORIZATION)
+            })
+        };
+        if self.basic_access
+            && anonymous
+            && !filled_already
+            && !has_auth_header()
+            && let Some(helper) = self.credentials.clone()
+        {
+            let query = self.cred_query();
+            let ctx = self.fill_context(Vec::new(), Vec::new());
+            let cred_url = self.cred_url_string();
+            let filled = fill_for_endpoint(helper, query.clone(), &cred_url, ctx).await;
+            if let Ok(Some(creds)) = filled {
+                *self.auth.lock().unwrap() = auth_from_creds(&creds);
+                *self.filled.lock().unwrap() = Some((query, creds));
+            }
+        }
+
         // A request that starts without auth gets one extra send, as
         // upstream's `DoWithAuth` does for `NoneAccess`.
         let starts_anonymous = matches!(*self.auth.lock().unwrap(), Auth::None);
@@ -555,22 +615,9 @@ impl Client {
                 self.reject_filled().await;
             }
 
-            // Advertise the capabilities this client can act on.
             let query = self.cred_query();
             let cred_url_str = self.cred_url_string();
-            // A username in the credential URL asks for that user's
-            // password.
-            let username = self
-                .cred_url
-                .as_ref()
-                .map(|url| url.username().to_owned())
-                .filter(|username| !username.is_empty());
-            let ctx = FillContext {
-                wwwauth: wwwauth.clone(),
-                state: state.clone(),
-                capabilities: vec!["authtype".to_owned(), "state".to_owned()],
-                username,
-            };
+            let ctx = self.fill_context(wwwauth.clone(), state.clone());
             let creds =
                 match fill_for_endpoint(helper.clone(), query.clone(), &cred_url_str, ctx).await? {
                     Some(c) => c,

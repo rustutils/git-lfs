@@ -699,3 +699,30 @@ fn credentials_query_sends_the_username_from_the_url() {
     assert_eq!(run.count("CREDS RECV: username="), 0, "{run}");
     repo.assert_local_object(&oid("a.dat\n"), 6);
 }
+
+/// Not in t-credentials: once the endpoint's access is known to be
+/// `basic`, credentials are sent with the first request, with no 401
+/// first.
+#[test]
+fn credentials_are_sent_up_front_with_basic_access() {
+    let t = Test::new();
+    let name = "creds-up-front";
+    // The push stores the access mode.
+    let repo = t.remote_with_file(name, "a.dat");
+    let access = format!("lfs.{}.access", t.endpoint(name));
+    let stored = repo.git(["config", &access]).ok().stdout();
+    assert_eq!(stored.trim(), "basic");
+
+    repo.remove_local_objects();
+    let run = lfs_traced(&repo, &["fetch"]).ok();
+    assert_eq!(run.count("HTTP: 401"), 0, "{run}");
+    assert_fills(&run, 1, 1);
+    repo.assert_local_object(&oid("a.dat\n"), 6);
+
+    // Without the setting, the server's 401 comes first.
+    repo.git(["config", "--unset", &access]).ok();
+    repo.remove_local_objects();
+    let run = lfs_traced(&repo, &["fetch"]).ok();
+    assert_eq!(run.count("HTTP: 401"), 1, "{run}");
+    assert_fills(&run, 1, 1);
+}
