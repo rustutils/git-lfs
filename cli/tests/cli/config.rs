@@ -1,6 +1,6 @@
 //! `t-config.sh`.
 
-use crate::harness::{Repo, Run, Test};
+use crate::harness::{Repo, Run, Test, oid};
 
 /// Run `git lfs env` in `repo`, with stderr merged into stdout.
 fn env(repo: &Repo) -> Run {
@@ -450,4 +450,65 @@ fn config_newline_in_lfsconfig_value_does_not_inject_another_key() {
     repo.git(["commit", "-m", "add lfsconfig"]).ok();
     repo.git(["rm", "--cached", ".lfsconfig"]).ok();
     assert_not_injected(&repo);
+}
+
+/// Not in t-config: `lfs.storage` moves the LFS directory. A relative
+/// path is taken from the Git directory.
+#[test]
+fn config_lfs_storage() {
+    let t = Test::new();
+    let content = "stored elsewhere\n";
+    let object = format!(
+        "objects/{}/{}/{}",
+        &oid(content)[..2],
+        &oid(content)[2..4],
+        oid(content)
+    );
+    let absolute = t.dir().join("absolute-storage");
+    for (name, storage, dir) in [
+        (
+            "config-storage-absolute",
+            absolute.to_str().unwrap(),
+            absolute.clone(),
+        ),
+        (
+            "config-storage-relative",
+            "../relative-storage",
+            t.dir().join("config-storage-relative/relative-storage"),
+        ),
+    ] {
+        let repo = t.init(name);
+        repo.git(["config", "lfs.storage", storage]).ok();
+        repo.lfs(["track", "*.dat"]).ok();
+        repo.write("a.dat", content);
+        repo.git(["add", "."]).ok();
+        repo.git(["commit", "-m", "add"]).ok();
+
+        assert!(
+            dir.join(&object).is_file(),
+            "no object in {}",
+            dir.display()
+        );
+        assert!(!repo.git_dir().join("lfs/objects").exists());
+        let dir = dir
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap()
+            .join(dir.file_name().unwrap());
+        let run = repo.lfs(["env"]).ok();
+        for line in [
+            format!("LfsStorageDir={}", dir.display()),
+            format!("LocalMediaDir={}", dir.join("objects").display()),
+            format!("TempDir={}", dir.join("tmp").display()),
+        ] {
+            assert_eq!(run.count(&line), 1, "{line}\n{run}");
+        }
+
+        // The object is read back from there too.
+        std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+        repo.git(["checkout", "a.dat"]).ok();
+        assert_eq!(repo.read("a.dat"), content);
+        repo.lfs(["fsck"]).ok();
+    }
 }

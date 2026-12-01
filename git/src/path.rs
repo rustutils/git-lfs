@@ -79,11 +79,21 @@ fn clean_curdir(p: &Path) -> PathBuf {
     buf
 }
 
-/// The LFS directory, `lfs` in the [`git_common_dir`].
+/// The LFS directory: `lfs` in the [`git_common_dir`], or the directory
+/// that `lfs.storage` names.
 ///
-/// All worktrees share it. The directory is not created.
+/// A relative `lfs.storage` is taken from the [`git_common_dir`]. All
+/// worktrees share the directory. It is not created.
 pub fn lfs_dir(cwd: &Path) -> Result<PathBuf, Error> {
-    Ok(git_common_dir(cwd)?.join("lfs"))
+    let common = git_common_dir(cwd)?;
+    let storage = crate::config::get_effective(cwd, "lfs.storage")
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty());
+    Ok(match storage {
+        Some(storage) => clean_curdir(&common.join(storage)),
+        None => common.join("lfs"),
+    })
 }
 
 /// The root of the working tree containing `cwd`.

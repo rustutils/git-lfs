@@ -33,6 +33,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
   error, and so `--above` used a different threshold than upstream. A bare
   `k`, `m`, or `g` is now an error, as in upstream.
+- `lfs.storage` is supported: it names the directory for LFS objects and
+  temporary files, in place of `.git/lfs`. A relative path is taken from
+  the Git directory. Before, the setting was ignored.
 - `git lfs env` prints what upstream does, in the same order:
   - `AccessDownload`, `AccessUpload`, and the `auth=` of an endpoint show
     `lfs.<url>.access` also when the URL has a username, and in lower
