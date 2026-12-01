@@ -24,6 +24,15 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `0` or `false` leaves the hooks on. Before, any value turned them off.
 - `git lfs status` in a subdirectory shows paths relative to it, like
   upstream: `a.dat`, not `../../sub/dir/a.dat`.
+- Sizes are printed like upstream's, in powers of 1000 and rounded: `2.5
+  KB` and `12 KB`. Before, `git lfs ls-files --size`, `prune`, and
+  `migrate` used powers of 1024 with two decimals, and the progress lines
+  wrote `kB`.
+- `git lfs migrate --above` and `migrate info --unit` read units like
+  upstream: `kb`, `mb`, and so on as powers of 1000, and `kib`, `mib`, and
+  so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
+  error, and so `--above` used a different threshold than upstream. A bare
+  `k`, `m`, or `g` is now an error, as in upstream.
 - SSH remote URLs are read the way Git reads them. An IPv6 address works,
   as in `ssh://git@[::1]:22/repo` and `git@[::1]:repo`, and so does a port
   in the scp-like form, `[git@host:2222]:repo`, and a colon without a

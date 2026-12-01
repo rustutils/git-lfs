@@ -40,6 +40,7 @@ use git_lfs_store::Store;
 
 use crate::fetch::{fetch_filter_set, paths_pass_filter};
 use crate::fetcher::LfsFetcher;
+use crate::humanize::format_bytes;
 use crate::push::remote_tracking_refs;
 
 #[derive(Debug, thiserror::Error)]
@@ -174,11 +175,11 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), PruneError> {
         println!(
             "{} files would be pruned ({})",
             delete_list.len(),
-            humanize(delete_total_size),
+            format_bytes(delete_total_size),
         );
         if opts.verbose {
             for (oid, size) in &delete_list {
-                println!(" * {oid} ({})", humanize(*size));
+                println!(" * {oid} ({})", format_bytes(*size));
             }
         }
         return Ok(());
@@ -186,7 +187,7 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), PruneError> {
 
     if opts.verbose {
         for (oid, size) in &delete_list {
-            println!(" * {oid} ({})", humanize(*size));
+            println!(" * {oid} ({})", format_bytes(*size));
         }
     }
 
@@ -485,19 +486,4 @@ fn ref_tip_unix(cwd: &Path, reference: &str) -> Option<i64> {
         return None;
     }
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
-}
-
-/// Format a byte count in binary units, like `humanize` in `ls_files.rs`.
-fn humanize(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "PB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut value = n as f64;
-    let mut i = 0;
-    while value >= 1024.0 && i + 1 < UNITS.len() {
-        value /= 1024.0;
-        i += 1;
-    }
-    format!("{value:.2} {}", UNITS[i])
 }

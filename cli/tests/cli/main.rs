@@ -87,6 +87,7 @@ mod push_failures_remote;
 mod push_file_with_branch_name;
 mod reference_clone;
 mod repo_format;
+mod sizes;
 mod smudge;
 mod ssh;
 mod standalone_file;

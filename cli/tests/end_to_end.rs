@@ -1799,9 +1799,9 @@ fn ls_files_size_appends_humanized_bytes() {
 
     let out = run_in(repo.path(), &["ls-files", "--size"], b"");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    // 1.5 MiB → "1.50 MB" with our humanizer.
+    // Sizes print in powers of 1000, like upstream.
     assert!(
-        stdout.contains("(1.50 MB)"),
+        stdout.contains("(1.6 MB)"),
         "expected size suffix, got: {stdout}"
     );
 }
@@ -2427,7 +2427,7 @@ fn migrate_import_above_filters_by_size() {
     commit_plain_file(repo.path(), "small.bin", &[0u8; 50]);
     commit_plain_file(repo.path(), "large.bin", &vec![0u8; 5_000]);
 
-    let out = run_in(repo.path(), &["migrate", "import", "--above", "1k"], b"");
+    let out = run_in(repo.path(), &["migrate", "import", "--above", "1kb"], b"");
     assert!(
         out.status.success(),
         "stderr: {}",
@@ -2645,7 +2645,7 @@ fn migrate_info_above_threshold_excludes_smaller_files() {
     commit_plain_file(repo.path(), "small.bin", &[0u8; 50]);
     commit_plain_file(repo.path(), "large.bin", &vec![0u8; 5_000]);
 
-    let out = run_in(repo.path(), &["migrate", "info", "--above", "1k"], b"");
+    let out = run_in(repo.path(), &["migrate", "info", "--above", "1kb"], b"");
     assert!(
         out.status.success(),
         "stderr: {}",
@@ -2810,7 +2810,7 @@ fn migrate_info_above_with_invalid_size_errors() {
     let out = run_in(repo.path(), &["migrate", "info", "--above", "garbage"], b"");
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("invalid size"), "{stderr}");
+    assert!(stderr.contains("unknown unit: \"garbage\""), "{stderr}");
 }
 
 #[test]

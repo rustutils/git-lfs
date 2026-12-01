@@ -86,11 +86,8 @@ come from reading the code.
 - Exit codes: `fetch` with failed objects and `logs show` for a missing log
   exit 1 where upstream exits 2. `status` in a bare repository exits 1, not
   128.
-- Sizes: `ls-files --size` uses powers of 1024 with two decimals, and
-  `migrate --above` reads `k`, `m`, and `g` as powers of 1024. Upstream
-  uses powers of 1000.
-- `git lfs env` doesn't read the fetch-recent, prune, or access settings,
-  and doesn't print the include, exclude, or extension lines.
+- `git lfs env` doesn't print the `FetchInclude`, `FetchExclude`, or
+  `Extension[N]` lines.
 - Askpass: the trace line prints without `GIT_TRACE`, and empty usernames
   and passwords are rejected. A failed `git credential approve` isn't
   rolled back from the cache.

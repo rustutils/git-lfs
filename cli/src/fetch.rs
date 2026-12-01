@@ -360,7 +360,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
     } else {
         eprintln!(
             "Downloading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
-            human_bytes(succeeded_bytes),
+            crate::humanize::format_bytes(succeeded_bytes),
         );
     }
     for (oid, err) in &report.failed {
@@ -641,21 +641,6 @@ pub(crate) fn print_starting_progress(cwd: &Path, verb: &str, total: usize) {
     if forced {
         eprintln!("{verb} LFS objects:   0% (0/{total}), 0 B");
     }
-}
-
-/// Format a byte count in decimal units, like go-humanize's `Bytes`.
-fn human_bytes(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "kB", "MB", "GB", "TB", "PB", "EB"];
-    if n < 1000 {
-        return format!("{n} B");
-    }
-    let mut value = n as f64;
-    let mut idx = 0;
-    while value >= 1000.0 && idx < UNITS.len() - 1 {
-        value /= 1000.0;
-        idx += 1;
-    }
-    format!("{value:.1} {}", UNITS[idx])
 }
 
 fn is_in_git_repo(cwd: &Path) -> bool {

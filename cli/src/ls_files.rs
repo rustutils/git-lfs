@@ -14,6 +14,8 @@ use git_lfs_store::Store;
 use globset::GlobSet;
 use serde::Serialize;
 
+use crate::humanize::format_bytes;
+
 /// Git's empty tree, which stands in for HEAD before the first commit.
 const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -208,7 +210,7 @@ fn emit_default_line(p: &PointerEntry, cwd: &Path, opts: &Options) {
         .unwrap_or_default();
     if opts.name_only {
         if opts.show_size {
-            println!("{} ({})", name, humanize(p.size));
+            println!("{} ({})", name, format_bytes(p.size));
         } else {
             println!("{name}");
         }
@@ -220,7 +222,7 @@ fn emit_default_line(p: &PointerEntry, cwd: &Path, opts: &Options) {
     let marker = if file_present(cwd, p) { '*' } else { '-' };
 
     if opts.show_size {
-        println!("{oid_short} {marker} {name} ({})", humanize(p.size));
+        println!("{oid_short} {marker} {name} ({})", format_bytes(p.size));
     } else {
         println!("{oid_short} {marker} {name}");
     }
@@ -306,40 +308,4 @@ fn enumerate_refs(cwd: &Path) -> Result<Vec<String>, LsFilesError> {
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect())
-}
-
-/// Format a size in powers of 1024 with two decimals, such as `1.50 KB`.
-///
-/// Upstream's `humanize.FormatBytes` uses powers of 1000 and one decimal
-/// below 10, such as `1.5 KB`.
-fn humanize(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "PB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut value = n as f64;
-    let mut i = 0;
-    while value >= 1024.0 && i + 1 < UNITS.len() {
-        value /= 1024.0;
-        i += 1;
-    }
-    format!("{value:.2} {}", UNITS[i])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn humanize_below_1k_is_bytes() {
-        assert_eq!(humanize(0), "0 B");
-        assert_eq!(humanize(1023), "1023 B");
-    }
-
-    #[test]
-    fn humanize_kib_and_mib() {
-        assert_eq!(humanize(1024), "1.00 KB");
-        assert_eq!(humanize(1024 * 1024), "1.00 MB");
-        assert_eq!(humanize(1024 * 1024 * 5 + 512 * 1024), "5.50 MB");
-    }
 }

@@ -30,8 +30,6 @@ pub enum MigrateError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("invalid size {0:?}: expected formats like '500k', '1mb', '2g', or plain bytes")]
-    BadSize(String),
     #[error("{0}")]
     Other(String),
     /// A usage error, printed without the `git-lfs:` prefix.
@@ -217,24 +215,9 @@ fn is_special_ref(refname: &str) -> bool {
             .any(|prefix| refname.starts_with(prefix))
 }
 
-/// Escape a `--include` or `--exclude` pattern for a `.gitattributes`
-/// line, as upstream does.
-///
-/// Doubles each backslash, writes a space as `[[:space:]]` so it doesn't
-/// end the pattern, and puts a backslash before each `#`. Glob characters
-/// stay, since the pattern is a glob.
-pub(super) fn escape_attr_pattern(p: &str) -> String {
-    let mut out = String::with_capacity(p.len());
-    for c in p.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            ' ' => out.push_str("[[:space:]]"),
-            '#' => out.push_str("\\#"),
-            other => out.push(other),
-        }
-    }
-    out
-}
+// An `--include` or `--exclude` pattern is escaped like one for
+// `git lfs track`.
+pub(super) use crate::track::escape_attr_pattern;
 
 /// The `--include` or `--exclude` patterns, or `None` if there are none.
 ///
@@ -280,67 +263,6 @@ pub(super) fn ext_group(path: &str) -> String {
     leaf.to_owned()
 }
 
-/// Parse a size like `1mb`, `500k`, `2g`, or a plain byte count.
-///
-/// Case-insensitive, and the multipliers are powers of 1024. Upstream's
-/// `humanize.ParseBytes` uses powers of 1000 for these suffixes and 1024
-/// only for `kib`, `mib`, and so on, which this rejects. An empty string
-/// is 0.
-pub fn parse_size(s: &str) -> Result<u64, MigrateError> {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return Ok(0);
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let lower = lower.strip_suffix('b').unwrap_or(&lower);
-    let (num_str, mul) = if let Some(rest) = lower.strip_suffix('k') {
-        (rest, 1024u64)
-    } else if let Some(rest) = lower.strip_suffix('m') {
-        (rest, 1024u64 * 1024)
-    } else if let Some(rest) = lower.strip_suffix('g') {
-        (rest, 1024u64 * 1024 * 1024)
-    } else if let Some(rest) = lower.strip_suffix('t') {
-        (rest, 1024u64 * 1024 * 1024 * 1024)
-    } else {
-        (lower, 1u64)
-    };
-    // A bare unit means one of it, for `--unit=kb`.
-    let trimmed_num = num_str.trim();
-    let num: f64 = if trimmed_num.is_empty() {
-        1.0
-    } else {
-        trimmed_num
-            .parse()
-            .map_err(|_| MigrateError::BadSize(s.to_owned()))?
-    };
-    if num < 0.0 {
-        return Err(MigrateError::BadSize(s.to_owned()));
-    }
-    Ok((num * mul as f64) as u64)
-}
-
-pub(super) fn humanize(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB", "PB"];
-    if n < 1024 {
-        return format!("{n} B");
-    }
-    let mut value = n as f64;
-    let mut i = 0;
-    while value >= 1024.0 && i + 1 < UNITS.len() {
-        value /= 1024.0;
-        i += 1;
-    }
-    format!("{value:.2} {}", UNITS[i])
-}
-
-/// Format `n` in multiples of `unit` bytes, for `migrate info --unit`.
-///
-/// There's no unit suffix: upstream prints these as bare numbers too.
-pub(super) fn humanize_with_unit(n: u64, unit: u64) -> String {
-    let value = n as f64 / unit.max(1) as f64;
-    format!("{value:.1}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -364,34 +286,6 @@ mod tests {
         // `*.gitattributes`.
         assert_eq!(ext_group(".gitignore"), "*.gitignore");
         assert_eq!(ext_group("path/.env"), "*.env");
-    }
-
-    #[test]
-    fn parse_size_plain_bytes() {
-        assert_eq!(parse_size("0").unwrap(), 0);
-        assert_eq!(parse_size("123").unwrap(), 123);
-    }
-
-    #[test]
-    fn parse_size_with_suffixes() {
-        assert_eq!(parse_size("1k").unwrap(), 1024);
-        assert_eq!(parse_size("1kb").unwrap(), 1024);
-        assert_eq!(parse_size("2MB").unwrap(), 2 * 1024 * 1024);
-        assert_eq!(
-            parse_size("1.5g").unwrap(),
-            (1.5 * 1024.0 * 1024.0 * 1024.0) as u64
-        );
-    }
-
-    #[test]
-    fn parse_size_rejects_garbage() {
-        for input in ["nonsense", "-1", "12xx"] {
-            let err = parse_size(input).unwrap_err();
-            assert!(
-                matches!(&err, MigrateError::BadSize(s) if s == input),
-                "input {input:?} got {err:?}"
-            );
-        }
     }
 
     #[test]

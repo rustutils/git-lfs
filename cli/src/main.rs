@@ -20,6 +20,7 @@ mod fetcher;
 mod fsck;
 mod hooks;
 mod http_client;
+mod humanize;
 mod install;
 mod lock;
 mod lock_cache;
@@ -867,7 +868,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 verbose,
                 remote,
             }) => {
-                let above_bytes = migrate::parse_size(&above)?;
+                let above_bytes = match humanize::parse_bytes(&above) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        let message = format!("Cannot parse --above=<n>: {e}");
+                        return Ok(handle_migrate_error(migrate::MigrateError::Usage(message)));
+                    }
+                };
                 let (branches, paths) = if no_rewrite {
                     (Vec::new(), args)
                 } else {
@@ -925,10 +932,17 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     None if fixup => migrate::PointerMode::Ignore,
                     None => migrate::PointerMode::Follow,
                 };
-                let above_bytes = migrate::parse_size(&above)?;
-                let unit_bytes = match unit.as_deref() {
-                    None | Some("") => None,
-                    Some(s) => Some(migrate::parse_size(s)?),
+                let usage = |message: String| {
+                    Ok(handle_migrate_error(migrate::MigrateError::Usage(message)))
+                };
+                let above_bytes = match humanize::parse_bytes(&above) {
+                    Ok(bytes) => bytes,
+                    Err(e) => return usage(format!("cannot parse --above=<n>: {e}")),
+                };
+                let unit_bytes = match unit.as_deref().map(humanize::parse_byte_unit) {
+                    None => None,
+                    Some(Ok(bytes)) => Some(bytes),
+                    Some(Err(e)) => return usage(format!("cannot parse --unit=<unit>: {e}")),
                 };
                 let opts = migrate::InfoOptions {
                     branches,

@@ -190,7 +190,7 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
     println!(
         "Converted {} blob(s) ({}). Tracked {} pattern(s).",
         stats.blobs_converted,
-        super::humanize(stats.bytes_converted),
+        crate::humanize::format_bytes(stats.bytes_converted),
         stats.patterns.len(),
     );
     Ok(stats)
@@ -265,7 +265,7 @@ fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError>
     println!(
         "Fixed {} blob(s) ({}).",
         stats.blobs_converted,
-        super::humanize(stats.bytes_converted),
+        crate::humanize::format_bytes(stats.bytes_converted),
     );
     Ok(stats)
 }

@@ -158,7 +158,7 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
     println!(
         "Expanded {} pointer(s) ({}). Untracked {} pattern(s).",
         stats.blobs_converted,
-        super::humanize(stats.bytes_converted),
+        crate::humanize::format_bytes(stats.bytes_converted),
         stats.patterns.len(),
     );
     Ok(stats)

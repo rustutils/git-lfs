@@ -191,7 +191,7 @@ fn push_by_oid(
     };
     println!(
         "Uploading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
-        human_bytes(succeeded_bytes),
+        crate::humanize::format_bytes(succeeded_bytes),
     );
     let report = uploaded.map_err(PushCommandError::Fetch)?;
     for (oid, err) in &report.failed {
@@ -566,7 +566,7 @@ pub(crate) fn upload_in_range_with_args(
     };
     println!(
         "Uploading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
-        human_bytes(succeeded_bytes),
+        crate::humanize::format_bytes(succeeded_bytes),
     );
     let report = uploaded.map_err(PushCommandError::Fetch)?;
 
@@ -641,22 +641,6 @@ fn changed_paths_in_range(
 /// Whether `lfs.allowincompletepush` is true.
 fn allow_incomplete_push(cwd: &Path) -> bool {
     git_lfs_git::config::get_bool(cwd, "lfs.allowincompletepush", false)
-}
-
-/// Format a byte count in decimal units, like go-humanize's `Bytes`, which
-/// upstream's progress meter uses.
-pub(crate) fn human_bytes(n: u64) -> String {
-    const UNITS: &[&str] = &["B", "kB", "MB", "GB", "TB", "PB", "EB"];
-    if n < 1000 {
-        return format!("{n} B");
-    }
-    let mut value = n as f64;
-    let mut idx = 0;
-    while value >= 1000.0 && idx < UNITS.len() - 1 {
-        value /= 1000.0;
-        idx += 1;
-    }
-    format!("{value:.1} {}", UNITS[idx])
 }
 
 /// Every ref under `refs/remotes/<remote>/`, as full ref names.

@@ -5,6 +5,7 @@
 //! pointers with `git cat-file --batch`. `--fixup` instead looks only at
 //! the tree of the first ref.
 
+use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -15,10 +16,7 @@ use git_lfs_git::scanner::scan_tree_blobs;
 use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 
 use super::transform::{dir_depth, dir_of, is_attrs_path};
-use super::{
-    MigrateError, RefSelection, build_patterns, ext_group, humanize, humanize_with_unit,
-    path_matches, resolve_refs,
-};
+use super::{MigrateError, RefSelection, build_patterns, ext_group, path_matches, resolve_refs};
 
 /// How `migrate info` treats blobs that look like LFS pointers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -360,8 +358,8 @@ fn format_row(
         0.0
     };
     let size = match unit {
-        Some(u) => humanize_with_unit(entry.bytes_above, u),
-        None => humanize(entry.bytes_above),
+        Some(u) => format_bytes_unit(entry.bytes_above, u),
+        None => format_bytes(entry.bytes_above),
     };
     // Upstream pads "file" to the width of "files".
     let noun = if entry.total == 1 { "file " } else { "files" };
