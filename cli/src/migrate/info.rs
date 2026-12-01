@@ -38,6 +38,9 @@ pub struct InfoOptions {
     pub exclude: Vec<String>,
     pub include_ref: Vec<String>,
     pub exclude_ref: Vec<String>,
+    /// `--skip-fetch`: don't fetch the remotes before leaving out what
+    /// they have.
+    pub skip_fetch: bool,
     pub above: u64,
     pub top: usize,
     pub pointers: PointerMode,
@@ -103,8 +106,9 @@ pub fn info(cwd: &Path, opts: &InfoOptions) -> Result<(), MigrateError> {
         cwd,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
+        opts.skip_fetch,
         &mut exclude_refs,
-    );
+    )?;
     if include_refs.is_empty() {
         return Ok(());
     }

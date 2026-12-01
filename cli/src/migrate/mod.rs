@@ -123,22 +123,59 @@ pub(super) fn validate_refs(
 ///
 /// As upstream, this applies unless the refs were chosen with
 /// `--everything`, `--include-ref`, or `--exclude-ref`, so also with
-/// branch arguments.
+/// branch arguments, and not in a bare repository. Unless `skip_fetch`,
+/// every remote is fetched first, so that the refs are current, and a
+/// fetch that fails is an error.
 pub(super) fn exclude_remote_refs(
     cwd: &Path,
     everything: bool,
     ref_flags: (&[String], &[String]),
+    skip_fetch: bool,
     exclude_refs: &mut Vec<String>,
-) {
+) -> Result<(), MigrateError> {
     let (include_ref, exclude_ref) = ref_flags;
-    if everything || !include_ref.is_empty() || !exclude_ref.is_empty() {
-        return;
+    if everything || !include_ref.is_empty() || !exclude_ref.is_empty() || is_bare(cwd) {
+        return Ok(());
+    }
+    if !skip_fetch {
+        fetch_remotes(cwd)?;
     }
     for r in list_remote_tracking_refs(cwd) {
         if !exclude_refs.contains(&r) {
             exclude_refs.push(r);
         }
     }
+    Ok(())
+}
+
+/// Run `git fetch` for every remote.
+fn fetch_remotes(cwd: &Path) -> Result<(), MigrateError> {
+    let remotes = git_lfs_git::endpoint::list_remotes(cwd).unwrap_or_default();
+    if remotes.is_empty() {
+        return Ok(());
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(cwd).arg("fetch");
+    if remotes.len() > 1 {
+        cmd.args(["--multiple", "--"]);
+    }
+    let out = cmd.args(&remotes).output()?;
+    if !out.status.success() {
+        return Err(MigrateError::Other(format!(
+            "git fetch failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(())
+}
+
+fn is_bare(cwd: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--is-bare-repository"])
+        .output()
+        .is_ok_and(|out| out.stdout.trim_ascii() == b"true")
 }
 
 /// Every ref under `refs/remotes/`, or none if `git` fails.

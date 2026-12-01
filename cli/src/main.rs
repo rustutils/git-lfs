@@ -932,7 +932,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 top,
                 pointers,
                 unit,
-                skip_fetch: _,
+                skip_fetch,
                 remote: _,
                 fixup,
             }) => {
@@ -969,6 +969,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     exclude: split_csv(&exclude),
                     include_ref,
                     exclude_ref,
+                    skip_fetch,
                     above: above_bytes,
                     top,
                     pointers: pointer_mode,

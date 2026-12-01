@@ -89,8 +89,9 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
         cwd,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
+        opts.skip_fetch,
         &mut exclude_refs,
-    );
+    )?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(
             "no resolvable refs to migrate (empty repo?)".into(),

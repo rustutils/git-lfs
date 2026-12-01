@@ -91,13 +91,10 @@ come from reading the code.
 - URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
   key's URL is a plain prefix of the request's. Upstream also matches `*`
   in host names, default ports, and a username in the key.
-- `git lfs migrate --everything` doesn't rewrite remote-tracking branches,
-  which upstream does. Rewriting them would leave them out of step with the
-  server until the next fetch, so this may be worth keeping.
-- `git lfs migrate` doesn't fetch remote refs before the walk, so
-  `--skip-fetch` does nothing. It excludes remote-tracking refs in a bare
-  repository too, which upstream doesn't. `--no-rewrite` commits
-  everything staged.
+- `git lfs migrate` leaves out what the remote-tracking refs have, after
+  fetching them. Upstream asks each remote for its branches and tags, so
+  it also leaves out what only a tag on the remote has. The `migrate:`
+  progress lines aren't printed.
 - `git lfs track` doesn't print `Tracking "<pattern>"` for a pattern it
   then refuses as forbidden. Upstream prints it first.
 - An API request goes out without credentials first, also when
@@ -106,6 +103,9 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **`git lfs migrate import --no-rewrite` keeps other staged changes
+  staged.** Upstream leaves them out of the new commit too, but then
+  discards them, along with new files that were staged.
 - **Objects in a Git alternate are pushed**, with a branch and with `git
   lfs push --object-id`. Upstream reports them as missing, although it
   reads them from there for a checkout.

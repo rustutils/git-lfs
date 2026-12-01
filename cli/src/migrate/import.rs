@@ -119,8 +119,9 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
         cwd,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
+        opts.skip_fetch,
         &mut exclude_refs,
-    );
+    )?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(
             "no resolvable refs to migrate (empty repo?)".into(),
@@ -367,18 +368,23 @@ fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateE
     let diff_status = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["diff", "--cached", "--quiet"])
+        .args(["diff", "--cached", "--quiet", "--"])
+        .args(&opts.paths)
         .status()
         .map_err(MigrateError::Io)?;
     if diff_status.success() {
         return Ok(stats);
     }
 
-    // This commits the whole index, including anything staged before.
+    // Only the converted files, so that anything else that's staged
+    // stays staged. Upstream commits only these too, but then drops the
+    // other changes.
     let commit_out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["commit", "-q", "--allow-empty-message", "-m", &message])
+        .args(["--only", "--"])
+        .args(&opts.paths)
         .output()
         .map_err(MigrateError::Io)?;
     if !commit_out.status.success() {

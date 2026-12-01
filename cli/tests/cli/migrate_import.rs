@@ -222,6 +222,29 @@ fn migrate_import_given_branch_exclude_remote_refs() {
     assert_attrs(&repo, "refs/heads/my-feature", &[MD, TXT]);
 }
 
+/// Not in t-migrate-import: without `--skip-fetch`, the remote refs are
+/// fetched first, so what the remote already has isn't rewritten even if
+/// the local copy of its ref is gone.
+#[test]
+fn migrate_import_fetches_remote_refs_first() {
+    let t = Test::new();
+    let repo = fixtures::single_remote_branch(&t);
+    let remote = "refs/remotes/origin/main";
+    let md_main = oid_at(&repo, "main", "a.md");
+    let pushed = repo.rev_parse(remote);
+    repo.git(["update-ref", "-d", remote]).ok();
+
+    import(&repo, &[]).ok();
+
+    assert_eq!(repo.rev_parse(remote), pushed);
+    repo.assert_pointer("refs/heads/main", "a.md", &md_main, 50);
+    let blob = repo.git(["cat-file", "-p", &format!("{pushed}:a.md")]).ok();
+    assert!(!blob.stdout().starts_with("version "), "{blob}");
+    // The pushed commit is still in the history of `main`.
+    repo.git(["merge-base", "--is-ancestor", &pushed, "main"])
+        .ok();
+}
+
 #[test]
 fn migrate_import_given_ref_skip_fetch() {
     let t = Test::new();
@@ -1127,4 +1150,27 @@ fn migrate_import_filename_special_characters() {
         ])
         .ok();
     assert_eq!(run.count("filter: lfs"), 3, "{run}");
+}
+
+/// Not in t-migrate-import: in a bare repository, what a remote-tracking
+/// ref has is rewritten too.
+#[test]
+fn migrate_import_in_a_bare_repository() {
+    let t = Test::new();
+    let repo = fixtures::single_remote_branch(&t);
+    let pushed = repo.rev_parse("refs/remotes/origin/main");
+    let md_pushed = oid_at(&repo, &pushed, "a.md");
+    t.command(t.dir(), "git")
+        .args(["clone", "--bare"])
+        .args([repo.path()])
+        .args(["bare.git"])
+        .run()
+        .ok();
+    let bare = t.repo("bare.git");
+    bare.git(["update-ref", "refs/remotes/origin/main", &pushed])
+        .ok();
+
+    import(&bare, &["--include=*.md"]).ok();
+
+    bare.assert_pointer("main~1", "a.md", &md_pushed, 140);
 }

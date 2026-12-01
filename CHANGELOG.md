@@ -58,6 +58,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   the first request went out with that username and an empty password.
 - `warning: current Git remote contains credentials` is printed when a
   URL has a password, like upstream.
+- `git lfs migrate` fetches the remotes before it leaves out what they
+  already have, like upstream. `--skip-fetch` turns that off. Before, it
+  never fetched, so the flag did nothing. In a bare repository, nothing
+  is left out.
+- `git lfs migrate import --no-rewrite` commits only the files it
+  converts. Before, anything else that was staged went into the commit.
 - An askpass program may answer with an empty username or password, like
   upstream. A token as the username often has no password. Before, the
   credentials were dropped.

@@ -182,3 +182,28 @@ fn migrate_import_no_rewrite_strict_gitattributes() {
     repo.assert_local_object(&oid("foo"), 3);
     repo.assert_local_object(&oid("bar"), 3);
 }
+
+/// Not in t-migrate-import-no-rewrite: the new commit has only the
+/// converted files. Other staged changes stay staged. Upstream leaves
+/// them out of the commit too, but then discards them.
+#[test]
+fn migrate_import_no_rewrite_leaves_other_staged_changes() {
+    let t = Test::new();
+    let repo = fixtures::local_branch_with_gitattrs(&t, Attrs::Plain);
+    let prev = repo.rev_parse("HEAD");
+    repo.write("staged.bin", "staged\n");
+    repo.git(["add", "staged.bin"]).ok();
+
+    import(&repo, &["a.txt"]).ok();
+
+    assert_new_commit(&repo, &prev);
+    let changed = repo
+        .git(["diff", "--name-only", "HEAD~1", "HEAD"])
+        .ok()
+        .stdout();
+    assert_eq!(changed.trim(), "a.txt");
+    // Upstream's binary fails from here on.
+    let status = repo.git(["status", "--short"]).ok().stdout();
+    assert_eq!(status.trim_end(), "A  staged.bin");
+    assert_eq!(repo.read("staged.bin"), "staged\n");
+}
