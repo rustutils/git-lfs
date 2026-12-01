@@ -63,16 +63,24 @@ pub fn run_pipeline_with_export_marks(
     let mut import = spawn_fast_import(cwd, marks_path.map(PathBuf::from).as_deref())?;
 
     let export_stdout = export.stdout.take().expect("piped");
-    let import_stdin = import.stdin.take().expect("piped");
+    let mut import_stdin = import.stdin.take().expect("piped");
     let export_stderr = export.stderr.take().expect("piped");
     let import_stderr = import.stderr.take().expect("piped");
 
     let export_err_thread = drain_stderr("fast-export", export_stderr);
     let import_err_thread = drain_stderr("fast-import", import_stderr);
 
-    let stats = Transform::new(store, transform_opts, mode)
-        .run(export_stdout, import_stdin)
-        .map_err(MigrateError::Io)?;
+    // fast-import's input stays open until we know the whole stream
+    // went through. Closing it early would look like a normal end.
+    let result = Transform::new(store, transform_opts, mode).run(export_stdout, &mut import_stdin);
+    let complete = matches!(&result, Ok(stats) if stats.complete);
+    if !complete {
+        // fast-import has updated no ref yet, and killing it keeps it
+        // that way.
+        let _ = import.kill();
+        let _ = export.kill();
+    }
+    drop(import_stdin);
 
     let export_status = export.wait().map_err(MigrateError::Io)?;
     let import_status = import.wait().map_err(MigrateError::Io)?;
@@ -80,6 +88,16 @@ pub fn run_pipeline_with_export_marks(
     let export_err = export_err_thread.join().expect("stderr thread");
     let import_err = import_err_thread.join().expect("stderr thread");
 
+    let stats = result.map_err(MigrateError::Io)?;
+    if !complete {
+        // We killed it, so its own status says nothing.
+        let detail = export_err.trim();
+        return Err(MigrateError::Other(if detail.is_empty() {
+            "git fast-export stopped before the end of the history".into()
+        } else {
+            format!("git fast-export failed: {detail}")
+        }));
+    }
     if !export_status.success() {
         return Err(MigrateError::Other(format!(
             "git fast-export failed: {}",
@@ -108,7 +126,15 @@ fn spawn_fast_export(
     cmd.arg("-C").arg(cwd).args([
         "fast-export",
         "--full-tree",
-        "--reencode=yes",
+        // The stream ends with `done`, and fast-import updates no ref
+        // without it. A stream that's cut short would otherwise leave
+        // the branches at the last commit that made it through.
+        "--use-done-feature",
+        // A signed tag is kept as it is. The default is to stop.
+        "--signed-tags=verbatim",
+        // Messages keep their bytes and their `encoding` header, so a
+        // commit with nothing to convert comes out the same.
+        "--reencode=no",
         "--reference-excluded-parents",
         // The transform pairs these with fast-import's marks to map
         // old commits to new ones.

@@ -10,34 +10,33 @@ use super::fast_export::{Command, Commit, DataRef, FileChange, Reset, Tag};
 /// Quote a path for a file change line, if it needs it.
 ///
 /// Quotes paths with a space, double quote, backslash, control
-/// character, or non-ASCII character. Unlike Git's `quote_c_style`,
-/// non-ASCII characters are written as they are, which fast-import
-/// accepts.
-fn quote_path(p: &str) -> String {
+/// character, or non-ASCII byte. Unlike Git's `quote_c_style`, non-ASCII
+/// bytes are written as they are, which fast-import accepts.
+fn quote_path(p: &[u8]) -> Vec<u8> {
     let needs_quoting = p
-        .chars()
-        .any(|c| c == ' ' || c == '"' || c == '\\' || (c as u32) < 0x20 || !c.is_ascii());
+        .iter()
+        .any(|&b| b == b' ' || b == b'"' || b == b'\\' || b < 0x20 || !b.is_ascii());
     if !needs_quoting {
-        return p.to_owned();
+        return p.to_vec();
     }
-    let mut out = String::with_capacity(p.len() + 2);
-    out.push('"');
-    for c in p.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\t' => out.push_str("\\t"),
-            '\r' => out.push_str("\\r"),
-            '\x07' => out.push_str("\\a"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\x0b' => out.push_str("\\v"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\{:03o}", c as u32)),
-            c => out.push(c),
+    let mut out = Vec::with_capacity(p.len() + 2);
+    out.push(b'"');
+    for &b in p {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            0x07 => out.extend_from_slice(b"\\a"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            0x0b => out.extend_from_slice(b"\\v"),
+            b if b < 0x20 => out.extend_from_slice(format!("\\{b:03o}").as_bytes()),
+            b => out.push(b),
         }
     }
-    out.push('"');
+    out.push(b'"');
     out
 }
 
@@ -76,7 +75,7 @@ impl<W: Write> Writer<W> {
     }
 
     fn write_commit(&mut self, c: &Commit) -> io::Result<()> {
-        writeln!(self.inner, "commit {}", c.ref_name)?;
+        self.line(b"commit ", c.ref_name.as_bytes())?;
         if let Some(m) = c.mark {
             writeln!(self.inner, "mark :{m}")?;
         }
@@ -84,9 +83,9 @@ impl<W: Write> Writer<W> {
             writeln!(self.inner, "original-oid {oid}")?;
         }
         if let Some(a) = &c.author {
-            writeln!(self.inner, "author {a}")?;
+            self.line(b"author ", a.as_bytes())?;
         }
-        writeln!(self.inner, "committer {}", c.committer)?;
+        self.line(b"committer ", c.committer.as_bytes())?;
         if let Some(e) = &c.encoding {
             writeln!(self.inner, "encoding {e}")?;
         }
@@ -106,7 +105,7 @@ impl<W: Write> Writer<W> {
     fn write_tag(&mut self, t: &Tag) -> io::Result<()> {
         // fast-import requires `from` before `original-oid` here, unlike
         // in a commit.
-        writeln!(self.inner, "tag {}", t.name)?;
+        self.line(b"tag ", t.name.as_bytes())?;
         if let Some(m) = t.mark {
             writeln!(self.inner, "mark :{m}")?;
         }
@@ -115,13 +114,13 @@ impl<W: Write> Writer<W> {
             writeln!(self.inner, "original-oid {oid}")?;
         }
         if let Some(tagger) = &t.tagger {
-            writeln!(self.inner, "tagger {tagger}")?;
+            self.line(b"tagger ", tagger.as_bytes())?;
         }
         self.write_data_block(&t.message)
     }
 
     fn write_reset(&mut self, r: &Reset) -> io::Result<()> {
-        writeln!(self.inner, "reset {}", r.ref_name)?;
+        self.line(b"reset ", r.ref_name.as_bytes())?;
         if let Some(f) = &r.from {
             writeln!(self.inner, "from {f}")?;
         }
@@ -139,22 +138,25 @@ impl<W: Write> Writer<W> {
                     DataRef::Mark(id) => format!(":{id}"),
                     DataRef::Sha(s) => s.clone(),
                 };
-                writeln!(self.inner, "M {mode} {dr} {}", quote_path(path))
+                let start = format!("M {mode} {dr} ");
+                self.line(start.as_bytes(), &quote_path(path.as_bytes()))
             }
             FileChange::ModifyInline { mode, path, data } => {
-                writeln!(self.inner, "M {mode} inline {}", quote_path(path))?;
+                let start = format!("M {mode} inline ");
+                self.line(start.as_bytes(), &quote_path(path.as_bytes()))?;
                 self.write_data_block(data)
             }
-            FileChange::Delete { path } => writeln!(self.inner, "D {}", quote_path(path)),
-            FileChange::Rename { src, dst } => {
-                writeln!(self.inner, "R {} {}", quote_path(src), quote_path(dst))
-            }
-            FileChange::Copy { src, dst } => {
-                writeln!(self.inner, "C {} {}", quote_path(src), quote_path(dst))
-            }
+            FileChange::Delete { path } => self.line(b"D ", &quote_path(path.as_bytes())),
             FileChange::DeleteAll => writeln!(self.inner, "deleteall"),
-            FileChange::Raw(s) => writeln!(self.inner, "{s}"),
+            FileChange::Raw(raw) => self.line(b"", raw),
         }
+    }
+
+    /// Write `start`, then `rest` as the bytes it is, then a newline.
+    fn line(&mut self, start: &[u8], rest: &[u8]) -> io::Result<()> {
+        self.inner.write_all(start)?;
+        self.inner.write_all(rest)?;
+        self.inner.write_all(b"\n")
     }
 
     fn write_data_block(&mut self, data: &[u8]) -> io::Result<()> {

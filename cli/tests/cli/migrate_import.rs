@@ -1174,3 +1174,145 @@ fn migrate_import_in_a_bare_repository() {
 
     bare.assert_pointer("main~1", "a.md", &md_pushed, 140);
 }
+
+/// Commit `files`, which are already written, as `message`.
+fn commit_files(repo: &Repo, message: &str) {
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", message]).ok();
+}
+
+/// Not from the shell suite. A rewrite that fails partway leaves the
+/// branch where it was, not at the last commit that got through.
+#[test]
+fn migrate_import_failure_leaves_refs_alone() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("a.txt", "one\n");
+    commit_files(&repo, "one");
+    repo.write("b.bin", "two\n");
+    commit_files(&repo, "two");
+
+    // Nothing can be stored: the directory for temporary files is a file.
+    let lfs = repo.git_dir().join("lfs");
+    std::fs::create_dir_all(&lfs).unwrap();
+    std::fs::write(lfs.join("tmp"), "").unwrap();
+
+    let before = repo.rev_parse("HEAD");
+    import(&repo, &["--include=*.bin"]).fails();
+
+    assert_ref_unmoved(&repo, "HEAD", &before);
+    let count = repo.git(["rev-list", "--count", "HEAD"]).ok();
+    assert_eq!(count.stdout().trim(), "2");
+}
+
+/// Not from the shell suite. A commit written in another encoding keeps
+/// its author's bytes and its `encoding` header.
+#[cfg(unix)]
+#[test]
+fn migrate_import_keeps_a_commit_encoding() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("a.txt", "one\n");
+    commit_files(&repo, "one");
+    repo.write("b.bin", "two\n");
+    repo.git(["add", "."]).ok();
+    // Jörg, in Latin-1.
+    repo.command("git")
+        .args([
+            "-c",
+            "i18n.commitEncoding=ISO-8859-1",
+            "commit",
+            "-m",
+            "two",
+        ])
+        .env("GIT_AUTHOR_NAME", OsStr::from_bytes(b"J\xf6rg"))
+        .run()
+        .ok();
+    repo.write("c.txt", "three\n");
+    commit_files(&repo, "three");
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    let count = repo.git(["rev-list", "--count", "HEAD"]).ok();
+    assert_eq!(count.stdout().trim(), "3");
+    // The one byte that isn't UTF-8 is still one byte.
+    repo.git(["cat-file", "-p", "HEAD~1"])
+        .ok()
+        .has("author J\u{fffd}rg <")
+        .has("encoding ISO-8859-1");
+    repo.assert_pointer("HEAD~1", "b.bin", &oid("two\n"), 4);
+}
+
+/// Not from the shell suite. File names that aren't UTF-8 keep their
+/// bytes, and the files are checked out afterwards.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_keeps_file_names_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("repo");
+    // café.bin and téxt.txt, in Latin-1.
+    let bin = repo.path().join(OsStr::from_bytes(b"caf\xe9.bin"));
+    std::fs::write(&bin, "binary\n").unwrap();
+    std::fs::write(
+        repo.path().join(OsStr::from_bytes(b"t\xe9xt.txt")),
+        "text\n",
+    )
+    .unwrap();
+    commit_files(&repo, "one");
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    let tree = repo.git(["ls-tree", "-r", "--name-only", "HEAD"]).ok();
+    let mut names: Vec<String> = tree.stdout().lines().map(str::to_owned).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [r#""caf\351.bin""#, r#""t\351xt.txt""#, ".gitattributes"]
+    );
+    assert_eq!(repo.git(["status", "--porcelain"]).ok().stdout(), "");
+    // Upstream's own checkout leaves the pointer in the file, so check
+    // one out here.
+    std::fs::remove_file(&bin).unwrap();
+    repo.command("git")
+        .args(["checkout", "--"])
+        .args([bin.file_name().unwrap()])
+        .run()
+        .ok();
+    assert_eq!(std::fs::read(&bin).unwrap(), b"binary\n");
+}
+
+/// Not from the shell suite. A signed tag is rewritten with its message
+/// and signature kept, as upstream does. `git fast-export` stops at one
+/// by default.
+#[test]
+fn migrate_import_keeps_a_signed_tag() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("b.bin", "two\n");
+    commit_files(&repo, "one");
+
+    // Signed as far as Git can tell without checking the signature.
+    let tag = format!(
+        "object {}\ntype commit\ntag v1\ntagger A <a@example.com> 1 +0000\n\n\
+         release\n-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n",
+        repo.rev_parse("HEAD")
+    );
+    let id = repo.command("git").args(["mktag"]).stdin(tag).run().ok();
+    repo.git(["update-ref", "refs/tags/v1", id.stdout().trim()])
+        .ok();
+
+    import(&repo, &["--everything", "--include=*.bin"]).ok();
+
+    repo.assert_pointer("HEAD", "b.bin", &oid("two\n"), 4);
+    assert_eq!(repo.rev_parse("v1^{commit}"), repo.rev_parse("HEAD"));
+    repo.git(["cat-file", "-p", "v1"])
+        .ok()
+        .has("release")
+        .has("-----BEGIN PGP SIGNATURE-----");
+}

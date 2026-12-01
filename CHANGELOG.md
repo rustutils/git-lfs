@@ -10,6 +10,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs migrate` leaves every branch where it was when the rewrite fails.
+  Before, a failure partway through could leave a branch at the last commit
+  that got through, with the later commits only reachable from the reflog.
+- `git lfs migrate` works on histories with names that aren't UTF-8. Author
+  and committer names, file names, and tag names keep their bytes. Before, one
+  such name stopped the rewrite.
+- `git lfs migrate` keeps a commit's `encoding` header and its message as
+  written, so a commit with nothing to convert comes out unchanged. Before,
+  the message was converted to UTF-8 and the header dropped.
+- `git lfs migrate` rewrites a signed tag with its message and signature kept,
+  like upstream. Before, it stopped at the first one.
 - A file whose name isn't UTF-8, such as one in Latin-1, can be added and
   checked out. Before, Git's filter stopped with `invalid utf-8 sequence` and
   the `git add` or checkout failed.

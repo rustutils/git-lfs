@@ -10,7 +10,101 @@
 //! so the reader looks one line ahead. The newline after a data block is
 //! optional.
 
+use std::fmt;
 use std::io::{self, BufRead, BufReader, Read};
+
+/// A name from the stream: a path, a ref, or an identity line.
+///
+/// Git doesn't require these to be UTF-8, and old histories have authors
+/// and file names in Latin-1 and other encodings. The bytes are kept and
+/// written back as they were. [`Name::as_str`] is for matching and for
+/// messages.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Name {
+    bytes: Vec<u8>,
+    /// The bytes as text with invalid sequences replaced, when they
+    /// aren't UTF-8.
+    lossy: Option<String>,
+}
+
+impl Name {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The name as text. Bytes that aren't UTF-8 are replaced, so don't
+    /// write this back to the stream.
+    pub fn as_str(&self) -> &str {
+        match &self.lossy {
+            Some(lossy) => lossy,
+            None => std::str::from_utf8(&self.bytes).expect("checked when built"),
+        }
+    }
+}
+
+/// Reads as text, so a name can be matched like a `str`.
+impl std::ops::Deref for Name {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<Vec<u8>> for Name {
+    fn from(bytes: Vec<u8>) -> Self {
+        let lossy = match std::str::from_utf8(&bytes) {
+            Ok(_) => None,
+            Err(_) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        };
+        Self { bytes, lossy }
+    }
+}
+
+impl From<&[u8]> for Name {
+    fn from(bytes: &[u8]) -> Self {
+        bytes.to_vec().into()
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Self {
+        Self {
+            bytes: s.into_bytes(),
+            lossy: None,
+        }
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Self {
+        s.to_owned().into()
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        self.bytes == other.as_bytes()
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        self.bytes == other.as_bytes()
+    }
+}
+
+impl fmt::Debug for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for Name {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// One top-level fast-export command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,12 +129,12 @@ pub struct Blob {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
-    pub ref_name: String,
+    pub ref_name: Name,
     pub mark: Option<u32>,
     pub original_oid: Option<String>,
     /// `<name> <email> <when>`, unparsed.
-    pub author: Option<String>,
-    pub committer: String,
+    pub author: Option<Name>,
+    pub committer: Name,
     pub encoding: Option<String>,
     pub message: Vec<u8>,
     pub from: Option<String>,
@@ -50,17 +144,17 @@ pub struct Commit {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
-    pub name: String,
+    pub name: Name,
     pub mark: Option<u32>,
     pub original_oid: Option<String>,
     pub from: String,
-    pub tagger: Option<String>,
+    pub tagger: Option<Name>,
     pub message: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reset {
-    pub ref_name: String,
+    pub ref_name: Name,
     pub from: Option<String>,
 }
 
@@ -70,27 +164,23 @@ pub enum FileChange {
     Modify {
         mode: String,
         dataref: DataRef,
-        path: String,
+        path: Name,
     },
     /// `M <mode> inline <path>` followed by a data block.
     ModifyInline {
         mode: String,
-        path: String,
+        path: Name,
         data: Vec<u8>,
     },
     /// `D <path>` or `filedelete <path>`.
-    ///
-    /// The path is kept quoted as it was in the stream.
-    Delete { path: String },
-    /// `R <src> <dst>`, split at the first space.
-    Rename { src: String, dst: String },
-    /// `C <src> <dst>`, split at the first space.
-    Copy { src: String, dst: String },
+    Delete { path: Name },
     /// `deleteall`, which `--full-tree` puts at the start of every
     /// commit.
     DeleteAll,
-    /// A note (`N ...`), written back as it was.
-    Raw(String),
+    /// A line written back as it was: a rename (`R`), a copy (`C`), or a
+    /// note (`N`). `--full-tree` without `-M` or `-C` writes none of
+    /// the first two.
+    Raw(Vec<u8>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,7 +196,7 @@ pub struct Reader<R: Read> {
     inner: BufReader<R>,
     /// A line read ahead, or the first byte of one after a data block
     /// without its trailing newline.
-    pending: Option<String>,
+    pending: Option<Vec<u8>>,
 }
 
 impl<R: Read> Reader<R> {
@@ -130,36 +220,37 @@ impl<R: Read> Reader<R> {
         }
     }
 
-    fn parse_command(&mut self, first: &str) -> io::Result<Command> {
-        if first == "blob" {
+    fn parse_command(&mut self, first: &[u8]) -> io::Result<Command> {
+        if first == b"blob" {
             return Ok(Command::Blob(self.read_blob_body()?));
         }
-        if let Some(rest) = first.strip_prefix("commit ") {
+        if let Some(rest) = first.strip_prefix(b"commit ") {
             return Ok(Command::Commit(self.read_commit_body(rest)?));
         }
-        if let Some(rest) = first.strip_prefix("tag ") {
+        if let Some(rest) = first.strip_prefix(b"tag ") {
             return Ok(Command::Tag(self.read_tag_body(rest)?));
         }
-        if let Some(rest) = first.strip_prefix("reset ") {
+        if let Some(rest) = first.strip_prefix(b"reset ") {
             return Ok(Command::Reset(self.read_reset_body(rest)?));
         }
-        if let Some(rest) = first.strip_prefix("feature ") {
-            return Ok(Command::Feature(rest.to_owned()));
+        if let Some(rest) = first.strip_prefix(b"feature ") {
+            return Ok(Command::Feature(text(rest)?));
         }
-        if let Some(rest) = first.strip_prefix("option ") {
-            return Ok(Command::Option(rest.to_owned()));
+        if let Some(rest) = first.strip_prefix(b"option ") {
+            return Ok(Command::Option(text(rest)?));
         }
-        if let Some(rest) = first.strip_prefix("progress ") {
-            return Ok(Command::Progress(rest.to_owned()));
+        if let Some(rest) = first.strip_prefix(b"progress ") {
+            return Ok(Command::Progress(text(rest)?));
         }
-        if first == "checkpoint" {
+        if first == b"checkpoint" {
             return Ok(Command::Checkpoint);
         }
-        if first == "done" {
+        if first == b"done" {
             return Ok(Command::Done);
         }
         Err(io::Error::other(format!(
-            "unrecognized fast-export command: {first:?}"
+            "unrecognized fast-export command: {:?}",
+            show(first)
         )))
     }
 
@@ -170,11 +261,11 @@ impl<R: Read> Reader<R> {
             let line = self
                 .read_line()?
                 .ok_or_else(|| io::Error::other("unexpected EOF in blob"))?;
-            if let Some(rest) = line.strip_prefix("mark :") {
+            if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
-            } else if let Some(rest) = line.strip_prefix("original-oid ") {
-                original_oid = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("data ") {
+            } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
+                original_oid = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"data ") {
                 let data = self.read_data_block(rest)?;
                 return Ok(Blob {
                     mark,
@@ -183,17 +274,18 @@ impl<R: Read> Reader<R> {
                 });
             } else {
                 return Err(io::Error::other(format!(
-                    "unexpected line in blob: {line:?}"
+                    "unexpected line in blob: {:?}",
+                    show(&line)
                 )));
             }
         }
     }
 
-    fn read_commit_body(&mut self, ref_name: &str) -> io::Result<Commit> {
+    fn read_commit_body(&mut self, ref_name: &[u8]) -> io::Result<Commit> {
         let mut mark = None;
         let mut original_oid = None;
         let mut author = None;
-        let mut committer: Option<String> = None;
+        let mut committer: Option<Name> = None;
         let mut encoding = None;
         let mut message = Vec::new();
         let mut from = None;
@@ -204,22 +296,23 @@ impl<R: Read> Reader<R> {
             let line = self
                 .read_line()?
                 .ok_or_else(|| io::Error::other("unexpected EOF in commit header"))?;
-            if let Some(rest) = line.strip_prefix("mark :") {
+            if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
-            } else if let Some(rest) = line.strip_prefix("original-oid ") {
-                original_oid = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("author ") {
-                author = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("committer ") {
-                committer = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("encoding ") {
-                encoding = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("data ") {
+            } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
+                original_oid = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"author ") {
+                author = Some(rest.into());
+            } else if let Some(rest) = line.strip_prefix(b"committer ") {
+                committer = Some(rest.into());
+            } else if let Some(rest) = line.strip_prefix(b"encoding ") {
+                encoding = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"data ") {
                 message = self.read_data_block(rest)?;
                 have_message = true;
             } else {
                 return Err(io::Error::other(format!(
-                    "unexpected commit-header line: {line:?}"
+                    "unexpected commit-header line: {:?}",
+                    show(&line)
                 )));
             }
         }
@@ -234,16 +327,17 @@ impl<R: Read> Reader<R> {
                 break;
             }
             self.consume_peek();
-            if let Some(rest) = line.strip_prefix("from ") {
-                from = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("merge ") {
-                merges.push(rest.to_owned());
+            if let Some(rest) = line.strip_prefix(b"from ") {
+                from = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"merge ") {
+                merges.push(text(rest)?);
             } else if let Some(rest) = parse_file_change_start(&line) {
                 let change = self.complete_file_change(rest)?;
                 file_changes.push(change);
             } else {
                 return Err(io::Error::other(format!(
-                    "unexpected line inside commit body: {line:?}"
+                    "unexpected line inside commit body: {:?}",
+                    show(&line)
                 )));
             }
         }
@@ -251,7 +345,7 @@ impl<R: Read> Reader<R> {
         let committer =
             committer.ok_or_else(|| io::Error::other("commit missing committer line"))?;
         Ok(Commit {
-            ref_name: ref_name.to_owned(),
+            ref_name: ref_name.into(),
             mark,
             original_oid,
             author,
@@ -280,21 +374,22 @@ impl<R: Read> Reader<R> {
                 let line = self
                     .read_line()?
                     .ok_or_else(|| io::Error::other("unexpected EOF after `M ... inline`"))?;
-                let count = line.strip_prefix("data ").ok_or_else(|| {
-                    io::Error::other(format!("expected `data <N>` after inline M, got {line:?}"))
+                let count = line.strip_prefix(b"data ").ok_or_else(|| {
+                    io::Error::other(format!(
+                        "expected `data <N>` after inline M, got {:?}",
+                        show(&line)
+                    ))
                 })?;
                 let data = self.read_data_block(count)?;
                 Ok(FileChange::ModifyInline { mode, path, data })
             }
             FileChangeStart::Delete(path) => Ok(FileChange::Delete { path }),
-            FileChangeStart::Rename(src, dst) => Ok(FileChange::Rename { src, dst }),
-            FileChangeStart::Copy(src, dst) => Ok(FileChange::Copy { src, dst }),
             FileChangeStart::DeleteAll => Ok(FileChange::DeleteAll),
             FileChangeStart::Raw(raw) => Ok(FileChange::Raw(raw)),
         }
     }
 
-    fn read_tag_body(&mut self, name: &str) -> io::Result<Tag> {
+    fn read_tag_body(&mut self, name: &[u8]) -> io::Result<Tag> {
         let mut mark = None;
         let mut original_oid = None;
         let mut from: Option<String> = None;
@@ -306,27 +401,28 @@ impl<R: Read> Reader<R> {
             let line = self
                 .read_line()?
                 .ok_or_else(|| io::Error::other("unexpected EOF in tag header"))?;
-            if let Some(rest) = line.strip_prefix("mark :") {
+            if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
-            } else if let Some(rest) = line.strip_prefix("original-oid ") {
-                original_oid = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("from ") {
-                from = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("tagger ") {
-                tagger = Some(rest.to_owned());
-            } else if let Some(rest) = line.strip_prefix("data ") {
+            } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
+                original_oid = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"from ") {
+                from = Some(text(rest)?);
+            } else if let Some(rest) = line.strip_prefix(b"tagger ") {
+                tagger = Some(rest.into());
+            } else if let Some(rest) = line.strip_prefix(b"data ") {
                 message = self.read_data_block(rest)?;
                 have_message = true;
             } else {
                 return Err(io::Error::other(format!(
-                    "unexpected tag-header line: {line:?}"
+                    "unexpected tag-header line: {:?}",
+                    show(&line)
                 )));
             }
         }
 
         let from = from.ok_or_else(|| io::Error::other("tag missing from line"))?;
         Ok(Tag {
-            name: name.to_owned(),
+            name: name.into(),
             mark,
             original_oid,
             from,
@@ -335,15 +431,14 @@ impl<R: Read> Reader<R> {
         })
     }
 
-    fn read_reset_body(&mut self, ref_name: &str) -> io::Result<Reset> {
+    fn read_reset_body(&mut self, ref_name: &[u8]) -> io::Result<Reset> {
         let mut from = None;
         if let Some(line) = self.peek_line()? {
             if line.is_empty() {
                 self.consume_peek();
-            } else if let Some(rest) = line.strip_prefix("from ") {
-                let rest = rest.to_owned();
+            } else if let Some(rest) = line.strip_prefix(b"from ") {
+                from = Some(text(rest)?);
                 self.consume_peek();
-                from = Some(rest);
                 if let Some(next) = self.peek_line()?
                     && next.is_empty()
                 {
@@ -352,81 +447,65 @@ impl<R: Read> Reader<R> {
             }
         }
         Ok(Reset {
-            ref_name: ref_name.to_owned(),
+            ref_name: ref_name.into(),
             from,
         })
     }
 
-    fn read_data_block(&mut self, count_str: &str) -> io::Result<Vec<u8>> {
-        if let Some(rest) = count_str.strip_prefix("<<") {
+    fn read_data_block(&mut self, count: &[u8]) -> io::Result<Vec<u8>> {
+        if count.starts_with(b"<<") {
             // The delimited form, which fast-export never writes.
             return Err(io::Error::other(format!(
-                "data <<DELIM form not supported: {rest:?}"
+                "data <<DELIM form not supported: {:?}",
+                show(count)
             )));
         }
-        let count: u64 = count_str
-            .parse()
-            .map_err(|_| io::Error::other(format!("invalid data count {count_str:?}")))?;
+        let count: u64 = std::str::from_utf8(count)
+            .ok()
+            .and_then(|c| c.parse().ok())
+            .ok_or_else(|| io::Error::other(format!("invalid data count {:?}", show(count))))?;
         let mut buf = vec![0u8; count as usize];
         self.inner.read_exact(&mut buf)?;
         let mut peek = [0u8; 1];
-        match self.inner.read(&mut peek)? {
-            0 => {}
-            1 => {
-                if peek[0] != b'\n' {
-                    self.pending = Some(String::from_utf8_lossy(&peek).into_owned());
-                }
-            }
-            _ => unreachable!(),
+        if self.inner.read(&mut peek)? == 1 && peek[0] != b'\n' {
+            self.pending = Some(peek.to_vec());
         }
         Ok(buf)
     }
 
     /// Read one line and strip the trailing `\n`. Returns `None` at EOF.
-    fn read_line(&mut self) -> io::Result<Option<String>> {
-        if let Some(p) = self.pending.take() {
-            // Pending may be the first byte of a line.
-            let mut s = p;
-            if !s.ends_with('\n') {
-                let mut tail = String::new();
-                self.inner.read_line(&mut tail)?;
-                s.push_str(&tail);
-            }
-            return Ok(Some(strip_lf(s)));
-        }
-        let mut buf = String::new();
-        let n = self.inner.read_line(&mut buf)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        Ok(Some(strip_lf(buf)))
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let line = self.peek_line()?;
+        self.consume_peek();
+        Ok(line)
     }
 
-    fn peek_line(&mut self) -> io::Result<Option<String>> {
-        match self.pending.take() {
+    /// The next line without its `\n`, left in place for the next read.
+    fn peek_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let mut line = match self.pending.take() {
+            // Either a whole line, or the first byte of one that the data
+            // block reader kept.
+            Some(p) if p.ends_with(b"\n") => p,
+            Some(mut p) => {
+                self.inner.read_until(b'\n', &mut p)?;
+                p
+            }
             None => {
-                let mut buf = String::new();
-                let n = self.inner.read_line(&mut buf)?;
-                if n == 0 {
+                let mut buf = Vec::new();
+                if self.inner.read_until(b'\n', &mut buf)? == 0 {
                     return Ok(None);
                 }
-                self.pending = Some(buf);
+                buf
             }
-            Some(p) => {
-                // Complete a line whose first byte the data block
-                // reader kept.
-                if p.ends_with('\n') {
-                    self.pending = Some(p);
-                } else {
-                    let mut s = p;
-                    let mut tail = String::new();
-                    self.inner.read_line(&mut tail)?;
-                    s.push_str(&tail);
-                    self.pending = Some(s);
-                }
-            }
+        };
+        // Kept with its newline, which marks it as a whole line. The last
+        // line of the stream may have none.
+        if !line.ends_with(b"\n") {
+            line.push(b'\n');
         }
-        Ok(Some(strip_lf(self.pending.clone().unwrap())))
+        let stripped = line[..line.len() - 1].to_vec();
+        self.pending = Some(line);
+        Ok(Some(stripped))
     }
 
     fn consume_peek(&mut self) {
@@ -434,31 +513,40 @@ impl<R: Read> Reader<R> {
     }
 }
 
-fn strip_lf(mut s: String) -> String {
-    if s.ends_with('\n') {
-        s.pop();
-    }
-    s
+/// A part of the stream that Git writes in ASCII, such as an object ID.
+fn text(bytes: &[u8]) -> io::Result<String> {
+    String::from_utf8(bytes.to_vec())
+        .map_err(|_| io::Error::other(format!("unexpected bytes in {:?}", show(bytes))))
 }
 
-fn parse_mark(s: &str) -> io::Result<u32> {
-    s.parse()
-        .map_err(|_| io::Error::other(format!("invalid mark :{s}")))
+/// A line for an error message.
+fn show(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn is_top_level_keyword(line: &str) -> bool {
+fn parse_mark(s: &[u8]) -> io::Result<u32> {
+    std::str::from_utf8(s)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| io::Error::other(format!("invalid mark :{}", show(s))))
+}
+
+fn is_top_level_keyword(line: &[u8]) -> bool {
+    let word = line
+        .split(|b| b.is_ascii_whitespace())
+        .find(|w| !w.is_empty());
     matches!(
-        line.split_whitespace().next(),
+        word,
         Some(
-            "blob"
-                | "commit"
-                | "tag"
-                | "reset"
-                | "feature"
-                | "option"
-                | "progress"
-                | "checkpoint"
-                | "done"
+            b"blob"
+                | b"commit"
+                | b"tag"
+                | b"reset"
+                | b"feature"
+                | b"option"
+                | b"progress"
+                | b"checkpoint"
+                | b"done"
         )
     )
 }
@@ -468,32 +556,28 @@ enum FileChangeStart {
     Modify {
         mode: String,
         dataref: DataRef,
-        path: String,
+        path: Name,
     },
     ModifyInline {
         mode: String,
-        path: String,
+        path: Name,
     },
-    Delete(String),
-    Rename(String, String),
-    Copy(String, String),
+    Delete(Name),
     DeleteAll,
-    Raw(String),
+    Raw(Vec<u8>),
 }
 
-/// Undo Git's C-style quoting of a path in an `M` line, like Git's
-/// `unquote_c_style`.
+/// Undo Git's C-style quoting of a path, like Git's `unquote_c_style`.
 ///
 /// fast-export quotes a path that has a space, double quote, backslash,
 /// control character, or, with the default `core.quotePath`, a non-ASCII
 /// byte. Non-ASCII bytes are written as three-digit octal escapes, so
-/// `café` arrives as `caf\303\251`. The decoded bytes are read as UTF-8,
-/// replacing invalid sequences. Unknown escapes are kept as they are.
-fn unquote_path(raw: &str) -> String {
-    if !raw.starts_with('"') || !raw.ends_with('"') || raw.len() < 2 {
-        return raw.to_owned();
+/// `café` arrives as `caf\303\251`. Unknown escapes are kept as they are.
+fn unquote_path(raw: &[u8]) -> Name {
+    if !raw.starts_with(b"\"") || !raw.ends_with(b"\"") || raw.len() < 2 {
+        return raw.into();
     }
-    let inner = &raw.as_bytes()[1..raw.len() - 1];
+    let inner = &raw[1..raw.len() - 1];
     let mut out: Vec<u8> = Vec::with_capacity(inner.len());
     let mut i = 0;
     while i < inner.len() {
@@ -530,22 +614,22 @@ fn unquote_path(raw: &str) -> String {
         };
         out.push(decoded);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    out.into()
 }
 
 fn is_octal(b: Option<&u8>) -> bool {
     b.is_some_and(|b| (b'0'..=b'7').contains(b))
 }
 
-fn parse_file_change_start(line: &str) -> Option<FileChangeStart> {
-    if line == "deleteall" {
+fn parse_file_change_start(line: &[u8]) -> Option<FileChangeStart> {
+    if line == b"deleteall" {
         return Some(FileChangeStart::DeleteAll);
     }
-    if let Some(rest) = line.strip_prefix("M ") {
+    if let Some(rest) = line.strip_prefix(b"M ") {
         // Unquote so the include and exclude globs see the real path.
-        let mut parts = rest.splitn(3, ' ');
-        let mode = parts.next()?.to_owned();
-        let dataref_or_inline = parts.next()?;
+        let mut parts = rest.splitn(3, |b| *b == b' ');
+        let mode = text(parts.next()?).ok()?;
+        let dataref_or_inline = text(parts.next()?).ok()?;
         let path = unquote_path(parts.next()?);
         if dataref_or_inline == "inline" {
             return Some(FileChangeStart::ModifyInline { mode, path });
@@ -553,7 +637,7 @@ fn parse_file_change_start(line: &str) -> Option<FileChangeStart> {
         let dataref = if let Some(id) = dataref_or_inline.strip_prefix(':') {
             DataRef::Mark(id.parse().ok()?)
         } else {
-            DataRef::Sha(dataref_or_inline.to_owned())
+            DataRef::Sha(dataref_or_inline)
         };
         return Some(FileChangeStart::Modify {
             mode,
@@ -561,22 +645,14 @@ fn parse_file_change_start(line: &str) -> Option<FileChangeStart> {
             path,
         });
     }
-    if let Some(path) = line.strip_prefix("D ") {
-        return Some(FileChangeStart::Delete(path.to_owned()));
+    if let Some(path) = line
+        .strip_prefix(b"D ")
+        .or_else(|| line.strip_prefix(b"filedelete "))
+    {
+        return Some(FileChangeStart::Delete(unquote_path(path)));
     }
-    if let Some(path) = line.strip_prefix("filedelete ") {
-        return Some(FileChangeStart::Delete(path.to_owned()));
-    }
-    if let Some(rest) = line.strip_prefix("R ") {
-        let (src, dst) = rest.split_once(' ')?;
-        return Some(FileChangeStart::Rename(src.to_owned(), dst.to_owned()));
-    }
-    if let Some(rest) = line.strip_prefix("C ") {
-        let (src, dst) = rest.split_once(' ')?;
-        return Some(FileChangeStart::Copy(src.to_owned(), dst.to_owned()));
-    }
-    if line.starts_with("N ") {
-        return Some(FileChangeStart::Raw(line.to_owned()));
+    if line.starts_with(b"R ") || line.starts_with(b"C ") || line.starts_with(b"N ") {
+        return Some(FileChangeStart::Raw(line.to_vec()));
     }
     None
 }
@@ -587,12 +663,40 @@ mod tests {
 
     #[test]
     fn unquote_path_decodes_octal_escapes() {
-        assert_eq!(unquote_path(r#""caf\303\251.bin""#), "café.bin");
-        assert_eq!(unquote_path(r#""a b\tc\"d\\e""#), "a b\tc\"d\\e");
-        assert_eq!(unquote_path(r#""nul\000""#), "nul\0");
-        assert_eq!(unquote_path("plain.bin"), "plain.bin");
+        assert_eq!(unquote_path(br#""caf\303\251.bin""#), "café.bin");
+        assert_eq!(unquote_path(br#""a b\tc\"d\\e""#), "a b\tc\"d\\e");
+        assert_eq!(unquote_path(br#""nul\000""#), "nul\0");
+        assert_eq!(unquote_path(b"plain.bin"), "plain.bin");
         // Not a full octal escape, so kept as is.
-        assert_eq!(unquote_path(r#""x\39""#), "x\\39");
+        assert_eq!(unquote_path(br#""x\39""#), "x\\39");
+    }
+
+    #[test]
+    fn names_that_are_not_utf8_keep_their_bytes() {
+        // Latin-1, as old histories have it.
+        let path = unquote_path(br#""caf\351.bin""#);
+        assert_eq!(path.as_bytes(), b"caf\xe9.bin");
+        assert_eq!(path.as_str(), "caf\u{fffd}.bin");
+
+        let s = b"commit refs/heads/main\n\
+                  author J\xf6rg <j@example.com> 1 +0000\n\
+                  committer J\xf6rg <j@example.com> 1 +0000\n\
+                  data 1\nm\n\
+                  M 100644 :1 \"caf\\351.bin\"\n\
+                  \n";
+        let cmds = read_all(s);
+        let Command::Commit(c) = &cmds[0] else {
+            panic!("got {cmds:?}");
+        };
+        assert_eq!(c.committer.as_bytes(), b"J\xf6rg <j@example.com> 1 +0000");
+        assert_eq!(
+            c.author.as_ref().unwrap().as_bytes(),
+            c.committer.as_bytes()
+        );
+        assert!(matches!(
+            &c.file_changes[0],
+            FileChange::Modify { path, .. } if path.as_bytes() == b"caf\xe9.bin"
+        ));
     }
 
     fn read_all(input: &[u8]) -> Vec<Command> {
@@ -820,29 +924,30 @@ mod tests {
     }
 
     #[test]
-    fn parses_delete_and_rename_and_copy() {
+    fn parses_delete_and_keeps_rename_and_copy_as_they_are() {
         let s = b"commit refs/heads/main\n\
                   committer A <a@b> 1 +0000\n\
                   data 1\nm\n\
-                  D old.txt\n\
-                  R from.txt to.txt\n\
+                  D \"old file.txt\"\n\
+                  R \"from a.txt\" to.txt\n\
                   C base.txt copy.txt\n\
                   \n";
         let cmds = read_all(s);
         match &cmds[0] {
             Command::Commit(c) => {
                 assert_eq!(c.file_changes.len(), 3);
-                assert!(
-                    matches!(&c.file_changes[0], FileChange::Delete { path } if path == "old.txt")
+                assert!(matches!(
+                    &c.file_changes[0],
+                    FileChange::Delete { path } if path == "old file.txt"
+                ));
+                assert_eq!(
+                    c.file_changes[1],
+                    FileChange::Raw(b"R \"from a.txt\" to.txt".to_vec())
                 );
-                assert!(matches!(
-                    &c.file_changes[1],
-                    FileChange::Rename { src, dst } if src == "from.txt" && dst == "to.txt"
-                ));
-                assert!(matches!(
-                    &c.file_changes[2],
-                    FileChange::Copy { src, dst } if src == "base.txt" && dst == "copy.txt"
-                ));
+                assert_eq!(
+                    c.file_changes[2],
+                    FileChange::Raw(b"C base.txt copy.txt".to_vec())
+                );
             }
             other => panic!("got {other:?}"),
         }

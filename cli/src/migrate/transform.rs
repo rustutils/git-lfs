@@ -21,7 +21,7 @@ use git_lfs_pointer::{Oid, Pointer};
 use git_lfs_store::Store;
 use sha2::{Digest, Sha256};
 
-use super::fast_export::{Blob, Command, Commit, DataRef, FileChange, Reader};
+use super::fast_export::{Blob, Command, Commit, DataRef, FileChange, Name, Reader};
 use super::fast_import::Writer;
 use super::path_matches;
 
@@ -88,6 +88,9 @@ pub struct Stats {
     /// With fast-import's exported marks, this maps old commits to new
     /// ones.
     pub commit_marks: Vec<(u32, String)>,
+    /// Whether the stream ended with `done`. If it didn't,
+    /// `git fast-export` stopped early and nothing may be kept.
+    pub complete: bool,
 }
 
 pub struct Transform<'a> {
@@ -153,11 +156,21 @@ impl<'a> Transform<'a> {
     pub fn run<R: Read, W: Write>(mut self, r: R, w: W) -> io::Result<Stats> {
         let mut reader = Reader::new(r);
         let mut writer = Writer::new(w);
+        let mut done = false;
         while let Some(cmd) = reader.next()? {
+            // `done` goes out after the held-back tags.
+            if matches!(cmd, Command::Done) {
+                done = true;
+                break;
+            }
             self.process(cmd, &mut writer)?;
         }
         self.write_tags(&mut writer)?;
+        if done {
+            writer.write(&Command::Done)?;
+        }
         writer.flush()?;
+        self.stats.complete = done;
         self.stats.patterns = self.attrs_add.clone();
         for p in &self.attrs_add_initial {
             self.stats.patterns.insert(p.clone());
@@ -222,19 +235,19 @@ impl<'a> Transform<'a> {
                 && inner.contains(mark.to_string().as_str())
             {
                 let name = tag_name(&self.opts.cwd, oid)?;
-                if name != t.name {
+                if name != t.name.as_str() {
                     renames.push((i, name));
                 }
             }
         }
         for (i, name) in renames {
             if let Command::Tag(t) = &mut self.tags[i] {
-                t.name = name;
+                t.name = name.into();
             }
         }
         // The mark each original tag was written under, and the name it
         // was written with.
-        let mut written: HashMap<String, (u32, String)> = HashMap::new();
+        let mut written: HashMap<String, (u32, Name)> = HashMap::new();
         let mut aliases: HashMap<String, String> = HashMap::new();
         for mut cmd in std::mem::take(&mut self.tags) {
             if let Command::Tag(t) = &mut cmd {
