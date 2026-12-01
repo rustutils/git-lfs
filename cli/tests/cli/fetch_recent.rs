@@ -272,3 +272,46 @@ fn fetch_recent_announces_what_it_fetches() {
         "{run}"
     );
 }
+
+/// Not in t-fetch-recent: without a remote on the command line, only the
+/// default remote's branches count as recent, not another remote's.
+#[test]
+fn fetch_recent_looks_at_the_default_remote_only() {
+    let t = Test::new();
+    let clone = clone(
+        &t,
+        &[
+            ("lfs.fetchrecentrefsdays", "7"),
+            ("lfs.fetchrecentremoterefs", "true"),
+            ("lfs.fetchrecentcommitsdays", "0"),
+        ],
+    );
+    // A branch of a second remote, at a commit of its own.
+    clone
+        .git(["remote", "add", "second", &t.remote_url(NAME)])
+        .ok();
+    clone
+        .git(["commit", "--allow-empty", "-m", "only on second"])
+        .ok();
+    let commit = clone.rev_parse("HEAD");
+    clone
+        .git(["update-ref", "refs/remotes/second/only_second", &commit])
+        .ok();
+    clone.git(["reset", "--hard", "HEAD^"]).ok();
+
+    let run = clone.lfs(["fetch", "--recent"]).ok();
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("Fetching"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "Fetching reference refs/heads/main",
+            "Fetching recent branches within 7 days",
+            "Fetching reference other_branch",
+        ],
+        "{run}"
+    );
+}

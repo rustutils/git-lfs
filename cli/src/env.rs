@@ -176,20 +176,25 @@ fn without_password(url: &str) -> String {
 }
 
 /// Print the `Endpoint=` line and an `Endpoint (<remote>)=` line for each
-/// remote other than `origin`.
+/// other remote.
 ///
-/// `Endpoint=` is only printed when `origin` exists or `lfs.url` or
-/// `GIT_LFS_URL` is set. With a single remote of another name, upstream
-/// prints only that remote's line.
+/// Like upstream, `Endpoint=` is only printed when the default remote is
+/// `origin`, and then only when `origin` exists or `lfs.url` or
+/// `GIT_LFS_URL` is set. With another default remote, such as the only
+/// one or the one the branch tracks, every remote gets a line with its
+/// name.
 fn emit_endpoints(cwd: &Path) {
     let remotes = remotes(cwd);
+    let default_is_origin =
+        git_lfs_git::endpoint::default_remote(cwd).is_ok_and(|remote| remote == "origin");
     let has_origin = remotes.iter().any(|r| r == "origin");
     let has_default_url = std::env::var_os("GIT_LFS_URL").is_some()
         || git_lfs_git::config::get_effective(cwd, "lfs.url")
             .ok()
             .flatten()
             .is_some();
-    if (has_origin || has_default_url)
+    if default_is_origin
+        && (has_origin || has_default_url)
         && let Ok(info) = resolve_endpoint(cwd, None)
     {
         let auth = access_for(cwd, &info.url);
@@ -197,7 +202,7 @@ fn emit_endpoints(cwd: &Path) {
         print_ssh_line(&info.ssh);
     }
     for r in &remotes {
-        if r == "origin" {
+        if default_is_origin && r == "origin" {
             continue;
         }
         if let Ok(info) = resolve_endpoint(cwd, Some(r)) {
@@ -380,14 +385,15 @@ fn access_for(cwd: &Path, url: &str) -> String {
 }
 
 /// The access mode of the default remote's endpoint for downloads, or
-/// for uploads if `upload`.
+/// of the push remote's for uploads if `upload`.
 fn endpoint_access(cwd: &Path, upload: bool) -> String {
-    let operation = if upload {
-        Operation::Upload
+    let (operation, remote) = if upload {
+        let remote = git_lfs_git::endpoint::push_remote(cwd).ok().flatten();
+        (Operation::Upload, remote)
     } else {
-        Operation::Download
+        (Operation::Download, None)
     };
-    match resolve_endpoint_for(cwd, None, operation) {
+    match resolve_endpoint_for(cwd, remote.as_deref(), operation) {
         Ok(info) => access_for(cwd, &info.url),
         Err(_) => "none".to_owned(),
     }

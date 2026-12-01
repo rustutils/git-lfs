@@ -88,14 +88,14 @@ come from reading the code.
   can't be parsed exits 127 like upstream, but also where upstream accepts
   it, as in `git lfs migrate` without a command and `git lfs lock` without
   a path, which exit 0 there.
-- `git lfs env` looks up `AccessUpload` for the default remote, not the
-  push remote.
+- URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
+  key's URL is a plain prefix of the request's. Upstream also matches `*`
+  in host names, default ports, and a username in the key.
 - Askpass: empty usernames and passwords are rejected. A failed `git
   credential approve` isn't rolled back from the cache. `credential fill
   error` prints without `GIT_TRACE`.
 - `read_fetch_head_url` reads the first line containing " of ", not just
   the first line.
-- `git lfs fetch --recent` without a remote looks at every remote.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
 - `git lfs migrate --everything` doesn't rewrite remote-tracking branches,

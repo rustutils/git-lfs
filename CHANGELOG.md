@@ -33,6 +33,18 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   so on as powers of 1024. Before, `1kb` meant 1024 bytes, `1kib` was an
   error, and so `--above` used a different threshold than upstream. A bare
   `k`, `m`, or `g` is now an error, as in upstream.
+- Without a remote on the command line, the remote that the current
+  branch tracks is used, then `remote.lfsdefault`, then the only remote or
+  `origin`, like upstream. Before, it was always `origin` or the only
+  remote, so a branch that tracks another remote fetched its objects from
+  the wrong server. `git lfs env` shows `Endpoint=` only when that remote
+  is `origin`, and `AccessUpload` is the push remote's.
+- `git lfs fetch --recent` without a remote looks at the recent branches
+  of the default remote only, like upstream. Before, it looked at every
+  remote's.
+- A setting for a repository's URL, such as
+  `lfs.https://example.com/org/repo.access`, also applies to its LFS
+  endpoint, `https://example.com/org/repo.git/info/lfs`, like upstream.
 - `lfs.storage` is supported: it names the directory for LFS objects and
   temporary files, in place of `.git/lfs`. A relative path is taken from
   the Git directory. Before, the setting was ignored.

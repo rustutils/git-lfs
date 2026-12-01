@@ -100,7 +100,10 @@ impl LfsFetcher {
         let action_clients = HttpClients::per_url(move |url| clients.for_url(url));
         let api = build_api_client_with(cwd, remote, operation, http.clone());
         let mut config = transfer_config_for(cwd, endpoint_url.as_deref());
-        config.remote = remote.unwrap_or("origin").to_owned();
+        config.remote = match remote {
+            Some(remote) => remote.to_owned(),
+            None => default_remote(cwd),
+        };
         config.standalone = standalone_agent(
             cwd,
             endpoint_url.as_deref(),
@@ -520,7 +523,8 @@ fn storage_auth(
     operation: EndpointOperation,
 ) -> Option<Arc<dyn git_lfs_transfer::ActionAuth>> {
     let endpoint = url::Url::parse(&http_compatible_endpoint(endpoint_url).ok()?).ok()?;
-    let remote_name = remote.unwrap_or("origin");
+    let default = default_remote(cwd);
+    let remote_name = remote.unwrap_or(&default);
     let remote_url = match operation {
         EndpointOperation::Upload => {
             git_lfs_git::config::get_effective(cwd, &format!("remote.{remote_name}.pushurl"))
@@ -1228,6 +1232,12 @@ fn has_credential_helper(cwd: &Path, cred_url: &url::Url) -> bool {
 /// true, false, yes, no, on, off, 1, or 0.
 fn read_bool_default(cwd: &Path, key: &str, default: bool) -> bool {
     git_lfs_git::config::get_bool(cwd, key, default)
+}
+
+/// The remote to use when none is named, or `origin` if the config can't
+/// be read.
+fn default_remote(cwd: &Path) -> String {
+    git_lfs_git::endpoint::default_remote(cwd).unwrap_or_else(|_| "origin".to_owned())
 }
 
 #[cfg(test)]

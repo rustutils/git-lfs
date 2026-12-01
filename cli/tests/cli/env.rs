@@ -782,6 +782,20 @@ fn env_shows_access_modes() {
     assert_eq!(run.lines_with(&["Endpoint=", "(auth=negotiate)"]).len(), 1);
     assert_eq!(run.count("AccessDownload=negotiate"), 1, "{run}");
     assert_eq!(run.count("AccessUpload=basic"), 1, "{run}");
+    // Without `lfs.pushurl`, uploads go to the push remote.
+    repo.git(["config", "--unset", "lfs.pushurl"]).ok();
+    repo.git(["config", "--unset", "lfs.url"]).ok();
+    for (key, value) in [
+        ("remote.origin.url", "https://example.com/origin"),
+        ("remote.fork.url", "https://example.com/fork"),
+        ("remote.pushDefault", "fork"),
+        ("lfs.https://example.com/fork/info/lfs.access", "basic"),
+    ] {
+        repo.git(["config", key, value]).ok();
+    }
+    let run = repo.lfs(["env"]).ok();
+    assert_eq!(run.count("AccessDownload=none"), 1, "{run}");
+    assert_eq!(run.count("AccessUpload=basic"), 1, "{run}");
 }
 
 /// Not from the shell suite: the LFS objects of a repository in Git's

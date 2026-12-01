@@ -376,10 +376,16 @@ fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error>
 ///
 /// Trailing slashes are ignored and the whole URL is compared without
 /// case, so unlike git, paths are case-insensitive too.
+///
+/// Like upstream, the `.git` of a default LFS URL is optional in the
+/// prefix: `https://host/repo` matches `https://host/repo.git/info/lfs`.
 fn url_matches(prefix: &str, url: &str) -> bool {
     let p = prefix.trim_end_matches('/').to_ascii_lowercase();
     let u = url.trim_end_matches('/').to_ascii_lowercase();
-    u == p || u.starts_with(&format!("{p}/"))
+    let matches = |u: &str| u == p || u.starts_with(&format!("{p}/"));
+    matches(&u)
+        || u.strip_suffix(".git/info/lfs")
+            .is_some_and(|repo| matches(&format!("{repo}/info/lfs")))
 }
 
 /// Parse an `http.sslVerify` value.
@@ -414,6 +420,22 @@ mod tests {
         git(&["init", "--quiet"]);
         git(&["config", key, value]);
         tmp
+    }
+
+    #[test]
+    fn url_matches_default_lfs_url_without_git_suffix() {
+        let url = "https://host/org/repo.git/info/lfs";
+        assert!(url_matches("https://host/org/repo.git/info/lfs", url));
+        assert!(url_matches("https://host/org/repo/info/lfs", url));
+        assert!(url_matches("https://host/org/repo", url));
+        assert!(url_matches("https://host/org/", url));
+        assert!(!url_matches("https://host/org/rep", url));
+        assert!(!url_matches("https://host/org/repo/other", url));
+        // Only before `info/lfs`.
+        assert!(!url_matches(
+            "https://host/org/repo",
+            "https://host/org/repo.git/x"
+        ));
     }
 
     #[test]

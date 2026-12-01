@@ -797,13 +797,12 @@ fn recent_walk(
     let mut recent_refs: Vec<String> = Vec::new();
     if cfg.fetch_recent_refs_days > 0 {
         let since = now - day * cfg.fetch_recent_refs_days as u32;
-        // Only remote refs of the remote named on the command line, if
-        // any. Upstream uses the default remote when none is named.
-        let only_remote = if cfg.fetch_recent_refs_include_remotes {
-            remote
-        } else {
-            None
-        };
+        // Only remote refs of the remote named on the command line, or
+        // of the default remote.
+        let default = git_lfs_git::endpoint::default_remote(cwd)?;
+        let only_remote = cfg
+            .fetch_recent_refs_include_remotes
+            .then(|| remote.unwrap_or(&default));
         let refs = git_lfs_git::refs::recent_branches(
             cwd,
             since,

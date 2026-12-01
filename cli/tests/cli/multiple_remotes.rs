@@ -7,7 +7,7 @@
 //! transfer agent. Where the shell tests that are meant to succeed only
 //! check the exit status, these also check that `a.bin` has its contents.
 
-use crate::harness::{Repo, Test};
+use crate::harness::{Repo, Test, oid};
 
 const A_BIN: &str = "1234";
 
@@ -177,4 +177,72 @@ fn reject_cherry_pick_head_different_remote() {
     let t = Test::new();
     let repo = tracking_fork(&t, "r-cherrypick", false);
     assert_rejects(&repo, &["cherry-pick", "mr/main"]);
+}
+
+/// A clone of the remote `<case>-origin` with a second remote `other`,
+/// the remote `<case>-other`. `a.bin` was pushed to `other` only, and
+/// isn't in the local store.
+fn pushed_to_other<'a>(t: &'a Test, case: &str) -> Repo<'a> {
+    let origin = format!("{case}-origin");
+    let other = format!("{case}-other");
+    t.remote(&origin);
+    t.remote(&other);
+    let repo = t.clone(&origin, case);
+    repo.lfs(["track", "*.bin"]).ok();
+    repo.write("a.bin", A_BIN);
+    repo.git(["add", "--all"]).ok();
+    repo.git(["commit", "-m", "Add Bin file"]).ok();
+    repo.git(["remote", "add", "other", &t.remote_url(&other)])
+        .ok();
+    repo.git(["push", "other", "main"]).ok();
+    t.assert_server_objects(&other, &[&oid(A_BIN)], &[]);
+    t.assert_server_objects(&origin, &[], &[&oid(A_BIN)]);
+    repo.remove_local_objects();
+    repo
+}
+
+/// Not in t-multiple-remotes: without a remote on the command line, the
+/// one the current branch tracks is used.
+#[test]
+fn default_remote_is_the_one_the_branch_tracks() {
+    let t = Test::new();
+    let repo = pushed_to_other(&t, "default-remote-tracking");
+
+    // On `origin`, which doesn't have the object.
+    repo.lfs(["fetch"]).fails();
+    repo.refute_local_object(&oid(A_BIN));
+
+    repo.git(["config", "branch.main.remote", "other"]).ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!(
+            "Endpoint (other)={}",
+            t.endpoint("default-remote-tracking-other")
+        ))
+        .lacks("Endpoint=");
+    repo.lfs(["fetch"]).ok();
+    repo.assert_local_object(&oid(A_BIN), A_BIN.len());
+
+    // The smudge filter uses it too.
+    repo.remove_local_objects();
+    std::fs::remove_file(repo.path().join("a.bin")).unwrap();
+    repo.git(["checkout", "a.bin"]).ok();
+    assert_eq!(repo.read("a.bin"), A_BIN);
+}
+
+/// Not in t-multiple-remotes: `remote.lfsdefault` names the remote for a
+/// branch that tracks none.
+#[test]
+fn default_remote_from_remote_lfsdefault() {
+    let t = Test::new();
+    let repo = pushed_to_other(&t, "default-remote-lfsdefault");
+    repo.git(["config", "remote.lfsdefault", "other"]).ok();
+
+    // The branch's remote comes first, and the clone made it `origin`.
+    repo.lfs(["fetch"]).fails();
+    repo.refute_local_object(&oid(A_BIN));
+
+    repo.git(["config", "--unset", "branch.main.remote"]).ok();
+    repo.lfs(["pull"]).ok();
+    repo.assert_local_object(&oid(A_BIN), A_BIN.len());
 }

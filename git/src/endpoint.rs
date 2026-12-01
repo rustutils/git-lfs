@@ -148,7 +148,7 @@ pub fn resolve_endpoint_for(
     };
 
     let caller_specified_remote = remote.is_some();
-    let mut remote = remote.unwrap_or(DEFAULT_REMOTE).to_owned();
+    let named_remote = remote;
 
     if let Some(v) = std::env::var_os("GIT_LFS_URL") {
         let s = v.to_string_lossy().into_owned();
@@ -164,14 +164,21 @@ pub fn resolve_endpoint_for(
         return direct(&v);
     }
 
-    // Without a remote name and without `origin`, use the only remote,
-    // as upstream does (`t-fetch.sh`, "fetch with no origin remote").
-    if !caller_specified_remote && remote_url(cwd, &remote)?.is_none() {
-        let remotes = list_remotes(cwd)?;
-        if remotes.len() == 1 {
-            remote = remotes.into_iter().next().expect("len==1");
+    // Like upstream, a default remote that has no URL, such as the `.`
+    // of a branch that tracks a local one, gives way to `origin`.
+    let remote = match named_remote {
+        Some(remote) => remote.to_owned(),
+        None => {
+            let remote = default_remote(cwd)?;
+            let has_url = |key: &str| config::get_effective(cwd, &format!("remote.{remote}.{key}"));
+            if remote == DEFAULT_REMOTE || has_url("lfsurl")?.is_some() || has_url("url")?.is_some()
+            {
+                remote
+            } else {
+                DEFAULT_REMOTE.to_owned()
+            }
         }
-    }
+    };
 
     if upload && let Some(v) = config::get_effective(cwd, &format!("remote.{remote}.lfspushurl"))? {
         return direct(&v);
@@ -237,6 +244,27 @@ fn read_fetch_head_url(cwd: &Path) -> Result<Option<String>, EndpointError> {
         }
     }
     Ok(None)
+}
+
+/// The remote to use when none is named, like upstream's `Remote`.
+///
+/// This is the first of: the remote the current branch tracks
+/// (`branch.<name>.remote`), `remote.lfsdefault`, the only remote if
+/// there's just one, and `origin`.
+pub fn default_remote(cwd: &Path) -> Result<String, Error> {
+    if let Some(branch) = crate::refs::current_branch(cwd)
+        && let Some(remote) = config::get_effective(cwd, &format!("branch.{branch}.remote"))?
+    {
+        return Ok(remote);
+    }
+    if let Some(remote) = config::get_effective(cwd, "remote.lfsdefault")? {
+        return Ok(remote);
+    }
+    let mut remotes = list_remotes(cwd)?;
+    if remotes.len() == 1 {
+        return Ok(remotes.remove(0));
+    }
+    Ok(DEFAULT_REMOTE.to_owned())
 }
 
 /// The configured remote names, or none if `git remote` fails.
