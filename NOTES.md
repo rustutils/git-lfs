@@ -91,9 +91,6 @@ come from reading the code.
 - URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
   key's URL is a plain prefix of the request's. Upstream also matches `*`
   in host names, default ports, and a username in the key.
-- Askpass: empty usernames and passwords are rejected. A failed `git
-  credential approve` isn't rolled back from the cache. `credential fill
-  error` prints without `GIT_TRACE`.
 - `git lfs push --object-id` doesn't find objects that exist only in an
   alternate store.
 - `git lfs migrate --everything` doesn't rewrite remote-tracking branches,

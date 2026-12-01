@@ -1,9 +1,12 @@
 //! Ask several credential helpers in order.
 
+use std::collections::HashSet;
 use std::io::Write as _;
+use std::sync::Mutex;
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
+use crate::trace::trace_enabled;
 
 /// A [`Helper`] that asks a list of helpers in order.
 ///
@@ -11,10 +14,15 @@ use crate::query::Query;
 /// first helper that returns [`HelperOutcome::Handled`], like upstream's
 /// `CredentialHelpers` in `creds/creds.go`.
 ///
-/// A helper that fails doesn't stop the chain. Fill prints
-/// `credential fill error: <err>` to stderr and moves on. If no helper
-/// finds credentials, it returns the last error. Approve and reject return
-/// the first error, unless a later helper handles the call.
+/// A helper whose fill fails doesn't stop the chain, but it isn't asked
+/// again, for fill, approve, or reject. Under `GIT_TRACE`, fill prints
+/// `credential fill error: <err>` to stderr. If no helper finds
+/// credentials, fill returns the last error.
+///
+/// Approve stops at the first error too, and then rejects the credentials
+/// in the helpers before it, so a cache doesn't keep what a later helper
+/// refused to store. Reject returns the first error, unless a later helper
+/// handles the call.
 ///
 /// Put a [`CachingHelper`] before a [`GitCredentialHelper`] so that
 /// `git credential` runs only once per query.
@@ -23,12 +31,27 @@ use crate::query::Query;
 /// [`GitCredentialHelper`]: crate::GitCredentialHelper
 pub struct HelperChain {
     helpers: Vec<Box<dyn Helper>>,
+    /// The helpers whose fill failed, by index.
+    failed: Mutex<HashSet<usize>>,
 }
 
 impl HelperChain {
     /// Build a chain that asks `helpers` in order.
     pub fn new(helpers: Vec<Box<dyn Helper>>) -> Self {
-        Self { helpers }
+        Self {
+            helpers,
+            failed: Mutex::new(HashSet::new()),
+        }
+    }
+
+    /// The helpers still in use, with their indexes.
+    fn active(&self) -> impl Iterator<Item = (usize, &dyn Helper)> {
+        let failed = self.failed.lock().unwrap().clone();
+        self.helpers
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| !failed.contains(i))
+            .map(|(i, h)| (i, h.as_ref()))
     }
 
     /// Whether the chain has no helpers.
@@ -50,15 +73,16 @@ impl Helper for HelperChain {
         ctx: &FillContext,
     ) -> Result<Option<Credentials>, HelperError> {
         let mut last_err: Option<HelperError> = None;
-        for h in &self.helpers {
+        for (i, h) in self.active() {
             match h.fill_with_context(query, ctx) {
                 Ok(Some(c)) => return Ok(Some(c)),
                 Ok(None) => continue,
                 Err(e) => {
-                    // Upstream prints this only under `GIT_TRACE`. Here it
-                    // always prints, since it only fires on failure.
-                    let mut err = std::io::stderr().lock();
-                    let _ = writeln!(err, "credential fill error: {e}");
+                    self.failed.lock().unwrap().insert(i);
+                    if trace_enabled() {
+                        let mut err = std::io::stderr().lock();
+                        let _ = writeln!(err, "credential fill error: {e}");
+                    }
                     last_err = Some(e);
                     continue;
                 }
@@ -71,25 +95,25 @@ impl Helper for HelperChain {
     }
 
     fn approve(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
-        let mut first_err = None;
-        for h in &self.helpers {
+        let mut earlier: Vec<&dyn Helper> = Vec::new();
+        for (_, h) in self.active() {
             match h.approve(query, creds) {
                 Ok(HelperOutcome::Handled) => return Ok(HelperOutcome::Handled),
-                Ok(HelperOutcome::Continue) => continue,
+                Ok(HelperOutcome::Continue) => earlier.push(h),
                 Err(e) => {
-                    first_err.get_or_insert(e);
+                    for h in earlier {
+                        let _ = h.reject(query, creds);
+                    }
+                    return Err(e);
                 }
             }
         }
-        match first_err {
-            Some(e) => Err(e),
-            None => Ok(HelperOutcome::Continue),
-        }
+        Ok(HelperOutcome::Continue)
     }
 
     fn reject(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
         let mut first_err = None;
-        for h in &self.helpers {
+        for (_, h) in self.active() {
             match h.reject(query, creds) {
                 Ok(HelperOutcome::Handled) => return Ok(HelperOutcome::Handled),
                 Ok(HelperOutcome::Continue) => continue,
@@ -163,5 +187,80 @@ mod tests {
         let c = Credentials::new("u", "p");
         assert_eq!(chain.approve(&q(), &c).unwrap(), HelperOutcome::Continue);
         assert_eq!(chain.approve(&q(), &c).unwrap(), HelperOutcome::Handled);
+    }
+
+    /// A helper that counts its calls, and fails those named in `fails`.
+    #[derive(Default)]
+    struct Counting {
+        fails: &'static [&'static str],
+        calls: std::sync::Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl Counting {
+        fn call(&self, name: &'static str) -> Result<HelperOutcome, HelperError> {
+            self.calls.lock().unwrap().push(name);
+            if self.fails.contains(&name) {
+                return Err(HelperError::Failed(format!("{name} failed")));
+            }
+            Ok(HelperOutcome::Continue)
+        }
+    }
+
+    impl Helper for Counting {
+        fn fill(&self, _q: &Query) -> Result<Option<Credentials>, HelperError> {
+            self.call("fill").map(|_| None)
+        }
+        fn approve(&self, _q: &Query, _c: &Credentials) -> Result<HelperOutcome, HelperError> {
+            self.call("approve")
+        }
+        fn reject(&self, _q: &Query, _c: &Credentials) -> Result<HelperOutcome, HelperError> {
+            self.call("reject")
+        }
+    }
+
+    #[test]
+    fn helper_whose_fill_failed_is_not_asked_again() {
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let chain = HelperChain::new(vec![
+            Box::new(Counting {
+                fails: &["fill"],
+                calls: calls.clone(),
+            }),
+            Box::new(StaticHelper {
+                answer: Some(Credentials::new("u", "p")),
+                ..Default::default()
+            }),
+        ]);
+        let c = Credentials::new("u", "p");
+        assert_eq!(chain.fill(&q()).unwrap(), Some(c.clone()));
+        assert_eq!(chain.fill(&q()).unwrap(), Some(c.clone()));
+        chain.approve(&q(), &c).unwrap();
+        chain.reject(&q(), &c).unwrap();
+        assert_eq!(*calls.lock().unwrap(), ["fill"]);
+    }
+
+    #[test]
+    fn failed_approve_is_rolled_back_in_earlier_helpers() {
+        let cache = crate::CachingHelper::new();
+        let c = Credentials::new("u", "p");
+        let calls = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let after = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let chain = HelperChain::new(vec![
+            Box::new(cache),
+            Box::new(Counting {
+                fails: &["approve"],
+                calls: calls.clone(),
+            }),
+            Box::new(Counting {
+                fails: &[],
+                calls: after.clone(),
+            }),
+        ]);
+        assert!(chain.approve(&q(), &c).is_err());
+        // The cache forgot the credentials, so it has nothing to fill
+        // with, and the helper after the failed one wasn't asked.
+        assert_eq!(chain.fill(&q()).unwrap(), None);
+        assert_eq!(*calls.lock().unwrap(), ["approve", "fill"]);
+        assert_eq!(*after.lock().unwrap(), ["fill"]);
     }
 }

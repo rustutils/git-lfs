@@ -48,6 +48,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - The URL of the last `git fetch` is used as a last resort only when it's
   on the first line of `FETCH_HEAD` and is made of letters, digits, and
   `/.-:_`, like upstream.
+- An askpass program may answer with an empty username or password, like
+  upstream. A token as the username often has no password. Before, the
+  credentials were dropped.
+- A credential helper that fails isn't asked again in the same run, and
+  when `git credential approve` fails, the credentials aren't kept for the
+  rest of the run either, like upstream. `credential fill error` is only
+  printed with `GIT_TRACE`.
 - `lfs.storage` is supported: it names the directory for LFS objects and
   temporary files, in place of `.git/lfs`. A relative path is taken from
   the Git directory. Before, the setting was ignored.

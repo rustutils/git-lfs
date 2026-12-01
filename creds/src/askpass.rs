@@ -12,7 +12,8 @@ use crate::trace::trace_enabled;
 /// The program runs once per field, with the prompt `Username for "<url>"`
 /// or `Password for "<url>"` as its last argument, and prints the answer on
 /// stdout. If it exits non-zero or writes anything to stderr, fill fails. An
-/// empty answer makes fill return `Ok(None)`. Approve and reject do nothing.
+/// empty answer is kept, as in upstream: a token for a username often has
+/// an empty password. Approve and reject do nothing.
 ///
 /// Under `GIT_TRACE`, `creds: filling with GIT_ASKPASS: <command>` is
 /// printed to stderr before each run.
@@ -94,14 +95,9 @@ impl Helper for AskpassHelper {
         // does.
         let bare_url = format_url(query, None);
         let username = self.spawn(&format!("Username for \"{bare_url}\""))?;
-        if username.is_empty() {
-            return Ok(None);
-        }
-        let user_url = format_url(query, Some(&username));
+        // Without a username, the password prompt's URL has none either.
+        let user_url = format_url(query, Some(username.as_str()).filter(|u| !u.is_empty()));
         let password = self.spawn(&format!("Password for \"{user_url}\""))?;
-        if password.is_empty() {
-            return Ok(None);
-        }
         Ok(Some(Credentials::new(username, password)))
     }
 
@@ -223,16 +219,30 @@ mod tests {
         assert_eq!(creds.password, "s3cret");
     }
 
+    /// Empty answers are credentials too. The password prompt names the
+    /// user only if there is one.
     #[cfg(unix)]
     #[test]
-    fn fill_returns_none_on_empty_username() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let helper = AskpassHelper::new(script(&tmp, "#!/bin/sh\necho\n"));
+    fn fill_keeps_empty_answers() {
         let q = Query {
             protocol: "https".into(),
             host: "h.example".into(),
             path: String::new(),
         };
-        assert_eq!(helper.fill(&q).unwrap(), None);
+        let tmp = tempfile::TempDir::new().unwrap();
+        let token_only = script(
+            &tmp,
+            "#!/bin/sh\ncase \"$1\" in Username*) echo token;; esac\n",
+        );
+        let creds = AskpassHelper::new(token_only).fill(&q).unwrap();
+        assert_eq!(creds, Some(Credentials::new("token", "")));
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let password_only = script(
+            &tmp,
+            "#!/bin/sh\ncase \"$1\" in 'Password for \"https://h.example\"') echo pw;; esac\n",
+        );
+        let creds = AskpassHelper::new(password_only).fill(&q).unwrap();
+        assert_eq!(creds, Some(Credentials::new("", "pw")));
     }
 }
