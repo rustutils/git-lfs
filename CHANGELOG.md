@@ -8,6 +8,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-02
+
+Brings behavior closer to upstream in many small ways: exit codes, the default
+remote, credential handling, and the output of `env`, `fetch`, `track`, and
+`status`. Also fixes `git lfs migrate` leaving a branch cut short when a
+rewrite fails.
+
 ### Fixed
 
 - `git lfs migrate` leaves every branch where it was when the rewrite fails.
@@ -888,7 +895,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...HEAD
+[0.13.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...v0.13.0
 [0.12.1]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.0...v0.12.1
 [0.12.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.11.0...v0.12.0
 [0.11.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.10.0...v0.11.0
