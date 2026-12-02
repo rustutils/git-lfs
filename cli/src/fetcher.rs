@@ -174,7 +174,12 @@ impl LfsFetcher {
                 .clone()
                 .map(|c| Transfer::with_http_clients(c, store.clone(), config, action_clients)),
         };
-        let refspec = git_lfs_git::refs::current_refspec(cwd).map(Ref::new);
+        // An upload names the ref a push updates, as a lock does.
+        let refspec = match operation {
+            EndpointOperation::Upload => git_lfs_git::refs::push_refspec(cwd, remote),
+            EndpointOperation::Download => git_lfs_git::refs::current_refspec(cwd),
+        }
+        .map(Ref::new);
         Ok(Self {
             runtime,
             transfer,

@@ -85,7 +85,7 @@ pub fn lock(cwd: &Path, paths: &[String], opts: &LockOptions) -> Result<bool, Lo
     let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = repo_root(cwd).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref());
+    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
 
     let mut success = true;
     let mut locks: Vec<Lock> = Vec::new();
@@ -200,7 +200,7 @@ pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
         return Ok(());
     }
 
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref());
+    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
     let kind = if opts.verify { "verifiable" } else { "remote" };
     let saved = lock_cache::search_path(cwd, refspec.as_deref(), kind)
         .map_err(|e| LockCommandError::Build(e.to_string()))?;
@@ -373,7 +373,7 @@ pub fn unlock(
     let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = repo_root(cwd).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref());
+    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(&root);
     let mut success = true;
     let mut report: Vec<UnlockJsonEntry> = Vec::new();
@@ -551,15 +551,19 @@ fn build_runtime() -> std::io::Result<Runtime> {
         .build()
 }
 
-/// The ref to send with lock requests: the override, else the current
-/// branch's.
+/// The ref to send with lock requests: the override, else the one that
+/// pushing the current branch to `remote` updates.
 ///
 /// `None`, on a detached HEAD without an override, sends no ref.
-fn resolve_refspec(repo_root: &Path, override_ref: Option<&str>) -> Option<String> {
+fn resolve_refspec(
+    repo_root: &Path,
+    override_ref: Option<&str>,
+    remote: Option<&str>,
+) -> Option<String> {
     if let Some(s) = override_ref {
         return Some(s.to_owned());
     }
-    git_lfs_git::refs::current_refspec(repo_root)
+    git_lfs_git::refs::push_refspec(repo_root, remote)
 }
 
 /// The reason to print for an API error.

@@ -6,16 +6,55 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Error;
 
-/// The refspec to send with lock and batch API requests.
+/// The ref to send with download requests: the branch that the current
+/// one merges from.
 ///
 /// This is the current branch's `branch.<name>.merge` if set, or else
 /// `refs/heads/<name>`. Returns `None` on a detached HEAD.
 pub fn current_refspec(cwd: &Path) -> Option<String> {
     let branch = current_branch(cwd)?;
-    if let Some(tracked) = tracked_upstream(cwd, &branch) {
-        return Some(tracked);
+    Some(tracking_ref(cwd, &branch))
+}
+
+/// The ref to send with lock and upload requests: the one that pushing
+/// the current branch to `remote` updates.
+///
+/// Without `remote`, that's the remote pushes go to. Returns `None` on a
+/// detached HEAD.
+pub fn push_refspec(cwd: &Path, remote: Option<&str>) -> Option<String> {
+    let branch = current_branch(cwd)?;
+    Some(push_refspec_for(cwd, remote, &branch))
+}
+
+/// The ref that pushing `branch` to `remote` updates, by `push.default`.
+///
+/// As in upstream, `upstream` gives the branch it merges from, and so
+/// does `simple`, the default, when `remote` is the one the branch pulls
+/// from. Anything else gives the branch of the same name.
+pub fn push_refspec_for(cwd: &Path, remote: Option<&str>, branch: &str) -> String {
+    let same_name = format!("refs/heads/{branch}");
+    match config_value(cwd, "push.default").as_deref() {
+        None | Some("simple") => {
+            let remote = remote
+                .map(str::to_owned)
+                .or_else(|| crate::endpoint::push_remote(cwd).ok().flatten())
+                .or_else(|| crate::endpoint::default_remote(cwd).ok());
+            let pulls_from = config_value(cwd, &format!("branch.{branch}.remote"));
+            if pulls_from.is_some() && pulls_from == remote {
+                tracking_ref(cwd, branch)
+            } else {
+                same_name
+            }
+        }
+        Some("upstream" | "tracking") => tracking_ref(cwd, branch),
+        Some(_) => same_name,
     }
-    Some(format!("refs/heads/{branch}"))
+}
+
+/// The ref that `branch` merges from, or its own if none is set.
+fn tracking_ref(cwd: &Path, branch: &str) -> String {
+    config_value(cwd, &format!("branch.{branch}.merge"))
+        .unwrap_or_else(|| format!("refs/heads/{branch}"))
 }
 
 /// Short name of the current branch, or `None` on a detached HEAD.
@@ -33,13 +72,12 @@ pub(crate) fn current_branch(cwd: &Path) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
-/// The value of `branch.<branch>.merge`, if set.
-fn tracked_upstream(cwd: &Path, branch: &str) -> Option<String> {
-    let key = format!("branch.{branch}.merge");
+/// The value of `key` in Git's config, if it's set and not empty.
+fn config_value(cwd: &Path, key: &str) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["config", "--get", &key])
+        .args(["config", "--get", key])
         .output()
         .ok()?;
     if !out.status.success() {

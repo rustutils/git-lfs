@@ -56,6 +56,42 @@ fn lock_with_good_tracked_ref() {
     t.assert_lock(name, &repo.lfs(["lock", "a.dat", "--json"]).ok(), "a.dat");
 }
 
+/// Not from the shell suite. The ref sent is the one a `git push` would
+/// update, by `push.default`. The server only accepts `main`, and the
+/// branch is set to merge from `tracked`.
+#[test]
+fn lock_sends_the_ref_that_push_default_picks() {
+    let t = Test::new();
+    let name = "lock-main-branch-required";
+    t.remote_with_file(name, "a.dat");
+    let repo = t.clone(name, name);
+    repo.git(["config", "branch.main.merge", "refs/heads/tracked"])
+        .ok();
+    let lock = || repo.lfs(["lock", "a.dat"]);
+    let unlock = || repo.lfs(["unlock", "a.dat"]).ok();
+
+    // Pushing to the remote the branch pulls from: the tracked branch.
+    lock()
+        .fails()
+        .has(r#"Expected ref "refs/heads/main", got "refs/heads/tracked""#);
+    repo.git(["config", "push.default", "upstream"]).ok();
+    lock().fails().has(r#"got "refs/heads/tracked""#);
+
+    // `current` pushes to the branch of the same name.
+    repo.git(["config", "push.default", "current"]).ok();
+    lock().ok();
+    unlock();
+
+    // So does `simple`, the default, when pushing somewhere else.
+    repo.git(["config", "--unset", "push.default"]).ok();
+    repo.git(["remote", "add", "elsewhere", &t.remote_url(name)])
+        .ok();
+    repo.git(["config", "branch.main.remote", "elsewhere"]).ok();
+    repo.git(["config", "remote.pushDefault", "origin"]).ok();
+    lock().ok();
+    unlock();
+}
+
 #[test]
 fn lock_with_good_ref_remote_overrides_push_default() {
     let t = Test::new();

@@ -157,6 +157,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   command line, such as a remote that doesn't exist, now exit 2 as well.
 - `git lfs status --porcelain --json` prints the porcelain format. Before, it
   printed JSON.
+- `git lfs lock`, `unlock`, `locks` and `push` send the server the ref that a
+  `git push` of the current branch would update, by `push.default`. Before,
+  they always sent the branch it merges from, which is wrong with
+  `push.default` set to `current`, and when pushing to another remote than the
+  one the branch pulls from.
 
 ## [0.13.0] - 2026-12-02
 

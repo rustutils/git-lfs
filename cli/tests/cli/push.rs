@@ -722,3 +722,28 @@ fn push_object_id_invalid_value() {
         .lfs(["push", "--object-id", "origin", &oids.initial[..3]])
         .has("too short object ID");
 }
+
+/// Not from the shell suite. `git lfs push` sends the ref that a `git
+/// push` would update, by `push.default`. The server only accepts `main`,
+/// and the branch is set to merge from `tracked`.
+#[test]
+fn push_sends_the_ref_that_push_default_picks() {
+    let t = Test::new();
+    let name = "push-default-main-branch-required";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.git(["config", "branch.main.merge", "refs/heads/tracked"])
+        .ok();
+    repo.git(["config", "branch.main.remote", "origin"]).ok();
+
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has(r#"got "refs/heads/tracked""#);
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+
+    repo.git(["config", "push.default", "current"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}
