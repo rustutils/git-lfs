@@ -82,12 +82,48 @@ pub(super) fn resolve_refs(
     let mut exclude = Vec::new();
     for arg in &sel.branches {
         if let Some(rest) = arg.strip_prefix('^') {
-            exclude.push(rest.to_owned());
+            exclude.push(full_ref_name(cwd, rest));
         } else {
-            include.push(arg.clone());
+            include.push(full_ref_name(cwd, arg));
         }
     }
     Ok((include, exclude))
+}
+
+/// The full name of the ref that `name` means, such as `refs/heads/main`
+/// for `main`.
+///
+/// A short name can also be a path, which Git then refuses as ambiguous,
+/// and the rewritten ref is written under the name given. Git picks the
+/// ref, so a tag wins over a branch of the same name. Anything that isn't
+/// a ref, such as a commit ID, is returned as it is.
+fn full_ref_name(cwd: &Path, name: &str) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--symbolic-full-name", name, "--"])
+        .output();
+    if let Ok(o) = out
+        && o.status.success()
+        && let Some(full) = String::from_utf8_lossy(&o.stdout).lines().next()
+        && full.starts_with("refs/")
+    {
+        return full.to_owned();
+    }
+    // Git prints no name when several refs match. Take the first in the
+    // order Git itself looks them up.
+    ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"]
+        .iter()
+        .map(|prefix| format!("{prefix}{name}"))
+        .find(|candidate| {
+            Command::new("git")
+                .arg("-C")
+                .arg(cwd)
+                .args(["show-ref", "--verify", "--quiet", candidate])
+                .status()
+                .is_ok_and(|s| s.success())
+        })
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// Fail if any ref doesn't resolve to a commit.

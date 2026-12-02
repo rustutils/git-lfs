@@ -1471,3 +1471,39 @@ fn migrate_import_keeps_the_signature_of_a_rewritten_commit() {
         .has("gpgsig -----BEGIN PGP SIGNATURE-----")
         .has("signed");
 }
+
+/// Not from the shell suite. A branch argument that is also the name of a
+/// file means the branch.
+#[test]
+fn migrate_import_branch_named_like_a_file() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("b.bin", "two\n");
+    repo.write("main", "a file\n");
+    commit_files(&repo, "one");
+
+    import(&repo, &["--include=*.bin", "main"]).ok();
+
+    repo.assert_pointer("refs/heads/main", "b.bin", &oid("two\n"), 4);
+}
+
+/// Not from the shell suite. A short name that is both a tag and a branch
+/// means the tag, as it does to Git, and the tag is what gets rewritten.
+#[test]
+fn migrate_import_name_of_a_tag_and_a_branch() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("b.bin", "two\n");
+    commit_files(&repo, "one");
+    repo.git(["tag", "main"]).ok();
+    repo.write("c.bin", "three\n");
+    commit_files(&repo, "two");
+    let branch = repo.rev_parse("refs/heads/main");
+
+    import(&repo, &["--include=*.bin", "main"]).ok();
+
+    repo.assert_pointer("refs/tags/main", "b.bin", &oid("two\n"), 4);
+    assert_ref_unmoved(&repo, "refs/heads/main", &branch);
+    // Nothing was written outside `refs/`.
+    assert!(!repo.git_dir().join("main").exists());
+}

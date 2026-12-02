@@ -120,6 +120,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - In a linked worktree or a submodule, `git lfs track` run in a subdirectory
   finds a pattern that the root `.gitattributes` already has for it. Before,
   it added the pattern again in the subdirectory.
+- `git lfs migrate` accepts a branch argument that is also the name of a
+  file or of a tag. Before, the first failed as ambiguous, and the second
+  wrote the rewritten ref to a file outside `refs/`. As in Git, a name that
+  is both a tag and a branch means the tag.
 
 ## [0.13.0] - 2026-12-02
 
