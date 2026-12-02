@@ -41,6 +41,42 @@ fn http_url_extraheader() {
     assert_pushes_headers(&repo, &key);
 }
 
+/// Not from the shell suite. Only the headers of the key whose URL
+/// matches best are sent, and those of `http.extraHeader` only when no
+/// URL matches.
+#[test]
+fn http_url_extraheader_best_match_only() {
+    let t = Test::new();
+    let name = "best-headers";
+    let repo = t.remote_and_clone(name);
+    commit_dat(&repo);
+    let push = || {
+        repo.lfs_command()
+            .args(["push", "origin", "main"])
+            .env("GIT_CURL_VERBOSE", "1")
+            .merged()
+            .run()
+            .ok()
+    };
+    repo.git(["config", "http.extraHeader", "X-Level: all"])
+        .ok();
+    push().has("> X-Level: all");
+
+    let server = format!("http.{}/.extraHeader", t.server().url());
+    repo.git(["config", &server, "X-Level: server"]).ok();
+    push().has("> X-Level: server").lacks("> X-Level: all");
+
+    let endpoint = format!("http.{}.extraHeader", t.endpoint(name));
+    for value in ["X-Level: repo", "X-Level: repo again"] {
+        repo.git(["config", "--add", &endpoint, value]).ok();
+    }
+    push()
+        .has("> X-Level: repo")
+        .has("> X-Level: repo again")
+        .lacks("> X-Level: server")
+        .lacks("> X-Level: all");
+}
+
 /// Basic credentials for the user the `requirecreds` repositories want,
 /// who isn't the one in the credential store.
 const AUTH: &str = "Basic cmVxdWlyZWNyZWRzOnBhc3M=";

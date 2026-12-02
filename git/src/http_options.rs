@@ -258,21 +258,31 @@ impl ExtraHeaders {
 
     /// The headers for a request to `url`, as `(name, value)` pairs.
     ///
-    /// Values from matching `http.<url>.extraHeader` keys come first,
-    /// longest URL first, then those from `http.extraHeader`, as in
-    /// upstream's `extraHeaders` in `lfshttp/client.go`. Values without a `:`
-    /// are skipped. Header names are returned as written.
+    /// These are the values of the `http.<url>.extraHeader` key whose URL
+    /// matches best, the longest, or those of `http.extraHeader` when no
+    /// URL matches, as in upstream's `URLConfig.GetAll`. Git itself adds
+    /// up every key that matches. Values without a `:` are skipped.
+    /// Header names are returned as written.
     pub fn for_url(&self, url: &str) -> Vec<(String, String)> {
-        let mut scoped: Vec<&(String, String)> = self
+        let best = self
             .scoped
             .iter()
             .filter(|(prefix, _)| url_matches(prefix, url))
-            .collect();
-        scoped.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
-        scoped
+            .map(|(prefix, _)| prefix.trim_end_matches('/').len())
+            .max();
+        let lines: Vec<&String> = match best {
+            Some(best) => self
+                .scoped
+                .iter()
+                .filter(|(prefix, _)| {
+                    prefix.trim_end_matches('/').len() == best && url_matches(prefix, url)
+                })
+                .map(|(_, line)| line)
+                .collect(),
+            None => self.global.iter().collect(),
+        };
+        lines
             .into_iter()
-            .map(|(_, line)| line)
-            .chain(&self.global)
             .filter_map(|line| parse_header_line(line))
             .collect()
     }
@@ -603,7 +613,11 @@ mod tests {
         };
         assert_eq!(
             headers.for_url("https://lfs.test/repo/info/lfs/objects/batch"),
-            pairs(&[("X-Repo", "repo"), ("X-Host", "lfs"), ("X-All", "all")])
+            pairs(&[("X-Repo", "repo")])
+        );
+        assert_eq!(
+            headers.for_url("https://lfs.test/elsewhere"),
+            pairs(&[("X-Host", "lfs")])
         );
         assert_eq!(
             headers.for_url("https://storage.test/object"),
