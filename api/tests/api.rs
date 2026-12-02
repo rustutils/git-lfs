@@ -350,6 +350,38 @@ async fn create_lock_happy_path() {
     assert_eq!(lock.owner.unwrap().name, "Jane Doe");
 }
 
+/// A gzipped response is decompressed, as for every other request.
+#[tokio::test]
+async fn create_lock_reads_a_gzipped_response() {
+    use std::io::Write;
+
+    let body = json!({
+        "lock": {
+            "id": "uuid-1", "path": "foo/bar.zip",
+            "locked_at": "2016-05-17T15:49:06+00:00"
+        }
+    });
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(body.to_string().as_bytes()).unwrap();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/locks"))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .insert_header("Content-Encoding", "gzip")
+                .set_body_raw(gz.finish().unwrap(), "application/vnd.git-lfs+json"),
+        )
+        .mount(&server)
+        .await;
+
+    let client = client(&server, Auth::None);
+    let lock = client
+        .create_lock(&CreateLockRequest::new("foo/bar.zip"))
+        .await
+        .unwrap();
+    assert_eq!(lock.id, "uuid-1");
+}
+
 #[tokio::test]
 async fn create_lock_conflict_returns_existing_lock() {
     let server = MockServer::start().await;

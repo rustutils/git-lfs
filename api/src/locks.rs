@@ -205,10 +205,9 @@ impl Client {
                 crate::client::status_error(resp).await,
             ));
         }
-        let bytes = resp
-            .bytes()
+        let bytes = crate::client::body_bytes(resp)
             .await
-            .map_err(|e| CreateLockError::Api(ApiError::Transport(e)))?;
+            .map_err(|e| CreateLockError::Api(ApiError::Decode(e.to_string())))?;
 
         // The spec's conflict response, with the existing lock in the body.
         if status.as_u16() == 409 {

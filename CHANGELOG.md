@@ -72,6 +72,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `git lfs env` with such a `GIT_` variable.
 - Requests have a `User-Agent` header, such as `git-lfs-rs/0.13.0 (linux
   x86_64)`. Before, none was sent.
+- `git lfs lock` reads a gzipped response from the server. Before, it failed
+  with a parse error.
 
 ## [0.13.0] - 2026-12-02
 
