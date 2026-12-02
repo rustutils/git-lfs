@@ -32,7 +32,7 @@ pub fn post_checkout(cwd: &Path, args: &[String]) -> Result<(), HookError> {
                 .into(),
         ));
     }
-    lockable::enforce_workdir(cwd)?;
+    fix_write_flags(cwd, "post-checkout");
     Ok(())
 }
 
@@ -44,7 +44,7 @@ pub fn post_commit(cwd: &Path, args: &[String]) -> Result<(), HookError> {
             args.len()
         )));
     }
-    lockable::enforce_workdir(cwd)?;
+    fix_write_flags(cwd, "post-commit");
     Ok(())
 }
 
@@ -59,6 +59,17 @@ pub fn post_merge(cwd: &Path, args: &[String]) -> Result<(), HookError> {
                 .into(),
         ));
     }
-    lockable::enforce_workdir(cwd)?;
+    fix_write_flags(cwd, "post-merge");
     Ok(())
+}
+
+/// Set the mode of every lockable file, for the hook named `hook`.
+///
+/// A failure is only a warning, as in upstream, so that it doesn't become
+/// the exit status of the `git checkout`, `git commit` or `git merge` that
+/// ran the hook.
+fn fix_write_flags(cwd: &Path, hook: &str) {
+    if let Err(e) = lockable::enforce_workdir(cwd) {
+        eprintln!("Warning: {hook} locked file check failed: {e}");
+    }
 }

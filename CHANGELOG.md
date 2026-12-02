@@ -89,6 +89,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs fetch` accepts an `http.sslKey` path that starts with `~`. Before,
   it failed with "Error decoding PEM block". The check now also covers
   `http.<url>.sslKey`, and only runs when a certificate is set as well.
+- When the post-checkout, post-commit or post-merge hook can't set the mode
+  of lockable files, it prints a warning. Before, it failed, and so did the
+  `git checkout` or `git merge` that ran it.
 
 ## [0.13.0] - 2026-12-02
 

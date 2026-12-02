@@ -175,3 +175,30 @@ fn post_checkout_with_an_invalid_attribute_pattern() {
         );
     }
 }
+
+/// Not from the shell suite. When the lockable files can't be checked,
+/// `git checkout` still succeeds. Ours warns. Upstream reads the
+/// attributes another way and has nothing to warn about here.
+#[cfg(unix)]
+#[test]
+fn post_checkout_warns_when_the_check_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = pushed(&t, "post-checkout-warns", "*.dat", "");
+    // An attributes file that can't be read.
+    repo.write("sub/.gitattributes", "*.bin lockable\n");
+    let attrs = repo.path().join("sub/.gitattributes");
+    std::fs::set_permissions(&attrs, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let run = repo
+        .command("git")
+        .args(["checkout", "branch2"])
+        .merged()
+        .run();
+    std::fs::set_permissions(&attrs, std::fs::Permissions::from_mode(0o644)).unwrap();
+    run.ok();
+}
