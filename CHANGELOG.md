@@ -166,6 +166,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   its headers, and `http.extraHeader` only when no URL matches. Before, every
   matching key added its headers, so a header set for one host couldn't
   replace the one set for all.
+- When `git-lfs-authenticate` gives both `expires_in` and `expires_at`,
+  `expires_in` decides when to ask again, as the API says. Before, the earlier
+  of the two did, so a server whose clock was behind was asked again for every
+  request.
 
 ## [0.13.0] - 2026-12-02
 

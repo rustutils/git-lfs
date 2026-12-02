@@ -33,10 +33,10 @@
 //! ```
 //!
 //! All fields are optional, and `header` may be `null`. `expires_in` is in
-//! seconds and may be negative. When both expiry fields are set, the
-//! earlier time wins. Upstream uses `expires_in` whenever it isn't 0, and
-//! `expires_at` otherwise. As there, an `expires_in` of 0 counts as unset,
-//! so with no `expires_at` the response never expires.
+//! seconds and may be negative. When both expiry fields are set,
+//! `expires_in` wins, as the API says and as in upstream: it doesn't
+//! depend on the two clocks agreeing. An `expires_in` of 0 counts as
+//! unset, so with no `expires_at` the response never expires.
 //! An `expires_at` that isn't RFC 3339 or is before 1970 counts as unset.
 
 use std::borrow::Cow;
@@ -458,33 +458,23 @@ impl SshAuthClient {
 
 /// Combine `expires_at` and `expires_in` into one expiry time.
 ///
-/// When both are set, the earlier wins. An `expires_in` of 0 is unset.
+/// `expires_in` wins when both are set. An `expires_in` of 0 is unset.
 fn compute_expires_at(
     now: SystemTime,
     expires_at: Option<&str>,
     expires_in: Option<i64>,
 ) -> Option<SystemTime> {
-    let mut earliest: Option<SystemTime> = None;
-    if let Some(s) = expires_at
-        && !s.is_empty()
-        && let Some(t) = parse_rfc3339(s)
-    {
-        earliest = Some(t);
-    }
     if let Some(secs) = expires_in.filter(|&s| s != 0) {
-        let t = if secs > 0 {
+        let relative = if secs > 0 {
             now.checked_add(Duration::from_secs(secs as u64))
         } else {
             now.checked_sub(Duration::from_secs(secs.unsigned_abs()))
         };
-        if let Some(t) = t {
-            earliest = Some(match earliest {
-                Some(e) => e.min(t),
-                None => t,
-            });
+        if relative.is_some() {
+            return relative;
         }
     }
-    earliest
+    expires_at.filter(|s| !s.is_empty()).and_then(parse_rfc3339)
 }
 
 fn is_expired_within(expires_at: Option<SystemTime>, buffer: Duration) -> bool {
@@ -660,14 +650,14 @@ mod tests {
     }
 
     #[test]
-    fn compute_expires_at_picks_earliest() {
+    fn compute_expires_at_prefers_expires_in() {
         let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
-        // `expires_in` says +60s, `expires_at` says +30s. Earlier wins.
-        let in_60 = Some(60);
-        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_030);
+        // A server whose clock is behind: its `expires_at` is already
+        // past here, but the token is good for another minute.
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(999_000);
         let at_str = format_unix_for_test(at);
-        let combined = compute_expires_at(now, Some(&at_str), in_60).unwrap();
-        assert_eq!(combined, at);
+        let combined = compute_expires_at(now, Some(&at_str), Some(60)).unwrap();
+        assert_eq!(combined, now + Duration::from_secs(60));
     }
 
     #[test]
