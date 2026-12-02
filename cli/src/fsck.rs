@@ -68,13 +68,18 @@ pub struct Options {
 ///
 /// The code is 0 if everything is fine, 1 if a problem was found, and 128
 /// outside a repository.
-pub fn run(cwd: &Path, refspec: Option<&str>, opts: &Options) -> Result<i32, FsckError> {
+pub fn run(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    refspec: Option<&str>,
+    opts: &Options,
+) -> Result<i32, FsckError> {
     // t-fsck.sh expects this on stdout.
     if !is_in_git_repo(cwd) {
         println!("Not in a Git repository.");
         return Ok(128);
     }
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
     let r = refspec.unwrap_or("HEAD");
 
     // Check the ref first so a typo gets upstream's message rather than a
@@ -90,8 +95,8 @@ pub fn run(cwd: &Path, refspec: Option<&str>, opts: &Options) -> Result<i32, Fsc
         // Objects that fetch wouldn't download aren't expected locally.
         // Upstream only applies `lfs.fetchexclude` here, and reports
         // what `lfs.fetchinclude` leaves out as missing. See NOTES.md.
-        let include_set = fetch_filter_set(cwd, "lfs.fetchinclude")?;
-        let exclude_set = fetch_filter_set(cwd, "lfs.fetchexclude")?;
+        let include_set = fetch_filter_set(config, "lfs.fetchinclude")?;
+        let exclude_set = fetch_filter_set(config, "lfs.fetchexclude")?;
         // Like upstream's `ScanRef`, a single ref is checked without its
         // history. Only a range walks the commits in it.
         let walk: &[&str] = if r.contains("..") {

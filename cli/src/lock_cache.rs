@@ -20,13 +20,15 @@ use git_lfs_api::Lock;
 use serde::Serialize;
 
 /// Path of the cache file for the repository at `cwd`.
-pub fn cache_path(cwd: &Path) -> Result<PathBuf, git_lfs_git::Error> {
-    Ok(git_lfs_git::lfs_dir(cwd)?.join("cache").join("locks.json"))
+pub fn cache_path(cwd: &Path, config: &git_lfs_git::Config) -> Result<PathBuf, git_lfs_git::Error> {
+    Ok(git_lfs_git::lfs_dir(cwd, config)?
+        .join("cache")
+        .join("locks.json"))
 }
 
 /// Read the cached locks, or none if the file is missing or invalid.
-pub fn read(cwd: &Path) -> Vec<Lock> {
-    let Ok(path) = cache_path(cwd) else {
+pub fn read(cwd: &Path, config: &git_lfs_git::Config) -> Vec<Lock> {
+    let Ok(path) = cache_path(cwd, config) else {
         return Vec::new();
     };
     let bytes = match fs::read(&path) {
@@ -41,8 +43,8 @@ pub fn read(cwd: &Path) -> Vec<Lock> {
 ///
 /// A missing cache gives no locks. `None` means the file exists but can't
 /// be read or parsed.
-pub fn read_checked(cwd: &Path) -> Option<Vec<Lock>> {
-    let path = cache_path(cwd).ok()?;
+pub fn read_checked(cwd: &Path, config: &git_lfs_git::Config) -> Option<Vec<Lock>> {
+    let path = cache_path(cwd, config).ok()?;
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Some(Vec::new()),
@@ -51,29 +53,29 @@ pub fn read_checked(cwd: &Path) -> Option<Vec<Lock>> {
 }
 
 /// Add `lock` to the cache, replacing an entry with the same id.
-pub fn add(cwd: &Path, lock: &Lock) {
-    let Ok(path) = cache_path(cwd) else {
+pub fn add(cwd: &Path, config: &git_lfs_git::Config, lock: &Lock) {
+    let Ok(path) = cache_path(cwd, config) else {
         return;
     };
-    let mut locks = read(cwd);
+    let mut locks = read(cwd, config);
     locks.retain(|l| l.id != lock.id);
     locks.push(lock.clone());
     let _ = write(&path, &locks);
 }
 
 /// Replace the cached locks with `locks`.
-pub fn replace(cwd: &Path, locks: &[Lock]) {
-    if let Ok(path) = cache_path(cwd) {
+pub fn replace(cwd: &Path, config: &git_lfs_git::Config, locks: &[Lock]) {
+    if let Ok(path) = cache_path(cwd, config) {
         let _ = write(&path, locks);
     }
 }
 
 /// Remove the entry with `id`, if there is one.
-pub fn remove_by_id(cwd: &Path, id: &str) {
-    let Ok(path) = cache_path(cwd) else {
+pub fn remove_by_id(cwd: &Path, config: &git_lfs_git::Config, id: &str) {
+    let Ok(path) = cache_path(cwd, config) else {
         return;
     };
-    let mut locks = read(cwd);
+    let mut locks = read(cwd, config);
     let before = locks.len();
     locks.retain(|l| l.id != id);
     if locks.len() == before {
@@ -86,11 +88,11 @@ pub fn remove_by_id(cwd: &Path, id: &str) {
 ///
 /// Path-based unlock calls this as well as [`remove_by_id`], in case the
 /// cache has the path under a different id.
-pub fn remove_by_path(cwd: &Path, repo_relative_path: &str) {
-    let Ok(file) = cache_path(cwd) else {
+pub fn remove_by_path(cwd: &Path, config: &git_lfs_git::Config, repo_relative_path: &str) {
+    let Ok(file) = cache_path(cwd, config) else {
         return;
     };
-    let mut locks = read(cwd);
+    let mut locks = read(cwd, config);
     let before = locks.len();
     locks.retain(|l| l.path != repo_relative_path);
     if locks.len() == before {
@@ -106,10 +108,13 @@ pub fn remove_by_path(cwd: &Path, repo_relative_path: &str) {
 /// with `..` or an absolute path stays inside the cache directory.
 pub fn search_path(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     refspec: Option<&str>,
     kind: &str,
 ) -> Result<PathBuf, git_lfs_git::Error> {
-    let mut dir = git_lfs_git::lfs_dir(cwd)?.join("cache").join("locks");
+    let mut dir = git_lfs_git::lfs_dir(cwd, config)?
+        .join("cache")
+        .join("locks");
     if let Some(r) = refspec {
         dir.extend(Path::new(r).components().filter_map(|c| match c {
             std::path::Component::Normal(name) => Some(name),

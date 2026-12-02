@@ -8,8 +8,8 @@
 //! [ext]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/extensions.md
 
 use std::collections::BTreeSet;
-use std::path::Path;
-use std::process::Command;
+
+use crate::Config;
 
 /// One configured extension.
 ///
@@ -27,90 +27,28 @@ pub struct ExtensionConfig {
     pub priority: i64,
 }
 
-/// Read every configured extension, sorted by priority.
+/// Every configured extension, sorted by priority.
 ///
 /// Extensions with the same priority are sorted by name. Upstream rejects
 /// duplicate priorities, but this function returns them.
-pub fn list_extensions(cwd: &Path) -> Vec<ExtensionConfig> {
-    let mut extensions: Vec<ExtensionConfig> = list_extension_names(cwd)
+pub fn list_extensions(config: &Config) -> Vec<ExtensionConfig> {
+    let mut extensions: Vec<ExtensionConfig> = list_extension_names(config)
         .into_iter()
-        .map(|name| read_extension(cwd, &name))
+        .map(|name| read_extension(config, &name))
         .collect();
     extensions.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.name.cmp(&b.name)));
     extensions
 }
 
-/// Find the names of all configured extensions.
+/// The names of all configured extensions.
 ///
-/// Looks in git's merged config and in the working tree's `.lfsconfig`,
-/// but not in a `.lfsconfig` that is only in the index or `HEAD`. A name
-/// found only in `.lfsconfig` is still listed, though [`list_extensions`]
-/// then reads only its priority from there.
-pub fn list_extension_names(cwd: &Path) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-
-    if let Ok(out) = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "config",
-            "--name-only",
-            "--get-regexp",
-            r"^lfs\.extension\..*\.(clean|smudge|priority)$",
-        ])
-        .output()
-        && out.status.success()
-    {
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            if let Some(name) = extension_name_from_key(line) {
-                names.insert(name);
-            }
-        }
-    }
-
-    if let Some(root) = repo_root(cwd) {
-        let lfsconfig = root.join(".lfsconfig");
-        if lfsconfig.is_file()
-            && let Ok(out) = Command::new("git")
-                .arg("-C")
-                .arg(&root)
-                .args([
-                    "config",
-                    "--file=.lfsconfig",
-                    "--name-only",
-                    "--get-regexp",
-                    r"^lfs\.extension\..*\.(clean|smudge|priority)$",
-                ])
-                .output()
-            && out.status.success()
-        {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                if let Some(name) = extension_name_from_key(line) {
-                    names.insert(name);
-                }
-            }
-        }
-    }
-
-    names
-}
-
-fn repo_root(cwd: &Path) -> Option<std::path::PathBuf> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(s))
-    }
+/// An extension that only `.lfsconfig` names is listed too, with its
+/// priority and no commands.
+pub fn list_extension_names(config: &Config) -> BTreeSet<String> {
+    config
+        .entries()
+        .filter_map(|(key, _)| extension_name_from_key(key))
+        .collect()
 }
 
 /// Get `<name>` from `lfs.extension.<name>.<key>`.
@@ -127,12 +65,12 @@ fn extension_name_from_key(key: &str) -> Option<String> {
     None
 }
 
-fn read_extension(cwd: &Path, name: &str) -> ExtensionConfig {
+fn read_extension(config: &Config, name: &str) -> ExtensionConfig {
     let lookup = |suffix: &str| -> String {
-        crate::config::get_effective(cwd, &format!("lfs.extension.{name}.{suffix}"))
-            .ok()
-            .flatten()
+        config
+            .get(&format!("lfs.extension.{name}.{suffix}"))
             .unwrap_or_default()
+            .to_owned()
     };
     let clean = lookup("clean");
     let smudge = lookup("smudge");

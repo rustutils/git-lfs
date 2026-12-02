@@ -32,11 +32,6 @@ pub fn run_pipeline(
     store: &Store,
     marks_path: Option<&Path>,
 ) -> Result<Stats, MigrateError> {
-    // Fixup also applies the attribute files that aren't in commits.
-    if mode == Mode::Fixup {
-        transform_opts.info_attrs = read_info_attrs(cwd).unwrap_or_default();
-        transform_opts.global_attrs = read_global_attrs(cwd).unwrap_or_default();
-    }
     transform_opts.cwd = cwd.to_path_buf();
     let mut export = spawn_fast_export(cwd, include_refs, exclude_refs)?;
     let mut import = spawn_fast_import(cwd, marks_path.map(PathBuf::from).as_deref())?;
@@ -338,21 +333,11 @@ pub(super) fn read_info_attrs(cwd: &Path) -> Option<Vec<u8>> {
 /// That's `core.attributesFile`, or as in Git
 /// `$XDG_CONFIG_HOME/git/attributes` or `$HOME/.config/git/attributes`
 /// when it's unset.
-pub(super) fn read_global_attrs(cwd: &Path) -> Option<Vec<u8>> {
-    let configured = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--get", "core.attributesFile"])
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-                if s.is_empty() { None } else { Some(s) }
-            } else {
-                None
-            }
-        });
+pub(super) fn read_global_attrs(config: &git_lfs_git::Config) -> Option<Vec<u8>> {
+    let configured = config
+        .get("core.attributesFile")
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
 
     let path = if let Some(p) = configured {
         git_lfs_git::expand_tilde(&p)

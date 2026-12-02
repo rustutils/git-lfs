@@ -75,12 +75,22 @@ pub struct UnlockOptions {
 // lock
 // --------------------------------------------------------------------------
 
-pub fn lock(cwd: &Path, paths: &[String], opts: &LockOptions) -> Result<bool, LockCommandError> {
+pub fn lock(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    paths: &[String],
+    opts: &LockOptions,
+) -> Result<bool, LockCommandError> {
     let runtime = Arc::new(build_runtime()?);
-    let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
+    let client = build_lock_client(cwd, config, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = repo_root(cwd).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
+    let refspec = resolve_refspec(
+        &root,
+        config,
+        opts.refspec.as_deref(),
+        opts.remote.as_deref(),
+    );
 
     let mut success = true;
     let mut locks: Vec<Lock> = Vec::new();
@@ -101,7 +111,7 @@ pub fn lock(cwd: &Path, paths: &[String], opts: &LockOptions) -> Result<bool, Lo
                 // A lockable file may have been made read-only by a hook.
                 // A failed chmod doesn't fail the lock.
                 let _ = lockable::force_writable(&root, &path);
-                lock_cache::add(cwd, &lock);
+                lock_cache::add(cwd, config, &lock);
                 locks.push(lock);
             }
             Err(LockClientError::Conflict { existing, message }) => {
@@ -136,7 +146,11 @@ struct VerifyJsonOutput {
     theirs: Vec<Lock>,
 }
 
-pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
+pub fn locks(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &LocksOptions,
+) -> Result<(), LockCommandError> {
     let root = repo_root(cwd).map_err(LockCommandError::Build)?;
 
     if opts.cached {
@@ -175,7 +189,7 @@ pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
             Some(raw) => Some(resolve_lock_path(cwd, &root, raw).map_err(LockCommandError::Build)?),
             None => None,
         };
-        let cached = lock_cache::read(cwd);
+        let cached = lock_cache::read(cwd, config);
         let mut filtered: Vec<Lock> = cached
             .into_iter()
             .filter(|l| match (&path_filter, &opts.id) {
@@ -195,9 +209,14 @@ pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
         return Ok(());
     }
 
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
+    let refspec = resolve_refspec(
+        &root,
+        config,
+        opts.refspec.as_deref(),
+        opts.remote.as_deref(),
+    );
     let kind = if opts.verify { "verifiable" } else { "remote" };
-    let saved = lock_cache::search_path(cwd, refspec.as_deref(), kind)
+    let saved = lock_cache::search_path(cwd, config, refspec.as_deref(), kind)
         .map_err(|e| LockCommandError::Build(e.to_string()))?;
 
     if opts.cached {
@@ -223,7 +242,7 @@ pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
     }
 
     let runtime = Arc::new(build_runtime()?);
-    let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
+    let client = build_lock_client(cwd, config, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
 
     if opts.verify {
@@ -239,7 +258,7 @@ pub fn locks(cwd: &Path, opts: &LocksOptions) -> Result<(), LockCommandError> {
         // The server's view of our locks replaces the local record, as in
         // upstream, which also records other people's locks there.
         // `verify_all` fetches every page, so this is the full list.
-        lock_cache::replace(cwd, &resp.ours);
+        lock_cache::replace(cwd, config, &resp.ours);
         print_verify(&resp, opts.json)?;
         return Ok(());
     }
@@ -352,6 +371,7 @@ struct UnlockJsonEntry {
 
 pub fn unlock(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     paths: &[String],
     opts: &UnlockOptions,
 ) -> Result<bool, LockCommandError> {
@@ -365,11 +385,16 @@ pub fn unlock(
     }
 
     let runtime = Arc::new(build_runtime()?);
-    let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
+    let client = build_lock_client(cwd, config, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = repo_root(cwd).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(&root, opts.refspec.as_deref(), opts.remote.as_deref());
-    let lockable_readonly = crate::lockable::lockable_readonly_enabled(&root);
+    let refspec = resolve_refspec(
+        &root,
+        config,
+        opts.refspec.as_deref(),
+        opts.remote.as_deref(),
+    );
+    let lockable_readonly = crate::lockable::lockable_readonly_enabled(config);
     let mut success = true;
     let mut report: Vec<UnlockJsonEntry> = Vec::new();
 
@@ -393,7 +418,7 @@ pub fn unlock(
                 if lockable_readonly && let Some(attrs) = attrs.as_ref() {
                     let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &lock.path);
                 }
-                lock_cache::remove_by_id(cwd, &id);
+                lock_cache::remove_by_id(cwd, config, &id);
             }
             Err(e) => {
                 eprintln!("Unlocking {id} failed: {}", lock_client_error_reason(&e));
@@ -502,8 +527,8 @@ pub fn unlock(
                     if lockable_readonly && let Some(attrs) = attrs.as_ref() {
                         let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &path);
                     }
-                    lock_cache::remove_by_id(cwd, &id);
-                    lock_cache::remove_by_path(cwd, &path);
+                    lock_cache::remove_by_id(cwd, config, &id);
+                    lock_cache::remove_by_path(cwd, config, &path);
                     if opts.json {
                         // Upstream leaves out `id` for path-based unlocks.
                         report.push(UnlockJsonEntry {
@@ -552,13 +577,14 @@ fn build_runtime() -> std::io::Result<Runtime> {
 /// `None`, on a detached HEAD without an override, sends no ref.
 fn resolve_refspec(
     repo_root: &Path,
+    config: &git_lfs_git::Config,
     override_ref: Option<&str>,
     remote: Option<&str>,
 ) -> Option<String> {
     if let Some(s) = override_ref {
         return Some(s.to_owned());
     }
-    git_lfs_git::refs::push_refspec(repo_root, remote)
+    git_lfs_git::refs::push_refspec(repo_root, config, remote)
 }
 
 /// The reason to print for an API error.

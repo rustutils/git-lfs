@@ -10,7 +10,7 @@
 //!     priority = 0
 //! ```
 
-use std::path::Path;
+use git_lfs_git::Config;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExtError {
@@ -19,8 +19,8 @@ pub enum ExtError {
 }
 
 /// Print every configured extension, in priority order.
-pub fn run(cwd: &Path) -> Result<(), ExtError> {
-    for ext in git_lfs_git::extension::list_extensions(cwd) {
+pub fn run(config: &Config) -> Result<(), ExtError> {
+    for ext in git_lfs_git::extension::list_extensions(config) {
         print_ext(&ext);
     }
     Ok(())
@@ -31,11 +31,11 @@ pub fn run(cwd: &Path) -> Result<(), ExtError> {
 ///
 /// An unknown name prints a header with that name and empty fields.
 /// Upstream prints an empty name in that header.
-pub fn run_list(cwd: &Path, names: &[String]) -> Result<(), ExtError> {
+pub fn run_list(config: &Config, names: &[String]) -> Result<(), ExtError> {
     if names.is_empty() {
-        return run(cwd);
+        return run(config);
     }
-    let configured = git_lfs_git::extension::list_extensions(cwd);
+    let configured = git_lfs_git::extension::list_extensions(config);
     for name in names {
         match configured.iter().find(|e| e.name == *name) {
             Some(ext) => print_ext(ext),

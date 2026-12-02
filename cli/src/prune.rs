@@ -105,15 +105,15 @@ pub struct Options {
     pub continue_when_unverified: bool,
 }
 
-pub fn run(cwd: &Path, opts: &Options) -> Result<(), PruneError> {
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+pub fn run(cwd: &Path, config: &git_lfs_git::Config, opts: &Options) -> Result<(), PruneError> {
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
     let local_objects = store.each_object()?;
     if local_objects.is_empty() {
         println!("No local LFS objects to prune.");
         return Ok(());
     }
 
-    let retained = build_retain_set(cwd, opts, FetchPruneConfig::from_repo(cwd))?;
+    let retained = build_retain_set(cwd, config, opts, FetchPruneConfig::from_config(config))?;
 
     let mut prunable: Vec<(Oid, u64)> = Vec::new();
     for (oid, size) in &local_objects {
@@ -131,14 +131,20 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), PruneError> {
     }
 
     // The `--no-` flags override both the positive flags and config.
-    let cfg = FetchPruneConfig::from_repo(cwd);
+    let cfg = FetchPruneConfig::from_config(config);
     let verify_remote =
         !opts.no_verify_remote && (opts.verify_remote || cfg.prune_verify_remote_always);
     let verify_unreachable = !opts.no_verify_unreachable
         && (opts.verify_unreachable || cfg.prune_verify_unreachable_always);
 
     let (mut delete_list, missing_on_remote, verify_count) = if verify_remote {
-        verify_prunable(cwd, &prunable, verify_unreachable, &cfg.prune_remote_name)?
+        verify_prunable(
+            cwd,
+            config,
+            &prunable,
+            verify_unreachable,
+            &cfg.prune_remote_name,
+        )?
     } else {
         (prunable.clone(), Vec::new(), 0usize)
     };
@@ -233,15 +239,17 @@ type VerifyOutcome = (Vec<(Oid, u64)>, Vec<Oid>, usize);
 /// to `remote`, which is `lfs.pruneremotetocheck`.
 fn verify_prunable(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     prunable: &[(Oid, u64)],
     verify_unreachable: bool,
     remote: &str,
 ) -> Result<VerifyOutcome, PruneError> {
     use git_lfs_api::ObjectSpec;
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
     let fetcher = LfsFetcher::from_repo_with_remote(
         cwd,
+        config,
         &store,
         Some(remote),
         git_lfs_git::endpoint::Operation::Download,
@@ -295,7 +303,10 @@ fn scan_reachable_pointers(cwd: &Path) -> Result<HashSet<Oid>, PruneError> {
 /// What a plain `git lfs prune` keeps, but without the recent refs, as
 /// in upstream: the commits just rewritten aren't pushed yet, so the
 /// remote-tracking refs still have the exported objects.
-pub(crate) fn retained_after_export(cwd: &Path) -> Result<HashSet<Oid>, PruneError> {
+pub(crate) fn retained_after_export(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+) -> Result<HashSet<Oid>, PruneError> {
     let opts = Options {
         dry_run: false,
         verbose: false,
@@ -307,21 +318,22 @@ pub(crate) fn retained_after_export(cwd: &Path) -> Result<HashSet<Oid>, PruneErr
         no_verify_unreachable: true,
         continue_when_unverified: false,
     };
-    let mut cfg = FetchPruneConfig::from_repo(cwd);
+    let mut cfg = FetchPruneConfig::from_config(config);
     cfg.fetch_recent_refs_days = 0;
-    build_retain_set(cwd, &opts, cfg)
+    build_retain_set(cwd, config, &opts, cfg)
 }
 
 /// Collect the objects to keep, from the sources listed in the module
 /// docs.
 fn build_retain_set(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     opts: &Options,
     cfg: FetchPruneConfig,
 ) -> Result<HashSet<Oid>, PruneError> {
     // Only `lfs.fetchexclude`, as in upstream. Applying `lfs.fetchinclude`
     // would delete objects that HEAD needs but fetch doesn't download.
-    let exclude_set = fetch_filter_set(cwd, "lfs.fetchexclude")?;
+    let exclude_set = fetch_filter_set(config, "lfs.fetchexclude")?;
 
     // Pointers without a path always pass the filter.
     let mut retained: HashSet<Oid> = HashSet::new();

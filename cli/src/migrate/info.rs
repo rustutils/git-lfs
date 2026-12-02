@@ -60,7 +60,11 @@ struct Entry {
 
 const LFS_GROUP: &str = "LFS Objects";
 
-pub fn info(cwd: &Path, opts: &InfoOptions) -> Result<(), MigrateError> {
+pub fn info(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &InfoOptions,
+) -> Result<(), MigrateError> {
     if opts.everything && (!opts.include_ref.is_empty() || !opts.exclude_ref.is_empty()) {
         return Err(MigrateError::Usage(
             "Cannot use --everything with --include-ref or --exclude-ref".into(),
@@ -118,11 +122,11 @@ pub fn info(cwd: &Path, opts: &InfoOptions) -> Result<(), MigrateError> {
         ));
     }
     if opts.fixup {
-        return info_fixup(cwd, opts, &include_refs, &exclude_refs);
+        return info_fixup(cwd, config, opts, &include_refs, &exclude_refs);
     }
 
-    let include = build_patterns(cwd, &opts.include);
-    let exclude = build_patterns(cwd, &opts.exclude);
+    let include = build_patterns(config, &opts.include);
+    let exclude = build_patterns(config, &opts.exclude);
 
     let include_strs: Vec<&str> = include_refs.iter().map(String::as_str).collect();
     let exclude_strs: Vec<&str> = exclude_refs.iter().map(String::as_str).collect();
@@ -195,12 +199,13 @@ pub fn info(cwd: &Path, opts: &InfoOptions) -> Result<(), MigrateError> {
 /// attributes file. Each path and blob is counted once.
 fn info_fixup(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     opts: &InfoOptions,
     include_refs: &[String],
     exclude_refs: &[String],
 ) -> Result<(), MigrateError> {
     let info_attrs = super::pipeline::read_info_attrs(cwd).unwrap_or_default();
-    let global_attrs = super::pipeline::read_global_attrs(cwd).unwrap_or_default();
+    let global_attrs = super::pipeline::read_global_attrs(config).unwrap_or_default();
     let mut batch = CatFileBatch::spawn(cwd)?;
     // Contents of `.gitattributes` blobs, and which blobs are pointers,
     // by blob ID, since most commits share them.

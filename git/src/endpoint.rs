@@ -32,9 +32,7 @@
 
 use std::path::Path;
 
-use crate::Error;
-use crate::aliases;
-use crate::config;
+use crate::{Config, Error};
 
 const DEFAULT_REMOTE: &str = "origin";
 
@@ -94,31 +92,40 @@ pub enum Operation {
 ///
 /// Pass `None` for the default remote. The [module docs](crate::endpoint)
 /// give the order of lookups.
-pub fn endpoint_for_remote(cwd: &Path, remote: Option<&str>) -> Result<String, EndpointError> {
-    Ok(resolve_endpoint(cwd, remote)?.url)
+pub fn endpoint_for_remote(
+    cwd: &Path,
+    config: &Config,
+    remote: Option<&str>,
+) -> Result<String, EndpointError> {
+    Ok(resolve_endpoint(cwd, config, remote)?.url)
 }
 
 /// Like [`endpoint_for_remote`], but also returns the SSH details.
-pub fn resolve_endpoint(cwd: &Path, remote: Option<&str>) -> Result<EndpointInfo, EndpointError> {
-    resolve_endpoint_for(cwd, remote, Operation::Download)
+pub fn resolve_endpoint(
+    cwd: &Path,
+    config: &Config,
+    remote: Option<&str>,
+) -> Result<EndpointInfo, EndpointError> {
+    resolve_endpoint_for(cwd, config, remote, Operation::Download)
 }
 
 /// Like [`resolve_endpoint`], for `operation`.
 pub fn resolve_endpoint_for(
     cwd: &Path,
+    config: &Config,
     remote: Option<&str>,
     operation: Operation,
 ) -> Result<EndpointInfo, EndpointError> {
     let upload = operation == Operation::Upload;
-    let rewrite = |url: &str| -> Result<String, Error> {
+    let rewrite = |url: &str| -> String {
         if upload {
-            aliases::rewrite_for_push(cwd, url)
+            config.rewrite_push_url(url)
         } else {
-            aliases::rewrite(cwd, url)
+            config.rewrite_url(url)
         }
     };
     let direct = |url: &str| -> Result<EndpointInfo, EndpointError> {
-        let rewritten = rewrite(url)?;
+        let rewritten = rewrite(url);
         if let Some(file_url) = local_path_url(cwd, &rewritten) {
             return Ok(EndpointInfo {
                 url: file_url,
@@ -134,7 +141,7 @@ pub fn resolve_endpoint_for(
     let from_clone_url = |url: &str| -> Result<EndpointInfo, EndpointError> {
         // Rewrite aliases first, so `derive_lfs_url` sees a real URL
         // instead of something like `gh:org/repo`.
-        let rewritten = rewrite(url)?;
+        let rewritten = rewrite(url);
         if let Some(file_url) = local_path_url(cwd, &rewritten) {
             return Ok(EndpointInfo {
                 url: file_url,
@@ -157,11 +164,11 @@ pub fn resolve_endpoint_for(
         }
     }
 
-    if upload && let Some(v) = config::get_effective(cwd, "lfs.pushurl")? {
-        return direct(&v);
+    if upload && let Some(v) = config.get("lfs.pushurl") {
+        return direct(v);
     }
-    if let Some(v) = config::get_effective(cwd, "lfs.url")? {
-        return direct(&v);
+    if let Some(v) = config.get("lfs.url") {
+        return direct(v);
     }
 
     // Like upstream, a default remote that has no URL, such as the `.`
@@ -169,10 +176,9 @@ pub fn resolve_endpoint_for(
     let remote = match named_remote {
         Some(remote) => remote.to_owned(),
         None => {
-            let remote = default_remote(cwd)?;
-            let has_url = |key: &str| config::get_effective(cwd, &format!("remote.{remote}.{key}"));
-            if remote == DEFAULT_REMOTE || has_url("lfsurl")?.is_some() || has_url("url")?.is_some()
-            {
+            let remote = default_remote(cwd, config)?;
+            let has_url = |key: &str| config.get(&format!("remote.{remote}.{key}")).is_some();
+            if remote == DEFAULT_REMOTE || has_url("lfsurl") || has_url("url") {
                 remote
             } else {
                 DEFAULT_REMOTE.to_owned()
@@ -180,18 +186,18 @@ pub fn resolve_endpoint_for(
         }
     };
 
-    if upload && let Some(v) = config::get_effective(cwd, &format!("remote.{remote}.lfspushurl"))? {
-        return direct(&v);
+    if upload && let Some(v) = config.get(&format!("remote.{remote}.lfspushurl")) {
+        return direct(v);
     }
-    if let Some(v) = config::get_effective(cwd, &format!("remote.{remote}.lfsurl"))? {
-        return direct(&v);
+    if let Some(v) = config.get(&format!("remote.{remote}.lfsurl")) {
+        return direct(v);
     }
 
-    if upload && let Some(url) = config::get_effective(cwd, &format!("remote.{remote}.pushurl"))? {
-        return from_clone_url(&url);
+    if upload && let Some(url) = config.get(&format!("remote.{remote}.pushurl")) {
+        return from_clone_url(url);
     }
-    if let Some(url) = remote_url(cwd, &remote)? {
-        return from_clone_url(&url);
+    if let Some(url) = remote_url(config, &remote) {
+        return from_clone_url(url);
     }
 
     // The caller may have passed a URL in place of a remote name, as in
@@ -278,14 +284,14 @@ fn fetch_head_line_url(line: &str) -> Option<&str> {
 /// This is the first of: the remote the current branch tracks
 /// (`branch.<name>.remote`), `remote.lfsdefault`, the only remote if
 /// there's just one, and `origin`.
-pub fn default_remote(cwd: &Path) -> Result<String, Error> {
+pub fn default_remote(cwd: &Path, config: &Config) -> Result<String, Error> {
     if let Some(branch) = crate::refs::current_branch(cwd)
-        && let Some(remote) = config::get_effective(cwd, &format!("branch.{branch}.remote"))?
+        && let Some(remote) = config.get(&format!("branch.{branch}.remote"))
     {
-        return Ok(remote);
+        return Ok(remote.to_owned());
     }
-    if let Some(remote) = config::get_effective(cwd, "remote.lfsdefault")? {
-        return Ok(remote);
+    if let Some(remote) = config.get("remote.lfsdefault") {
+        return Ok(remote.to_owned());
     }
     let mut remotes = list_remotes(cwd)?;
     if remotes.len() == 1 {
@@ -325,18 +331,16 @@ pub fn looks_like_url(s: &str) -> bool {
 /// Like upstream's `PushRemote`, this is the first of
 /// `branch.<current>.pushRemote`, `remote.lfspushdefault`, and
 /// `remote.pushDefault` that is set. `None` means the default remote.
-pub fn push_remote(cwd: &Path) -> Result<Option<String>, Error> {
+pub fn push_remote(cwd: &Path, config: &Config) -> Option<String> {
     if let Some(branch) = crate::refs::current_branch(cwd)
-        && let Some(remote) = config::get_effective(cwd, &format!("branch.{branch}.pushRemote"))?
+        && let Some(remote) = config.get(&format!("branch.{branch}.pushRemote"))
     {
-        return Ok(Some(remote));
+        return Some(remote.to_owned());
     }
-    for key in ["remote.lfspushdefault", "remote.pushDefault"] {
-        if let Some(remote) = config::get_effective(cwd, key)? {
-            return Ok(Some(remote));
-        }
-    }
-    Ok(None)
+    ["remote.lfspushdefault", "remote.pushDefault"]
+        .into_iter()
+        .find_map(|key| config.get(key))
+        .map(str::to_owned)
 }
 
 /// The `file://` URL for `s` if it's a path to a local repository, like
@@ -390,9 +394,9 @@ fn clean_path(path: &Path) -> std::path::PathBuf {
     out
 }
 
-/// Read `remote.<name>.url` from git config.
-pub fn remote_url(cwd: &Path, remote: &str) -> Result<Option<String>, Error> {
-    config::get_effective(cwd, &format!("remote.{remote}.url"))
+/// The remote's `remote.<name>.url`.
+pub fn remote_url<'a>(config: &'a Config, remote: &str) -> Option<&'a str> {
+    config.get(&format!("remote.{remote}.url"))
 }
 
 /// Convert a clone URL into the matching LFS endpoint URL.
@@ -1084,14 +1088,23 @@ mod tests {
                 "git@github.com:x/y.git",
             ],
         );
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://example.com/lfs");
     }
 
     /// The download and upload endpoints of the default remote.
     fn both_endpoints(repo: &Path) -> (String, String) {
-        let download = resolve_endpoint_for(repo, None, Operation::Download).unwrap();
-        let upload = resolve_endpoint_for(repo, None, Operation::Upload).unwrap();
+        let download = resolve_endpoint_for(
+            repo,
+            &Config::load(repo).unwrap(),
+            None,
+            Operation::Download,
+        )
+        .unwrap();
+        let upload =
+            resolve_endpoint_for(repo, &Config::load(repo).unwrap(), None, Operation::Upload)
+                .unwrap();
         (download.url, upload.url)
     }
 
@@ -1155,14 +1168,26 @@ mod tests {
         let _g = lock_env();
         let repo = fresh_repo();
         let set = |k: &str, v: &str| git_in(repo.path(), &["config", "--local", k, v]);
-        assert_eq!(push_remote(repo.path()).unwrap(), None);
+        assert_eq!(
+            push_remote(repo.path(), &Config::load(repo.path()).unwrap()),
+            None
+        );
         set("remote.pushDefault", "a");
-        assert_eq!(push_remote(repo.path()).unwrap().as_deref(), Some("a"));
+        assert_eq!(
+            push_remote(repo.path(), &Config::load(repo.path()).unwrap()).as_deref(),
+            Some("a")
+        );
         set("remote.lfspushdefault", "b");
-        assert_eq!(push_remote(repo.path()).unwrap().as_deref(), Some("b"));
+        assert_eq!(
+            push_remote(repo.path(), &Config::load(repo.path()).unwrap()).as_deref(),
+            Some("b")
+        );
         let branch = crate::refs::current_branch(repo.path()).unwrap();
         set(&format!("branch.{branch}.pushRemote"), "c");
-        assert_eq!(push_remote(repo.path()).unwrap().as_deref(), Some("c"));
+        assert_eq!(
+            push_remote(repo.path(), &Config::load(repo.path()).unwrap()).as_deref(),
+            Some("c")
+        );
     }
 
     #[test]
@@ -1188,7 +1213,8 @@ mod tests {
                 "git@github.com:x/y.git",
             ],
         );
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://lfs.dev/repo");
     }
 
@@ -1206,7 +1232,8 @@ mod tests {
                 "git@github.com:x/y.git",
             ],
         );
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://github.com/x/y.git/info/lfs");
     }
 
@@ -1224,7 +1251,12 @@ mod tests {
                 "https://other.example.com/foo",
             ],
         );
-        let url = endpoint_for_remote(repo.path(), Some("upstream")).unwrap();
+        let url = endpoint_for_remote(
+            repo.path(),
+            &Config::load(repo.path()).unwrap(),
+            Some("upstream"),
+        )
+        .unwrap();
         assert_eq!(url, "https://other.example.com/foo.git/info/lfs");
     }
 
@@ -1239,7 +1271,8 @@ mod tests {
             "[lfs]\n\turl = https://from-lfsconfig.example/\n",
         )
         .unwrap();
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://from-lfsconfig.example/");
     }
 
@@ -1262,7 +1295,8 @@ mod tests {
                 "https://from-localconfig.example/",
             ],
         );
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://from-localconfig.example/");
     }
 
@@ -1271,7 +1305,8 @@ mod tests {
         let _g = lock_env();
         unsafe { std::env::remove_var("GIT_LFS_URL") };
         let repo = fresh_repo();
-        let err = endpoint_for_remote(repo.path(), None).unwrap_err();
+        let err = endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None)
+            .unwrap_err();
         assert!(matches!(err, EndpointError::Unresolved(_)));
     }
 
@@ -1286,7 +1321,8 @@ mod tests {
 
         let prev = std::env::var_os("GIT_LFS_URL");
         unsafe { std::env::set_var("GIT_LFS_URL", "https://from-env.example/") };
-        let url = endpoint_for_remote(repo.path(), None).unwrap();
+        let url =
+            endpoint_for_remote(repo.path(), &Config::load(repo.path()).unwrap(), None).unwrap();
         assert_eq!(url, "https://from-env.example/");
         unsafe {
             match prev {

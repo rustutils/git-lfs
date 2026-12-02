@@ -51,7 +51,11 @@ pub struct ImportOptions {
     pub yes: bool,
 }
 
-pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
+pub fn import(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &ImportOptions,
+) -> Result<Stats, MigrateError> {
     if opts.fixup && opts.no_rewrite {
         return Err(MigrateError::Other(
             "--no-rewrite and --fixup cannot be combined".into(),
@@ -77,11 +81,11 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
     ensure_working_copy_clean(cwd, opts.yes)?;
 
     if opts.no_rewrite {
-        return import_no_rewrite(cwd, opts);
+        return import_no_rewrite(cwd, config, opts);
     }
 
     if opts.fixup {
-        return import_fixup(cwd, opts);
+        return import_fixup(cwd, config, opts);
     }
 
     if super::export::any_attrs_symlink(cwd, &["HEAD".to_owned()]) {
@@ -94,9 +98,9 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
 
     print_pre_migrate_refs(cwd, &include_refs);
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
-    let include = build_patterns(cwd, &opts.include);
-    let exclude = build_patterns(cwd, &opts.exclude);
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
+    let include = build_patterns(config, &opts.include);
+    let exclude = build_patterns(config, &opts.exclude);
 
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
 
@@ -232,7 +236,11 @@ fn selected_refs(
 ///
 /// Prints nothing when there's nothing to fix: t-migrate-fixup checks
 /// that stdout is empty.
-fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
+fn import_fixup(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &ImportOptions,
+) -> Result<Stats, MigrateError> {
     let (include_refs, exclude_refs) = selected_refs(cwd, opts)?;
 
     // Only the tips are checked for a symlinked `.gitattributes`.
@@ -242,13 +250,18 @@ fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError>
         ));
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
     let stats = super::pipeline::run_pipeline(
         cwd,
         &include_refs,
         &exclude_refs,
-        super::transform::Options::default(),
+        // Fixup also applies the attribute files that aren't in commits.
+        super::transform::Options {
+            info_attrs: super::pipeline::read_info_attrs(cwd).unwrap_or_default(),
+            global_attrs: super::pipeline::read_global_attrs(config).unwrap_or_default(),
+            ..Default::default()
+        },
         Mode::Fixup,
         &store,
         Some(marks_tmp.path()),
@@ -280,7 +293,11 @@ fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError>
 // --no-rewrite mode
 // --------------------------------------------------------------------
 
-fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
+fn import_no_rewrite(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &ImportOptions,
+) -> Result<Stats, MigrateError> {
     if opts.paths.is_empty() {
         return Err(MigrateError::Other(
             "--no-rewrite requires one or more paths".into(),
@@ -333,7 +350,7 @@ fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateE
         files.push(abs);
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
     let mut stats = Stats::default();
 
     for abs in &files {

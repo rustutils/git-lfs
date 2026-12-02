@@ -3,9 +3,7 @@
 //! Reads the same keys with the same defaults as upstream's
 //! `NewFetchPruneConfig` in `lfs/config.go`.
 
-use std::path::Path;
-
-use crate::config;
+use crate::Config;
 
 /// Settings for `git lfs fetch --recent` and `git lfs prune`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,52 +39,32 @@ pub struct FetchPruneConfig {
 }
 
 impl FetchPruneConfig {
-    /// Read the settings with [`config::get_effective`], using the
-    /// defaults for unset keys.
+    /// Take the settings from `config`, with the defaults for unset
+    /// keys.
     ///
     /// None of these keys are allowed in `.lfsconfig`, so in practice only
-    /// git config is read. An unparsable value is read as the default.
-    pub fn from_repo(cwd: &Path) -> Self {
+    /// git config is read. An unparsable number is read as the default.
+    pub fn from_config(config: &Config) -> Self {
+        let int = |key: &str, default: i64| -> i64 {
+            config
+                .get(key)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(default)
+        };
         Self {
-            fetch_recent_refs_days: get_int(cwd, "lfs.fetchrecentrefsdays", 7),
-            fetch_recent_refs_include_remotes: get_bool(cwd, "lfs.fetchrecentremoterefs", true),
-            fetch_recent_commits_days: get_int(cwd, "lfs.fetchrecentcommitsdays", 0),
-            fetch_recent_always: get_bool(cwd, "lfs.fetchrecentalways", false),
-            prune_offset_days: get_int(cwd, "lfs.pruneoffsetdays", 3),
-            prune_verify_remote_always: get_bool(cwd, "lfs.pruneverifyremotealways", false),
-            prune_verify_unreachable_always: get_bool(
-                cwd,
-                "lfs.pruneverifyunreachablealways",
-                false,
-            ),
-            prune_remote_name: get_string(cwd, "lfs.pruneremotetocheck", "origin"),
+            fetch_recent_refs_days: int("lfs.fetchrecentrefsdays", 7),
+            fetch_recent_refs_include_remotes: config.bool("lfs.fetchrecentremoterefs", true),
+            fetch_recent_commits_days: int("lfs.fetchrecentcommitsdays", 0),
+            fetch_recent_always: config.bool("lfs.fetchrecentalways", false),
+            prune_offset_days: int("lfs.pruneoffsetdays", 3),
+            prune_verify_remote_always: config.bool("lfs.pruneverifyremotealways", false),
+            prune_verify_unreachable_always: config.bool("lfs.pruneverifyunreachablealways", false),
+            prune_remote_name: config
+                .get("lfs.pruneremotetocheck")
+                .filter(|s| !s.is_empty())
+                .unwrap_or("origin")
+                .to_owned(),
         }
-    }
-}
-
-fn get_int(cwd: &Path, key: &str, default: i64) -> i64 {
-    config::get_effective(cwd, key)
-        .ok()
-        .flatten()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(default)
-}
-
-/// Read a boolean setting.
-///
-/// `true`, `yes`, `on` and `1` are true, and `false`, `no`, `off`, `0` and
-/// the empty string are false, in any case. Anything else gives `default`.
-/// Upstream's `config.Bool` differs: it also accepts `t` and `f`, reads an
-/// empty value as `default`, and reads anything else as false.
-fn get_bool(cwd: &Path, key: &str, default: bool) -> bool {
-    config::get_bool(cwd, key, default)
-}
-
-fn get_string(cwd: &Path, key: &str, default: &str) -> String {
-    let raw = config::get_effective(cwd, key).ok().flatten();
-    match raw {
-        Some(s) if !s.trim().is_empty() => s.trim().to_owned(),
-        _ => default.to_owned(),
     }
 }
 
@@ -94,6 +72,7 @@ fn get_string(cwd: &Path, key: &str, default: &str) -> String {
 mod tests {
     use super::*;
     use crate::tests::commit_helper;
+    use std::path::Path;
 
     fn set(cwd: &Path, key: &str, value: &str) {
         std::process::Command::new("git")
@@ -107,7 +86,7 @@ mod tests {
     #[test]
     fn defaults_match_upstream() {
         let tmp = commit_helper::init_repo();
-        let cfg = FetchPruneConfig::from_repo(tmp.path());
+        let cfg = FetchPruneConfig::from_config(&Config::load(tmp.path()).unwrap());
         assert_eq!(cfg.fetch_recent_refs_days, 7);
         assert!(cfg.fetch_recent_refs_include_remotes);
         assert_eq!(cfg.fetch_recent_commits_days, 0);
@@ -127,7 +106,7 @@ mod tests {
         set(tmp.path(), "lfs.fetchrecentalways", "yes");
         set(tmp.path(), "lfs.pruneoffsetdays", "0");
         set(tmp.path(), "lfs.pruneremotetocheck", "upstream");
-        let cfg = FetchPruneConfig::from_repo(tmp.path());
+        let cfg = FetchPruneConfig::from_config(&Config::load(tmp.path()).unwrap());
         assert_eq!(cfg.fetch_recent_refs_days, 14);
         assert_eq!(cfg.fetch_recent_commits_days, 30);
         assert!(!cfg.fetch_recent_refs_include_remotes);
@@ -151,7 +130,7 @@ mod tests {
             ("0", false),
         ] {
             set(tmp.path(), "lfs.fetchrecentalways", raw);
-            let cfg = FetchPruneConfig::from_repo(tmp.path());
+            let cfg = FetchPruneConfig::from_config(&Config::load(tmp.path()).unwrap());
             assert_eq!(cfg.fetch_recent_always, expected, "raw={raw:?}");
         }
     }

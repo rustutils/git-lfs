@@ -276,11 +276,11 @@ impl Attributes {
 /// The file's own line ending wins if it has a line that sets `filter` or
 /// `lockable`. Otherwise CRLF if `core.autocrlf` is true, and then the
 /// platform's: CRLF on Windows, LF elsewhere.
-pub fn detect_eol(cwd: &Path, attrs: &Attributes) -> Eol {
+pub fn detect_eol(config: &git_lfs_git::Config, attrs: &Attributes) -> Eol {
     if let Some(eol) = attrs.eol() {
         return eol;
     }
-    let autocrlf = git_autocrlf(cwd).map(|v| v.to_ascii_lowercase());
+    let autocrlf = git_autocrlf(config).map(|v| v.to_ascii_lowercase());
     if matches!(autocrlf.as_deref(), Some("true" | "t" | "1")) || cfg!(windows) {
         Eol::Crlf
     } else {
@@ -338,18 +338,11 @@ fn uncommented(line: &str) -> Option<&str> {
     Some(trimmed)
 }
 
-fn git_autocrlf(cwd: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--get", "core.autocrlf"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8(out.stdout).ok()?.trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
+fn git_autocrlf(config: &git_lfs_git::Config) -> Option<String> {
+    config
+        .get("core.autocrlf")
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
 }
 
 /// Escape a pattern for a `.gitattributes` line, as upstream does.
@@ -450,11 +443,12 @@ pub fn forbidden_matches(cwd: &Path, pattern: &str) -> Vec<String> {
 /// Patterns aren't checked with [`forbidden_matches`] here.
 pub fn track(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     patterns: &[String],
     opts: TrackOptions,
 ) -> Result<TrackOutcome, TrackError> {
     let mut attrs = Attributes::read(cwd)?;
-    let eol = detect_eol(cwd, &attrs);
+    let eol = detect_eol(config, &attrs);
     let mut out = Vec::with_capacity(patterns.len());
     for pattern in patterns {
         let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
@@ -488,9 +482,13 @@ pub struct UntrackOutcome {
 }
 
 /// Remove the lines for each pattern from `cwd/.gitattributes`.
-pub fn untrack(cwd: &Path, patterns: &[String]) -> Result<UntrackOutcome, TrackError> {
+pub fn untrack(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    patterns: &[String],
+) -> Result<UntrackOutcome, TrackError> {
     let mut attrs = Attributes::read(cwd)?;
-    let eol = detect_eol(cwd, &attrs);
+    let eol = detect_eol(config, &attrs);
     let mut removed = Vec::new();
     let mut missing = Vec::new();
     for pattern in patterns {
@@ -523,7 +521,13 @@ mod tests {
     #[test]
     fn track_creates_file_when_missing() {
         let tmp = TempDir::new().unwrap();
-        let outcome = track(tmp.path(), &["*.jpg".into()], TrackOptions::default()).unwrap();
+        let outcome = track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         assert_eq!(outcome.patterns.len(), 1);
         assert!(matches!(outcome.patterns[0].result, TrackResult::Added));
         let content = fs::read_to_string(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
@@ -534,7 +538,13 @@ mod tests {
     fn track_appends_and_preserves_existing_content() {
         let tmp = TempDir::new().unwrap();
         write(tmp.path(), "* text=auto\n#*.cs diff=csharp\n");
-        track(tmp.path(), &["*.jpg".into()], TrackOptions::default()).unwrap();
+        track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         let content = fs::read_to_string(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
         assert_eq!(
             content,
@@ -547,10 +557,22 @@ mod tests {
     #[test]
     fn track_is_idempotent() {
         let tmp = TempDir::new().unwrap();
-        let first = track(tmp.path(), &["*.jpg".into()], TrackOptions::default()).unwrap();
+        let first = track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         assert!(matches!(first.patterns[0].result, TrackResult::Added));
 
-        let second = track(tmp.path(), &["*.jpg".into()], TrackOptions::default()).unwrap();
+        let second = track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         assert!(matches!(
             second.patterns[0].result,
             TrackResult::AlreadyTracked
@@ -565,6 +587,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let outcome = track(
             tmp.path(),
+            &git_lfs_git::Config::default(),
             &["*.jpg".into()],
             TrackOptions {
                 lockable: LockableMode::Default,
@@ -580,9 +603,16 @@ mod tests {
     #[test]
     fn lockable_yes_replaces_existing_non_lockable_line() {
         let tmp = TempDir::new().unwrap();
-        track(tmp.path(), &["*.png".into()], TrackOptions::default()).unwrap();
+        track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.png".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         let outcome = track(
             tmp.path(),
+            &git_lfs_git::Config::default(),
             &["*.png".into()],
             TrackOptions {
                 lockable: LockableMode::Yes,
@@ -602,6 +632,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         track(
             tmp.path(),
+            &git_lfs_git::Config::default(),
             &["*.png".into()],
             TrackOptions {
                 lockable: LockableMode::Yes,
@@ -612,6 +643,7 @@ mod tests {
         .unwrap();
         let outcome = track(
             tmp.path(),
+            &git_lfs_git::Config::default(),
             &["*.png".into()],
             TrackOptions {
                 lockable: LockableMode::No,
@@ -630,6 +662,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         track(
             tmp.path(),
+            &git_lfs_git::Config::default(),
             &["*.jpg".into()],
             TrackOptions {
                 lockable: LockableMode::Yes,
@@ -638,7 +671,13 @@ mod tests {
             },
         )
         .unwrap();
-        let outcome = track(tmp.path(), &["*.jpg".into()], TrackOptions::default()).unwrap();
+        let outcome = track(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+            TrackOptions::default(),
+        )
+        .unwrap();
         assert!(matches!(
             outcome.patterns[0].result,
             TrackResult::AlreadyTracked
@@ -748,7 +787,12 @@ mod tests {
              *.jpg filter=lfs diff=lfs merge=lfs -text\n\
              *.png filter=lfs diff=lfs merge=lfs -text\n",
         );
-        let outcome = untrack(tmp.path(), &["*.jpg".into()]).unwrap();
+        let outcome = untrack(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+        )
+        .unwrap();
         assert_eq!(outcome.removed, vec!["*.jpg"]);
         assert!(outcome.missing.is_empty());
         let content = fs::read_to_string(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
@@ -763,7 +807,12 @@ mod tests {
     fn untrack_unknown_pattern_is_recorded_as_missing() {
         let tmp = TempDir::new().unwrap();
         write(tmp.path(), "*.jpg filter=lfs diff=lfs merge=lfs -text\n");
-        let outcome = untrack(tmp.path(), &["*.png".into()]).unwrap();
+        let outcome = untrack(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.png".into()],
+        )
+        .unwrap();
         assert!(outcome.removed.is_empty());
         assert_eq!(outcome.missing, vec!["*.png"]);
         let content = fs::read_to_string(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
@@ -774,7 +823,12 @@ mod tests {
     fn untrack_preserves_non_lfs_line_with_same_first_token() {
         let tmp = TempDir::new().unwrap();
         write(tmp.path(), "*.cs diff=csharp\n");
-        let outcome = untrack(tmp.path(), &["*.cs".into()]).unwrap();
+        let outcome = untrack(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.cs".into()],
+        )
+        .unwrap();
         assert!(outcome.removed.is_empty());
         assert_eq!(outcome.missing, vec!["*.cs"]);
         let content = fs::read_to_string(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
@@ -784,7 +838,12 @@ mod tests {
     #[test]
     fn untrack_no_file_is_not_an_error() {
         let tmp = TempDir::new().unwrap();
-        let outcome = untrack(tmp.path(), &["*.jpg".into()]).unwrap();
+        let outcome = untrack(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.jpg".into()],
+        )
+        .unwrap();
         assert!(outcome.removed.is_empty());
         assert_eq!(outcome.missing, vec!["*.jpg"]);
         assert!(!tmp.path().join(ATTRIBUTES_FILE).exists());
@@ -794,7 +853,12 @@ mod tests {
     fn untrack_does_not_remove_negative_filter_line() {
         let tmp = TempDir::new().unwrap();
         write(tmp.path(), "*.gif -filter -text\n");
-        let outcome = untrack(tmp.path(), &["*.gif".into()]).unwrap();
+        let outcome = untrack(
+            tmp.path(),
+            &git_lfs_git::Config::default(),
+            &["*.gif".into()],
+        )
+        .unwrap();
         // A `-filter` line doesn't track the pattern.
         assert!(outcome.removed.is_empty());
         assert_eq!(outcome.missing, vec!["*.gif"]);

@@ -21,7 +21,7 @@
 use std::path::Path;
 
 use git_lfs_api::{ApiError, Lock, Ref, VerifyLocksRequest};
-use git_lfs_git::ConfigScope;
+use git_lfs_git::{Config, ConfigScope};
 
 use crate::lock_client::{LockClient, LockClientError};
 use crate::push::PushCommandError;
@@ -55,11 +55,12 @@ pub enum Outcome {
 pub fn run(
     client: &LockClient,
     cwd: &Path,
+    config: &Config,
     remote_label: &str,
     endpoint: &str,
     refspec: Option<&Ref>,
 ) -> Result<Outcome, PushCommandError> {
-    let setting = read_setting(cwd, endpoint)?;
+    let setting = read_setting(config, endpoint);
     if matches!(setting, Setting::Disabled) {
         return Ok(Outcome::Skipped);
     }
@@ -171,15 +172,12 @@ fn setting_key(endpoint: &str) -> String {
 
 /// Read the `lfs.<url>.locksverify` whose URL best matches the endpoint,
 /// such as the server's URL alone, falling back to `lfs.locksverify`.
-fn read_setting(cwd: &Path, endpoint: &str) -> Result<Setting, PushCommandError> {
-    if let Some(v) = git_lfs_git::lfs_url_value(cwd, endpoint, "locksverify") {
-        return Ok(parse_bool(&v));
-    }
-    // Also from `.lfsconfig`, which may set this but not the URL form.
-    if let Some(v) = git_lfs_git::config::get_effective(cwd, "lfs.locksverify")? {
-        return Ok(parse_bool(&v));
-    }
-    Ok(Setting::Unset)
+///
+/// `.lfsconfig` may set the second but not the first.
+fn read_setting(config: &Config, endpoint: &str) -> Setting {
+    config
+        .url_get("lfs", endpoint, "locksverify")
+        .map_or(Setting::Unset, parse_bool)
 }
 
 /// A set value enables verification only if it's true. Anything else

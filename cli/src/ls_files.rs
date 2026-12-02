@@ -75,9 +75,14 @@ struct JsonFile {
 }
 
 /// List the pointers for `refs`, which has at most two refs.
-pub fn run(cwd: &Path, refs: &[String], opts: &Options) -> Result<(), LsFilesError> {
+pub fn run(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    refs: &[String],
+    opts: &Options,
+) -> Result<(), LsFilesError> {
     let refspec = refs.first().map(String::as_str);
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
 
     let pointers = if opts.all {

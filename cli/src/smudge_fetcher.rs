@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use git_lfs_filter::FetchError;
+use git_lfs_git::Config;
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
@@ -23,6 +24,7 @@ use crate::fetcher::LfsFetcher;
 
 pub struct SmudgeFetcher {
     cwd: PathBuf,
+    config: Config,
     store: Store,
     autodetect: bool,
     search_all: bool,
@@ -35,12 +37,13 @@ pub struct SmudgeFetcher {
 }
 
 impl SmudgeFetcher {
-    pub fn new(cwd: &Path, store: &Store) -> Self {
+    pub fn new(cwd: &Path, config: &Config, store: &Store) -> Self {
         Self {
             cwd: cwd.to_path_buf(),
+            config: config.clone(),
             store: store.clone(),
-            autodetect: config_bool(cwd, "lfs.remote.autodetect"),
-            search_all: config_bool(cwd, "lfs.remote.searchall"),
+            autodetect: config.bool("lfs.remote.autodetect", false),
+            search_all: config.bool("lfs.remote.searchall", false),
             detected: false,
             remote: None,
             fetchers: HashMap::new(),
@@ -101,6 +104,7 @@ impl SmudgeFetcher {
         if !self.fetchers.contains_key(&remote) {
             let fetcher = LfsFetcher::from_repo_with_remote(
                 &self.cwd,
+                &self.config,
                 &self.store,
                 remote.as_deref(),
                 Operation::Download,
@@ -138,10 +142,6 @@ fn first_remote_for_treeish(cwd: &Path, treeish: &str) -> Option<String> {
     }
     trace(&format!("git: working remote {remote}"));
     Some(remote.to_owned())
-}
-
-fn config_bool(cwd: &Path, key: &str) -> bool {
-    git_lfs_git::config::get_bool(cwd, key, false)
 }
 
 fn trace(message: &str) {

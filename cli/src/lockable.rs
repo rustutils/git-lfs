@@ -36,10 +36,10 @@ impl HeldLocks {
     ///
     /// Only if the cache can't be read is the server asked, as upstream
     /// does too.
-    pub fn load(cwd: &Path) -> Self {
-        match crate::lock_cache::read_checked(cwd) {
+    pub fn load(cwd: &Path, config: &git_lfs_git::Config) -> Self {
+        match crate::lock_cache::read_checked(cwd, config) {
             Some(locks) => Self::from_paths(locks.into_iter().map(|l| l.path).collect()),
-            None => Self::from_server(cwd),
+            None => Self::from_server(cwd, config),
         }
     }
 
@@ -57,7 +57,7 @@ impl HeldLocks {
     /// Any failure stops the query and keeps the locks found so far, so a
     /// hook never fails because of it. A failure on the first page gives
     /// `Empty`, which makes every lockable file read-only.
-    fn from_server(cwd: &Path) -> Self {
+    fn from_server(cwd: &Path, config: &git_lfs_git::Config) -> Self {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -65,7 +65,7 @@ impl HeldLocks {
             return Self::Empty;
         };
         let Ok(client) =
-            crate::lock_client::build_lock_client(cwd, None, std::sync::Arc::new(runtime))
+            crate::lock_client::build_lock_client(cwd, config, None, std::sync::Arc::new(runtime))
         else {
             return Self::Empty;
         };
@@ -118,8 +118,8 @@ pub fn enforce_readonly_if_lockable(cwd: &Path, attrs: &AttrSet, path: &str) -> 
 ///
 /// The post-checkout, post-commit, and post-merge hooks call this. The
 /// locks are only looked up if some file is lockable.
-pub fn enforce_workdir(cwd: &Path) -> io::Result<()> {
-    if !lockable_readonly_enabled(cwd) {
+pub fn enforce_workdir(cwd: &Path, config: &git_lfs_git::Config) -> io::Result<()> {
+    if !lockable_readonly_enabled(config) {
         return Ok(());
     }
     let attrs = AttrSet::from_workdir(cwd)?;
@@ -127,7 +127,7 @@ pub fn enforce_workdir(cwd: &Path) -> io::Result<()> {
     if !files.iter().any(|f| attrs.is_lockable(f)) {
         return Ok(());
     }
-    let held = HeldLocks::load(cwd);
+    let held = HeldLocks::load(cwd, config);
     apply_modes(cwd, files, &attrs, &held)
 }
 
@@ -135,22 +135,12 @@ pub fn enforce_workdir(cwd: &Path) -> io::Result<()> {
 ///
 /// True unless `GIT_LFS_SET_LOCKABLE_READONLY` or
 /// `lfs.setlockablereadonly` is false, as in upstream's
-/// `SetLockableFilesReadOnly`. The setting is read with `git config`, so
-/// `.lfsconfig` isn't consulted.
-pub fn lockable_readonly_enabled(cwd: &Path) -> bool {
+/// `SetLockableFilesReadOnly`. `.lfsconfig` can't set it.
+pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
     if !git_lfs_git::config::env_bool("GIT_LFS_SET_LOCKABLE_READONLY", true) {
         return false;
     }
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--get", "lfs.setlockablereadonly"])
-        .output();
-    let value = match &out {
-        Ok(o) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).trim().to_owned()),
-        _ => None,
-    };
-    git_lfs_git::config::parse_bool(value.as_deref(), true)
+    config.bool("lfs.setlockablereadonly", true)
 }
 
 /// List the paths in the index.

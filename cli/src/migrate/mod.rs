@@ -311,11 +311,14 @@ pub(super) use crate::track::escape_attr_pattern;
 /// They match like `.gitattributes` patterns, as upstream: `a.txt`
 /// matches `a.txt` in any directory, and `/a.txt` only at the root. They
 /// ignore case if `core.ignorecase` is set.
-pub(super) fn build_patterns(cwd: &Path, patterns: &[String]) -> Option<PathPatterns> {
+pub(super) fn build_patterns(
+    config: &git_lfs_git::Config,
+    patterns: &[String],
+) -> Option<PathPatterns> {
     if patterns.is_empty() {
         return None;
     }
-    let ignore_case = git_lfs_git::config::get_bool(cwd, "core.ignorecase", false);
+    let ignore_case = config.bool("core.ignorecase", false);
     Some(PathPatterns::new(patterns, ignore_case))
 }
 

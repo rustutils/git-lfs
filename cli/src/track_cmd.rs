@@ -18,6 +18,7 @@ use crate::track::{self, LockableMode, TrackOptions, TrackResult, unescape_attr_
 
 pub struct Args<'a> {
     pub cwd: &'a Path,
+    pub config: &'a git_lfs_git::Config,
     pub patterns: &'a [String],
     pub lockable: bool,
     pub not_lockable: bool,
@@ -55,7 +56,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
 
     // Best effort, like upstream.
     if !git_lfs_git::config::env_bool("GIT_LFS_TRACK_NO_INSTALL_HOOKS", false) {
-        let _ = install::try_install_hooks(args.cwd);
+        let _ = install::try_install_hooks(args.cwd, args.config);
     }
 
     if args.patterns.is_empty() {
@@ -144,7 +145,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
                 .collect(),
         }
     } else {
-        track::track(&attrs_dir, &to_track, opts)?
+        track::track(&attrs_dir, args.config, &to_track, opts)?
     };
 
     // Report in argument order. `outcome.patterns` holds the arguments
@@ -215,7 +216,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
                     attrs = Some(git_lfs_git::AttrSet::from_workdir(args.cwd)?);
                 }
                 if held.is_none() {
-                    held = Some(HeldLocks::load(args.cwd));
+                    held = Some(HeldLocks::load(args.cwd, args.config));
                 }
                 lockable::apply_modes(
                     args.cwd,

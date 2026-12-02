@@ -11,8 +11,12 @@ use git_lfs_store::Store;
 ///
 /// Messages and their order of checks follow upstream, whose shell tests
 /// match them. Refusals exit 2.
-pub fn run(cwd: &Path, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
-    let lfs_dir = git_lfs_git::lfs_dir(cwd)?;
+pub fn run(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    test: bool,
+) -> Result<u8, Box<dyn std::error::Error>> {
+    let lfs_dir = git_lfs_git::lfs_dir(cwd, config)?;
     let store = Store::new(&lfs_dir);
 
     if test {
@@ -21,7 +25,7 @@ pub fn run(cwd: &Path, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
             eprintln!("This system does not support de-duplication: {e}");
             return Ok(2);
         }
-        if extensions_configured(cwd) {
+        if extensions_configured(config) {
             eprintln!("{EXTENSIONS_CONFIGURED}");
             return Ok(2);
         }
@@ -33,7 +37,7 @@ pub fn run(cwd: &Path, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
         eprintln!("This system does not support de-duplication.");
         return Ok(2);
     }
-    if extensions_configured(cwd) {
+    if extensions_configured(config) {
         eprintln!("{EXTENSIONS_CONFIGURED}");
         return Ok(2);
     }
@@ -71,8 +75,8 @@ const EXTENSIONS_CONFIGURED: &str = "This platform supports file de-duplication,
      Git LFS extensions are configured and therefore de-duplication can not be used.";
 
 /// Whether any `lfs.extension.<name>.*` setting exists.
-fn extensions_configured(cwd: &Path) -> bool {
-    !git_lfs_git::extension::list_extensions(cwd).is_empty()
+fn extensions_configured(config: &git_lfs_git::Config) -> bool {
+    !git_lfs_git::extension::list_extensions(config).is_empty()
 }
 
 /// Clone a scratch file within `dir`, to see if its file system can.

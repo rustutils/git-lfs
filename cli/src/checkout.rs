@@ -66,10 +66,10 @@ pub struct Options {
     pub base: bool,
 }
 
-pub fn run(cwd: &Path, opts: &Options) -> Result<(), CheckoutError> {
+pub fn run(cwd: &Path, config: &git_lfs_git::Config, opts: &Options) -> Result<(), CheckoutError> {
     let stage = which_stage(opts)?;
     if opts.to.is_some() || stage.is_some() {
-        return run_to_conflict(cwd, opts, stage);
+        return run_to_conflict(cwd, config, opts, stage);
     }
 
     if !is_in_git_repo(cwd) {
@@ -81,18 +81,18 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), CheckoutError> {
     }
 
     // Upstream prints the same message when the filter isn't installed.
-    if !smudge_installed(cwd) {
+    if !smudge_installed(config) {
         println!("Cannot checkout LFS objects, Git LFS is not installed.");
         return Ok(());
     }
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(cwd) {
+    if let Some(v) = crate::shared_repo_config(config) {
         store = store.with_shared_repository(&v);
     }
     let repo_root = repo_root(cwd)?;
-    let smudge_extensions = collect_smudge_extensions(cwd);
+    let smudge_extensions = collect_smudge_extensions(config);
 
     // One entry per OID, possibly with several paths.
     let pointers = scan_index_lfs(&repo_root)?;
@@ -354,11 +354,8 @@ fn is_in_git_repo(cwd: &Path) -> bool {
     matches!(out, Ok(o) if o.status.success())
 }
 
-fn smudge_installed(cwd: &Path) -> bool {
-    matches!(
-        git_lfs_git::config::get_effective(cwd, "filter.lfs.smudge"),
-        Ok(Some(_))
-    )
+fn smudge_installed(config: &git_lfs_git::Config) -> bool {
+    config.get("filter.lfs.smudge").is_some()
 }
 
 fn repo_root(cwd: &Path) -> Result<PathBuf, CheckoutError> {
@@ -482,7 +479,12 @@ fn which_stage(opts: &Options) -> Result<Option<u8>, CheckoutError> {
 /// object if it isn't local, and writes the content to `--to`. Whatever is
 /// at that path is removed first, so a symlink or hard link there is
 /// replaced rather than written through.
-fn run_to_conflict(cwd: &Path, opts: &Options, stage: Option<u8>) -> Result<(), CheckoutError> {
+fn run_to_conflict(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &Options,
+    stage: Option<u8>,
+) -> Result<(), CheckoutError> {
     let (Some(to), Some(stage)) = (opts.to.as_deref(), stage) else {
         return Err(CheckoutError::Usage(
             "--to and exactly one of --theirs, --ours, and --base must be used together".into(),
@@ -537,13 +539,13 @@ fn run_to_conflict(cwd: &Path, opts: &Options, stage: Option<u8>) -> Result<(), 
         }
     };
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(cwd) {
+    if let Some(v) = crate::shared_repo_config(config) {
         store = store.with_shared_repository(&v);
     }
     if !store.contains_with_size(pointer.oid, pointer.size) {
-        let fetcher = LfsFetcher::from_repo(cwd, &store)?;
+        let fetcher = LfsFetcher::from_repo(cwd, config, &store)?;
         fetcher.fetch(&pointer).map_err(|e| {
             CheckoutError::Other(format!(
                 "Error checking out {} to {:?}: {e}",
@@ -563,7 +565,7 @@ fn run_to_conflict(cwd: &Path, opts: &Options, stage: Option<u8>) -> Result<(), 
     let mut out = std::fs::File::create(&to_path)?;
     // Extensions run from the repository root and get the repo-relative
     // path as `%f`, wherever checkout was run from.
-    let smudge_extensions = collect_smudge_extensions(cwd);
+    let smudge_extensions = collect_smudge_extensions(config);
     smudge_object_to(
         &store,
         &pointer,

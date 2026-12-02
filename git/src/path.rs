@@ -84,12 +84,9 @@ fn clean_curdir(p: &Path) -> PathBuf {
 ///
 /// A relative `lfs.storage` is taken from the [`git_common_dir`]. All
 /// worktrees share the directory. It is not created.
-pub fn lfs_dir(cwd: &Path) -> Result<PathBuf, Error> {
+pub fn lfs_dir(cwd: &Path, config: &crate::Config) -> Result<PathBuf, Error> {
     let common = git_common_dir(cwd)?;
-    let storage = crate::config::get_effective(cwd, "lfs.storage")
-        .ok()
-        .flatten()
-        .filter(|s| !s.is_empty());
+    let storage = config.get("lfs.storage").filter(|s| !s.is_empty());
     Ok(match storage {
         Some(storage) => clean_curdir(&common.join(storage)),
         None => common.join("lfs"),
@@ -255,7 +252,7 @@ mod tests {
     #[test]
     fn lfs_dir_under_git_dir() {
         let tmp = init_repo();
-        let dir = lfs_dir(tmp.path()).unwrap();
+        let dir = lfs_dir(tmp.path(), &crate::Config::load(tmp.path()).unwrap()).unwrap();
         assert!(dir.ends_with(".git/lfs"));
     }
 
@@ -400,8 +397,8 @@ mod tests {
             .unwrap();
         assert!(status.success(), "git worktree add failed");
 
-        let main_lfs = lfs_dir(main.path()).unwrap();
-        let wt_lfs = lfs_dir(&wt_dir).unwrap();
+        let main_lfs = lfs_dir(main.path(), &crate::Config::load(main.path()).unwrap()).unwrap();
+        let wt_lfs = lfs_dir(&wt_dir, &crate::Config::load(&wt_dir).unwrap()).unwrap();
         std::fs::create_dir_all(&main_lfs).unwrap();
         let canon = |p: PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::new());
         assert_eq!(canon(main_lfs), canon(wt_lfs));

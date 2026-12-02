@@ -76,7 +76,11 @@ pub struct FetchOutcome {
 }
 
 /// Run `git lfs fetch`.
-pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchCommandError> {
+pub fn fetch(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &FetchOptions<'_>,
+) -> Result<FetchOutcome, FetchCommandError> {
     // The dispatcher matches this message and exits 128, like upstream.
     // `--git-dir` also succeeds in a bare repository and when
     // `GIT_WORK_TREE` points away from the current directory.
@@ -104,12 +108,12 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         let remote = opts
             .args
             .first()
-            .filter(|s| is_remote_or_url(cwd, s))
+            .filter(|s| is_remote_or_url(config, s))
             .cloned();
         (remote, effective_args.to_vec())
     } else {
         match effective_args.split_first() {
-            Some((first, rest)) if is_remote_or_url(cwd, first) => {
+            Some((first, rest)) if is_remote_or_url(config, first) => {
                 (Some(first.clone()), rest.to_vec())
             }
             Some((first, rest)) if rest.is_empty() && !is_resolvable_ref(cwd, first) => {
@@ -149,12 +153,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
     }
 
     if opts.all {
-        let set = |key| {
-            git_lfs_git::config::get_effective(cwd, key)
-                .ok()
-                .flatten()
-                .is_some_and(|v| !v.trim().is_empty())
-        };
+        let set = |key| config.get(key).is_some_and(|v| !v.is_empty());
         if set("lfs.fetchinclude") || set("lfs.fetchexclude") {
             eprintln!("Ignoring global include / exclude paths to fulfil --all");
         }
@@ -176,9 +175,9 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         }
     }
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(cwd) {
+    if let Some(v) = crate::shared_repo_config(config) {
         store = store.with_shared_repository(&v);
     }
 
@@ -257,7 +256,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
     }
 
     // `--all` already walks the whole history.
-    let fp_cfg = git_lfs_git::fetch_prune::FetchPruneConfig::from_repo(cwd);
+    let fp_cfg = git_lfs_git::fetch_prune::FetchPruneConfig::from_config(config);
     let want_recent = (opts.recent || fp_cfg.fetch_recent_always) && !opts.all;
     if want_recent {
         // Without refs, start from HEAD like upstream.
@@ -268,6 +267,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         };
         recent_walk(
             cwd,
+            config,
             &fp_cfg,
             remote.as_deref(),
             &anchors,
@@ -281,8 +281,8 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         (None, None)
     } else {
         (
-            build_pattern_set(cwd, opts.include, "lfs.fetchinclude")?,
-            build_pattern_set(cwd, opts.exclude, "lfs.fetchexclude")?,
+            build_pattern_set(config, opts.include, "lfs.fetchinclude")?,
+            build_pattern_set(config, opts.exclude, "lfs.fetchexclude")?,
         )
     };
     let filtered: Vec<PointerEntry> = pointers
@@ -311,13 +311,13 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         if opts.json {
             print_json_transfers(&store, &[], &paths, None)?;
         }
-        prune_after_fetch(cwd, opts)?;
+        prune_after_fetch(cwd, config, opts)?;
         return Ok(FetchOutcome::default());
     }
 
     if opts.dry_run {
         let outcome = if opts.json {
-            run_dry_run_with_json(cwd, remote.as_deref(), to_fetch, paths, &store)?
+            run_dry_run_with_json(cwd, config, remote.as_deref(), to_fetch, paths, &store)?
         } else {
             for spec in &to_fetch {
                 if let Some(p) = paths.get(&spec.oid) {
@@ -326,7 +326,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
             }
             FetchOutcome::default()
         };
-        prune_after_fetch(cwd, opts)?;
+        prune_after_fetch(cwd, config, opts)?;
         return Ok(outcome);
     }
 
@@ -335,12 +335,13 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
     // requests to the endpoint use, when a certificate is set as well.
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
         cwd,
+        config,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
     )
     .map(|info| info.url)
     .unwrap_or_default();
-    let http = git_lfs_git::HttpOptions::for_url(cwd, &endpoint).unwrap_or_default();
+    let http = git_lfs_git::HttpConfig::from_config(config).options_for(&endpoint);
     if let (Some(path), Some(_)) = (http.ssl_key.filter(|p| !p.is_empty()), http.ssl_cert) {
         match std::fs::read(&path) {
             Ok(bytes) if bytes.windows(11).any(|w| w == b"-----BEGIN ") => {}
@@ -371,6 +372,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
 
     let fetcher = LfsFetcher::from_repo_with_remote(
         cwd,
+        config,
         &store,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
@@ -384,7 +386,9 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         if opts.json {
             use git_lfs_api::{BatchRequest, Operation};
             let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-            if let Some(r) = git_lfs_git::refs::current_refspec(cwd).map(git_lfs_api::Ref::new) {
+            if let Some(r) =
+                git_lfs_git::refs::current_refspec(cwd, config).map(git_lfs_api::Ref::new)
+            {
                 req = req.with_ref(r);
             }
             let api = fetcher.api_client().map_err(FetchCommandError::Fetch)?;
@@ -397,7 +401,7 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
 
     fetcher.set_progress_names(&paths);
     if !opts.json {
-        print_starting_progress(cwd, "Downloading", total);
+        print_starting_progress(config, "Downloading", total);
     }
     let report = match fetcher.download_many(to_fetch.clone()) {
         Ok(report) => report,
@@ -436,10 +440,11 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         eprintln!("[{oid}] {err}");
     }
 
-    prune_after_fetch(cwd, opts)?;
+    prune_after_fetch(cwd, config, opts)?;
 
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
         cwd,
+        config,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
     )
@@ -454,7 +459,11 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
 /// With `--dry-run` the prune is a verbose dry run too. The remote checks
 /// follow `lfs.pruneverifyremotealways` and
 /// `lfs.pruneverifyunreachablealways`.
-fn prune_after_fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<(), FetchCommandError> {
+fn prune_after_fetch(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &FetchOptions<'_>,
+) -> Result<(), FetchCommandError> {
     if !opts.prune {
         return Ok(());
     }
@@ -469,13 +478,14 @@ fn prune_after_fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<(), FetchCom
         no_verify_unreachable: false,
         continue_when_unverified: false,
     };
-    crate::prune::run(cwd, &prune_opts).map_err(|e| FetchCommandError::Prune(Box::new(e)))
+    crate::prune::run(cwd, config, &prune_opts).map_err(|e| FetchCommandError::Prune(Box::new(e)))
 }
 
 /// Print the `--dry-run --json` output, which needs a batch request for
 /// the actions.
 fn run_dry_run_with_json(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     remote: Option<&str>,
     to_fetch: Vec<ObjectSpec>,
     paths: std::collections::HashMap<String, PathBuf>,
@@ -483,11 +493,12 @@ fn run_dry_run_with_json(
 ) -> Result<FetchOutcome, FetchCommandError> {
     use git_lfs_api::{BatchRequest, Operation};
     let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-    if let Some(r) = git_lfs_git::refs::current_refspec(cwd).map(git_lfs_api::Ref::new) {
+    if let Some(r) = git_lfs_git::refs::current_refspec(cwd, config).map(git_lfs_api::Ref::new) {
         req = req.with_ref(r);
     }
     let fetcher = LfsFetcher::from_repo_with_remote(
         cwd,
+        config,
         store,
         remote,
         git_lfs_git::endpoint::Operation::Download,
@@ -570,10 +581,10 @@ fn print_json_transfers(
 ///
 /// `None` if the key isn't set or has no patterns.
 pub(crate) fn fetch_filter_set(
-    cwd: &Path,
+    config: &git_lfs_git::Config,
     config_key: &str,
 ) -> Result<Option<GlobSet>, FetchCommandError> {
-    build_pattern_set(cwd, &[], config_key)
+    build_pattern_set(config, &[], config_key)
 }
 
 /// Build a pattern set from command-line values, or from `config_key` if
@@ -582,15 +593,15 @@ pub(crate) fn fetch_filter_set(
 /// Each value is a comma-separated list. Values that hold no patterns,
 /// such as `--include ""`, give an empty set instead of the config value.
 pub(crate) fn build_pattern_set(
-    cwd: &Path,
+    config: &git_lfs_git::Config,
     cli: &[String],
     config_key: &str,
 ) -> Result<Option<GlobSet>, FetchCommandError> {
     if !cli.is_empty() {
         return pattern_set(cli);
     }
-    match git_lfs_git::config::get_effective(cwd, config_key)? {
-        Some(value) => pattern_set(&[value]),
+    match config.get(config_key) {
+        Some(value) => pattern_set(&[value.to_owned()]),
         None => Ok(None),
     }
 }
@@ -704,9 +715,9 @@ fn matches_with_prefix(path: &Path, set: &GlobSet) -> bool {
 /// Print a progress meter's first line, `<verb> LFS objects:   0% (0/N), 0
 /// B`, when `GIT_LFS_FORCE_PROGRESS` or `lfs.forceprogress` asks for every
 /// update. Only the final line is printed otherwise.
-pub(crate) fn print_starting_progress(cwd: &Path, verb: &str, total: usize) {
+pub(crate) fn print_starting_progress(config: &git_lfs_git::Config, verb: &str, total: usize) {
     let forced = git_lfs_git::config::env_bool("GIT_LFS_FORCE_PROGRESS", false)
-        || git_lfs_git::config::get_bool(cwd, "lfs.forceprogress", false);
+        || config.bool("lfs.forceprogress", false);
     if forced {
         eprintln!("{verb} LFS objects:   0% (0/{total}), 0 B");
     }
@@ -721,13 +732,13 @@ pub(crate) fn is_in_git_repo(cwd: &Path) -> bool {
     matches!(out, Ok(o) if o.status.success())
 }
 
-fn is_remote_or_url(cwd: &Path, name: &str) -> bool {
+fn is_remote_or_url(config: &git_lfs_git::Config, name: &str) -> bool {
     if name.contains("://") || name.starts_with("git@") || std::path::Path::new(name).is_absolute()
     {
         return true;
     }
     let key = format!("remote.{name}.url");
-    matches!(git_lfs_git::config::get_effective(cwd, &key), Ok(Some(_)))
+    config.get(&key).is_some()
 }
 
 /// The output of `git rev-parse <args>`, if it succeeds.
@@ -793,6 +804,7 @@ pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
 /// ref's tip. Objects already in `pointers` aren't added again.
 fn recent_walk(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     cfg: &git_lfs_git::fetch_prune::FetchPruneConfig,
     remote: Option<&str>,
     named_refs: &[String],
@@ -810,7 +822,7 @@ fn recent_walk(
         let since = now - day * cfg.fetch_recent_refs_days as u32;
         // Only remote refs of the remote named on the command line, or
         // of the default remote.
-        let default = git_lfs_git::endpoint::default_remote(cwd)?;
+        let default = git_lfs_git::endpoint::default_remote(cwd, config)?;
         let only_remote = cfg
             .fetch_recent_refs_include_remotes
             .then(|| remote.unwrap_or(&default));

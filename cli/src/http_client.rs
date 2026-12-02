@@ -14,11 +14,10 @@
 //! upstream's test server presents its self-signed CA.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use git_lfs_creds::{FillContext, Query};
-use git_lfs_git::{HttpConfig, HttpOptions};
+use git_lfs_git::{Config, HttpConfig, HttpOptions};
 use reqwest::cookie::Jar;
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -29,8 +28,8 @@ use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use crate::client_key::{self, EncryptedKey, Key};
 
 /// Build a client with the `http.*` settings for `url`.
-pub fn build(cwd: &Path, url: &str) -> reqwest::Client {
-    Clients::load(cwd).for_url(url)
+pub fn build(config: &Config, url: &str) -> reqwest::Client {
+    Clients::load(config).for_url(url)
 }
 
 /// The clients for one command, one for each distinct set of settings.
@@ -38,22 +37,19 @@ pub fn build(cwd: &Path, url: &str) -> reqwest::Client {
 /// The config is read once. Requests whose URLs have the same settings
 /// share a client, and with it a connection pool.
 pub struct Clients {
-    cwd: PathBuf,
+    config: Config,
     user_agent: String,
-    config: HttpConfig,
+    http: HttpConfig,
     cache: Mutex<HashMap<HttpOptions, reqwest::Client>>,
 }
 
 impl Clients {
-    /// Read the `http.*` settings of the repository at `cwd`.
-    ///
-    /// Settings that can't be read are skipped, so a bad setting doesn't
-    /// break commands that never use the network.
-    pub fn load(cwd: &Path) -> Self {
+    /// Take the `http.*` settings from `config`.
+    pub fn load(config: &Config) -> Self {
         Self {
-            cwd: cwd.to_owned(),
-            user_agent: user_agent(cwd),
-            config: HttpConfig::load(cwd).unwrap_or_default(),
+            config: config.clone(),
+            user_agent: user_agent(config),
+            http: HttpConfig::from_config(config),
             cache: Mutex::new(HashMap::new()),
         }
     }
@@ -62,12 +58,12 @@ impl Clients {
     ///
     /// `http.<url>.<key>` wins over `http.<key>`.
     pub fn for_url(&self, url: &str) -> reqwest::Client {
-        let opts = self.config.options_for(url);
+        let opts = self.http.options_for(url);
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(client) = cache.get(&opts) {
             return client.clone();
         }
-        let client = build_with(&self.cwd, &opts, &self.user_agent);
+        let client = build_with(&self.config, &opts, &self.user_agent);
         cache.insert(opts, client.clone());
         client
     }
@@ -79,15 +75,15 @@ impl Clients {
 /// The setting is for getting past a server or proxy that only accepts
 /// some client names. It isn't read from `.lfsconfig`. Git's own
 /// `http.userAgent` is left to Git, so that either can be set alone.
-fn user_agent(cwd: &Path) -> String {
+fn user_agent(config: &Config) -> String {
     std::env::var_os("GIT_LFS_USER_AGENT")
         .map(|v| v.to_string_lossy().into_owned())
         .filter(|v| !v.is_empty())
         .or_else(|| {
-            git_lfs_git::config::get_effective(cwd, "lfs.useragent")
-                .ok()
-                .flatten()
+            config
+                .get("lfs.useragent")
                 .filter(|v| !v.is_empty())
+                .map(str::to_owned)
         })
         .unwrap_or_else(git_lfs_api::user_agent)
 }
@@ -97,7 +93,7 @@ fn user_agent(cwd: &Path) -> String {
 /// A certificate or key file that can't be loaded is skipped, with a
 /// warning. Upstream fails the request for a client certificate, and
 /// says nothing for the others.
-fn build_with(cwd: &Path, opts: &HttpOptions, user_agent: &str) -> reqwest::Client {
+fn build_with(config: &Config, opts: &HttpOptions, user_agent: &str) -> reqwest::Client {
     if let Some(value) = &opts.ssl_verify_invalid {
         warn_invalid_ssl_verify(value);
     }
@@ -112,7 +108,7 @@ fn build_with(cwd: &Path, opts: &HttpOptions, user_agent: &str) -> reqwest::Clie
         .ssl_cert
         .as_deref()
         .zip(opts.ssl_key.as_deref())
-        .and_then(|(cert, key)| load_client_identity(cwd, cert, key));
+        .and_then(|(cert, key)| load_client_identity(config, cert, key));
     let pinned = match opts.ssl_ca_info.as_deref() {
         Some(path) if opts.ssl_verify != Some(false) => {
             pinned_cert_config(path, identity.as_ref().map(clone_identity))
@@ -275,9 +271,9 @@ fn pem_section(out: &mut Vec<u8>, label: &str, der: &[u8]) {
 
 /// Load a client certificate chain and private key from two PEM files
 /// (`http.sslCert` and `http.sslKey`).
-fn load_client_identity(cwd: &Path, cert_path: &str, key_path: &str) -> Option<Identity> {
+fn load_client_identity(config: &Config, cert_path: &str, key_path: &str) -> Option<Identity> {
     let certs = read_certs("http.sslCert", cert_path)?;
-    Some((certs, load_client_key(cwd, key_path)?))
+    Some((certs, load_client_key(config, key_path)?))
 }
 
 /// The certificates in the PEM file `path`, which the setting `key`
@@ -322,7 +318,7 @@ fn warn_once(message: String) {
 ///
 /// The key is kept for the rest of the process, since a command builds
 /// more than one client and the passphrase should be asked for once.
-fn load_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
+fn load_client_key(config: &Config, path: &str) -> Option<PrivateKeyDer<'static>> {
     type Cache = HashMap<String, Option<PrivateKeyDer<'static>>>;
     static KEYS: OnceLock<Mutex<Cache>> = OnceLock::new();
     let mut keys = KEYS
@@ -331,17 +327,17 @@ fn load_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
         .unwrap_or_else(|e| e.into_inner());
     let key = keys
         .entry(path.to_owned())
-        .or_insert_with(|| read_client_key(cwd, path));
+        .or_insert_with(|| read_client_key(config, path));
     key.as_ref().map(PrivateKeyDer::clone_key)
 }
 
-fn read_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
+fn read_client_key(config: &Config, path: &str) -> Option<PrivateKeyDer<'static>> {
     let pem = std::fs::read(path)
         .inspect_err(|e| eprintln!("warning: can't read http.sslKey file {path:?}: {e}"))
         .ok()?;
     let result = match client_key::parse(&pem) {
         Ok(Key::Plain(key)) => Ok(key),
-        Ok(Key::Encrypted(key)) => decrypt_client_key(cwd, path, &key),
+        Ok(Key::Encrypted(key)) => decrypt_client_key(config, path, &key),
         Err(e) => Err(e.to_string()),
     };
     result
@@ -356,7 +352,7 @@ fn read_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
 /// for `http.sslCertPasswordProtected`. The passphrase is approved if it
 /// works, and rejected if it doesn't.
 fn decrypt_client_key(
-    cwd: &Path,
+    config: &Config,
     path: &str,
     key: &EncryptedKey,
 ) -> Result<PrivateKeyDer<'static>, String> {
@@ -366,7 +362,7 @@ fn decrypt_client_key(
         path: path.replace('\\', "/"),
     };
     let url = url::Url::parse(&format!("cert:///{}", query.path)).map_err(|e| e.to_string())?;
-    let helpers = crate::fetcher::default_helper_chain(cwd, &url);
+    let helpers = crate::fetcher::default_helper_chain(config, &url);
     let ctx = FillContext {
         username: Some(String::new()),
         ..FillContext::default()

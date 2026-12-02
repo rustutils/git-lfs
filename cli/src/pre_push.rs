@@ -26,6 +26,7 @@ use crate::push::{PushCommandError, PushOutcome, remote_tracking_refs, upload_in
 /// upload. Upstream parses it as a boolean, so `false` doesn't skip there.
 pub fn pre_push<R: BufRead>(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     remote: &str,
     stdin: R,
     dry_run: bool,
@@ -34,7 +35,7 @@ pub fn pre_push<R: BufRead>(
         return Ok(PushOutcome::default());
     }
 
-    if !is_acceptable_remote(cwd, remote) {
+    if !is_acceptable_remote(cwd, config, remote) {
         return Err(PushCommandError::Usage(format!(
             "Invalid remote name {remote:?}"
         )));
@@ -75,7 +76,7 @@ pub fn pre_push<R: BufRead>(
         return Ok(PushOutcome::default());
     }
 
-    let resolved_remote_name = matching_remote_name(cwd, remote);
+    let resolved_remote_name = matching_remote_name(cwd, config, remote);
 
     let mut extra_args: Vec<String> = Vec::new();
     if let Some(name) = &resolved_remote_name {
@@ -102,12 +103,12 @@ pub fn pre_push<R: BufRead>(
     let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
     let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
     let extra: Vec<&str> = extra_args.iter().map(String::as_str).collect();
-    upload_in_range_with_args(cwd, remote, &inc, &exc, &extra, refspec, dry_run)
+    upload_in_range_with_args(cwd, config, remote, &inc, &exc, &extra, refspec, dry_run)
 }
 
 /// The configured remote named `value`, or whose `remote.<name>.url` is
 /// `value`.
-fn matching_remote_name(cwd: &Path, value: &str) -> Option<String> {
+fn matching_remote_name(cwd: &Path, config: &git_lfs_git::Config, value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
@@ -128,13 +129,7 @@ fn matching_remote_name(cwd: &Path, value: &str) -> Option<String> {
         if name == value {
             return Some(name.to_owned());
         }
-        let url_out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(["config", "--get", &format!("remote.{name}.url")])
-            .output()
-            .ok()?;
-        if url_out.status.success() && String::from_utf8_lossy(&url_out.stdout).trim() == value {
+        if config.get(&format!("remote.{name}.url")) == Some(value) {
             return Some(name.to_owned());
         }
     }
@@ -161,7 +156,7 @@ fn object_exists(cwd: &Path, oid: &str) -> bool {
 
 /// Whether `remote` is a URL, an SCP-style `host:path`, a name with an LFS
 /// endpoint, or a local directory.
-fn is_acceptable_remote(cwd: &Path, remote: &str) -> bool {
+fn is_acceptable_remote(cwd: &Path, config: &git_lfs_git::Config, remote: &str) -> bool {
     if remote.is_empty() {
         return false;
     }
@@ -173,7 +168,7 @@ fn is_acceptable_remote(cwd: &Path, remote: &str) -> bool {
         // allows.
         return true;
     }
-    if git_lfs_git::endpoint::endpoint_for_remote(cwd, Some(remote)).is_ok() {
+    if git_lfs_git::endpoint::endpoint_for_remote(cwd, config, Some(remote)).is_ok() {
         return true;
     }
     std::path::Path::new(remote).is_dir()

@@ -11,6 +11,7 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use git_lfs_git::Config;
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
@@ -48,7 +49,7 @@ struct Complete<'a> {
 }
 
 /// Serve requests from stdin until `terminate` or the end of input.
-pub fn run(cwd: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(cwd: &Path, config: &Config) -> Result<(), Box<dyn std::error::Error>> {
     let stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let mut handler: Option<Handler> = None;
@@ -59,7 +60,7 @@ pub fn run(cwd: &Path) -> Result<(), Box<dyn std::error::Error>> {
             serde_json::from_str(&line).map_err(|e| format!("error decoding JSON: {e}"))?;
         let h = match &mut handler {
             Some(h) => h,
-            None => match Handler::new(cwd, &msg) {
+            None => match Handler::new(cwd, config, &msg) {
                 Ok(h) => handler.insert(h),
                 Err(e) => {
                     let message = format!("error creating handler: {e}");
@@ -120,8 +121,8 @@ struct Handler {
 }
 
 impl Handler {
-    fn new(cwd: &Path, msg: &Input) -> Result<Self, String> {
-        let url = file_url(cwd, &msg.remote, &msg.operation)
+    fn new(cwd: &Path, config: &Config, msg: &Input) -> Result<Self, String> {
+        let url = file_url(cwd, config, &msg.remote, &msg.operation)
             .ok_or_else(|| "no valid file:// URLs found".to_owned())?;
         let remote_path = url
             .to_file_path()
@@ -133,7 +134,7 @@ impl Handler {
                 git_dir.display().to_string()
             );
         }
-        let tmp_root = git_lfs_git::lfs_dir(cwd)
+        let tmp_root = git_lfs_git::lfs_dir(cwd, config)
             .map(|d| d.join("tmp"))
             .map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&tmp_root).map_err(|e| e.to_string())?;
@@ -180,7 +181,7 @@ impl Handler {
 
 /// The `file://` URL for `remote`, which is a URL or the name of a remote
 /// whose endpoint for `operation` is one.
-fn file_url(cwd: &Path, remote: &str, operation: &str) -> Option<url::Url> {
+fn file_url(cwd: &Path, config: &Config, remote: &str, operation: &str) -> Option<url::Url> {
     if remote.starts_with("file://")
         && let Ok(url) = url::Url::parse(remote)
     {
@@ -191,7 +192,8 @@ fn file_url(cwd: &Path, remote: &str, operation: &str) -> Option<url::Url> {
     } else {
         Operation::Download
     };
-    let info = git_lfs_git::endpoint::resolve_endpoint_for(cwd, Some(remote), operation).ok()?;
+    let info =
+        git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, Some(remote), operation).ok()?;
     if !info.url.starts_with("file://") {
         return None;
     }

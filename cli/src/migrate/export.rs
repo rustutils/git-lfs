@@ -42,7 +42,11 @@ pub struct ExportOptions {
     pub yes: bool,
 }
 
-pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
+pub fn export(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    opts: &ExportOptions,
+) -> Result<Stats, MigrateError> {
     // Before the dirty check: t-migrate-export expects this error even
     // on a dirty tree.
     if opts.include.is_empty() {
@@ -99,12 +103,13 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
 
     print_pre_migrate_refs(cwd, &include_refs);
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    let include = build_patterns(cwd, &opts.include);
-    let exclude = build_patterns(cwd, &opts.exclude);
+    let include = build_patterns(config, &opts.include);
+    let exclude = build_patterns(config, &opts.exclude);
     download_missing(
         cwd,
+        config,
         &store,
         (&include_refs, &exclude_refs),
         (&include, &exclude),
@@ -156,7 +161,7 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
     // Upstream prunes here too, and t-migrate-export checks that the
     // exported objects are gone. It comes after the checkout, so the
     // index no longer has the exported pointers.
-    prune_unreferenced(cwd, &store)?;
+    prune_unreferenced(cwd, config, &store)?;
 
     println!(
         "Expanded {} pointer(s) ({}). Untracked {} pattern(s).",
@@ -169,13 +174,17 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
 
 /// Delete the local objects that `git lfs prune` would, with no days of
 /// recent refs, like upstream. Errors deleting a file are ignored.
-fn prune_unreferenced(cwd: &Path, store: &Store) -> Result<(), MigrateError> {
+fn prune_unreferenced(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    store: &Store,
+) -> Result<(), MigrateError> {
     let local = store.each_object().map_err(MigrateError::Io)?;
     if local.is_empty() {
         return Ok(());
     }
-    let retained =
-        crate::prune::retained_after_export(cwd).map_err(|e| MigrateError::Other(e.to_string()))?;
+    let retained = crate::prune::retained_after_export(cwd, config)
+        .map_err(|e| MigrateError::Other(e.to_string()))?;
     for (oid, _) in local {
         if !retained.contains(&oid) && oid != git_lfs_pointer::Oid::EMPTY {
             let _ = std::fs::remove_file(store.object_path(oid));
@@ -473,6 +482,7 @@ fn rewrite_tag(
 /// skips this, and its objects must already be local.
 fn download_missing(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     store: &Store,
     (include_refs, exclude_refs): (&[String], &[String]),
     (include, exclude): (&Option<PathPatterns>, &Option<PathPatterns>),
@@ -480,7 +490,9 @@ fn download_missing(
 ) -> Result<(), MigrateError> {
     use git_lfs_git::endpoint::Operation;
 
-    if git_lfs_git::endpoint::resolve_endpoint_for(cwd, remote, Operation::Download).is_err() {
+    if git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, remote, Operation::Download)
+        .is_err()
+    {
         return Ok(());
     }
     let inc: Vec<&str> = include_refs.iter().map(String::as_str).collect();
@@ -504,9 +516,14 @@ fn download_missing(
         return Ok(());
     }
 
-    let fetcher =
-        crate::fetcher::LfsFetcher::from_repo_with_remote(cwd, store, remote, Operation::Download)
-            .map_err(MigrateError::Io)?;
+    let fetcher = crate::fetcher::LfsFetcher::from_repo_with_remote(
+        cwd,
+        config,
+        store,
+        remote,
+        Operation::Download,
+    )
+    .map_err(MigrateError::Io)?;
     let report = fetcher
         .download_many(specs)
         .map_err(|e| MigrateError::Other(e.to_string()))?;

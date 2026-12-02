@@ -487,20 +487,25 @@ fn lock_from_spec(spec: ssh_lock::LockSpec) -> Lock {
 /// See [`build_lock_client_with_api`]. `runtime` runs the HTTP requests.
 pub(crate) fn build_lock_client(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     remote: Option<&str>,
     runtime: Arc<Runtime>,
 ) -> Result<LockClient, String> {
-    let remote = lock_remote(cwd, remote);
-    let api = crate::fetcher::build_api_client(cwd, remote.as_deref())?;
-    build_lock_client_with_api(cwd, remote.as_deref(), runtime, api, None)
+    let remote = lock_remote(cwd, config, remote);
+    let api = crate::fetcher::build_api_client(cwd, config, remote.as_deref())?;
+    build_lock_client_with_api(cwd, config, remote.as_deref(), runtime, api, None)
 }
 
 /// The remote whose lock API to use: `remote` if given, else the push
 /// remote, else `None` for the default remote.
-pub(crate) fn lock_remote(cwd: &Path, remote: Option<&str>) -> Option<String> {
+pub(crate) fn lock_remote(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    remote: Option<&str>,
+) -> Option<String> {
     remote
         .map(str::to_owned)
-        .or_else(|| git_lfs_git::endpoint::push_remote(cwd).ok().flatten())
+        .or_else(|| git_lfs_git::endpoint::push_remote(cwd, config))
 }
 
 /// Build a [`LockClient`] that uses `api` for HTTP.
@@ -517,6 +522,7 @@ pub(crate) fn lock_remote(cwd: &Path, remote: Option<&str>) -> Option<String> {
 /// `t-batch-transfer.sh` counts git-lfs-authenticate runs.
 pub(crate) fn build_lock_client_with_api(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     remote: Option<&str>,
     runtime: Arc<Runtime>,
     api: ApiClient,
@@ -524,6 +530,7 @@ pub(crate) fn build_lock_client_with_api(
 ) -> Result<LockClient, String> {
     let info = git_lfs_git::endpoint::resolve_endpoint_for(
         cwd,
+        config,
         remote,
         git_lfs_git::endpoint::Operation::Upload,
     )
@@ -531,10 +538,10 @@ pub(crate) fn build_lock_client_with_api(
     let Some(ssh) = info.ssh else {
         return Ok(LockClient::http(api, runtime));
     };
-    let pools = ssh_pools.unwrap_or_else(|| Arc::new(SshPools::new(cwd, ssh)));
+    let pools = ssh_pools.unwrap_or_else(|| Arc::new(SshPools::new(config, ssh)));
     // Lock requests are sent one at a time, so one connection is enough.
     let spawner: SshLockPoolSpawner = Arc::new(move |operation| pools.get(operation, 1));
-    match crate::fetcher::read_sshtransfer_for(cwd, &info.url).as_deref() {
+    match crate::fetcher::read_sshtransfer_for(config, &info.url).as_deref() {
         Some("never") => Ok(LockClient::http(api, runtime)),
         Some("always") => Ok(LockClient::ssh(spawner)),
         _ => Ok(LockClient::negotiate(spawner, api, runtime)),

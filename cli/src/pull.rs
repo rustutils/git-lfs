@@ -40,6 +40,7 @@ pub enum PullCommandError {
 /// patterns.
 pub fn pull_with_filter(
     cwd: &Path,
+    config: &git_lfs_git::Config,
     args: &[String],
     include: &[String],
     exclude: &[String],
@@ -58,10 +59,10 @@ pub fn pull_with_filter(
         exclude,
         announce_refs: false,
     };
-    let outcome = fetch::fetch(cwd, &opts)?;
+    let outcome = fetch::fetch(cwd, config, &opts)?;
     // Like upstream, the objects that did download are checked out before
     // the failures are reported.
-    checkout(cwd, include, exclude)?;
+    checkout(cwd, config, include, exclude)?;
     if !outcome.report.failed.is_empty() {
         return Err(PullCommandError::FetchFailures(outcome.endpoint));
     }
@@ -70,10 +71,15 @@ pub fn pull_with_filter(
 
 /// Replace the pointer files whose objects are in the store with their
 /// content.
-fn checkout(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), PullCommandError> {
+fn checkout(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    include: &[String],
+    exclude: &[String],
+) -> Result<(), PullCommandError> {
     // Like upstream's `newSingleCheckout`, which checks
     // `filter.lfs.clean`. The objects are already fetched.
-    if !smudge_filter_installed(cwd) {
+    if !smudge_filter_installed(config) {
         println!(
             "Skipping object checkout, Git LFS is not installed for this repository.\n\
              Consider installing it with 'git lfs install'."
@@ -87,16 +93,16 @@ fn checkout(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), Pu
 
     // Filter like fetch did, so an excluded file isn't written even if
     // its object happens to be in the store.
-    let include_set = fetch::build_pattern_set(cwd, include, "lfs.fetchinclude")?;
-    let exclude_set = fetch::build_pattern_set(cwd, exclude, "lfs.fetchexclude")?;
+    let include_set = fetch::build_pattern_set(config, include, "lfs.fetchinclude")?;
+    let exclude_set = fetch::build_pattern_set(config, exclude, "lfs.fetchexclude")?;
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd)?)
+    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
         .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(cwd) {
+    if let Some(v) = crate::shared_repo_config(config) {
         store = store.with_shared_repository(&v);
     }
     let repo_root = repo_root(cwd)?;
-    let smudge_extensions = collect_smudge_extensions(cwd);
+    let smudge_extensions = collect_smudge_extensions(config);
     // The index rather than HEAD's tree, so files outside a sparse
     // checkout are left alone.
     let pointers = scan_index_lfs(&repo_root)?;
@@ -281,11 +287,8 @@ fn is_bare_repo(cwd: &Path) -> bool {
     matches!(out, Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"true")
 }
 
-fn smudge_filter_installed(cwd: &Path) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--get", "filter.lfs.clean"])
-        .output();
-    matches!(out, Ok(o) if o.status.success() && !o.stdout.trim_ascii().is_empty())
+fn smudge_filter_installed(config: &git_lfs_git::Config) -> bool {
+    config
+        .get("filter.lfs.clean")
+        .is_some_and(|v| !v.is_empty())
 }

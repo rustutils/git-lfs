@@ -26,6 +26,7 @@ use url::Url;
 
 pub struct StorageAuth {
     cwd: PathBuf,
+    config: git_lfs_git::Config,
     /// The LFS endpoint, with any credentials in it.
     endpoint: Url,
     /// The Git remote's URL, with any credentials in it.
@@ -41,6 +42,7 @@ pub struct StorageAuth {
 impl StorageAuth {
     pub fn new(
         cwd: &Path,
+        config: &git_lfs_git::Config,
         endpoint: Url,
         remote: Option<Url>,
         helper: Arc<dyn Helper>,
@@ -48,6 +50,7 @@ impl StorageAuth {
     ) -> Self {
         Self {
             cwd: cwd.to_path_buf(),
+            config: config.clone(),
             endpoint,
             remote,
             helper,
@@ -60,8 +63,9 @@ impl StorageAuth {
     fn is_basic(&self, access_url: &str) -> bool {
         let mut cache = self.basic.lock().unwrap();
         *cache.entry(access_url.to_owned()).or_insert_with(|| {
-            git_lfs_git::lfs_url_value(&self.cwd, access_url, "access")
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("basic"))
+            self.config
+                .url_get("lfs", access_url, "access")
+                .is_some_and(|v| v.eq_ignore_ascii_case("basic"))
         })
     }
 
