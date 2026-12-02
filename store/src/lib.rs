@@ -370,12 +370,22 @@ impl Store {
                 let _ = self.create_dir_all_with_mode(parent);
             }
             // A hardlink fails across filesystems, so fall back to copying.
-            if std::fs::hard_link(&src, &dest).is_ok() || std::fs::copy(&src, &dest).is_ok() {
+            if std::fs::hard_link(&src, &dest).is_ok() || self.copy_object(&src, &dest).is_ok() {
                 let _ = self.set_file_mode(&dest);
                 return true;
             }
         }
         false
+    }
+
+    /// Copy `src` to `dest` through a temporary file, so an interrupted
+    /// copy doesn't leave part of an object under its OID.
+    fn copy_object(&self, src: &Path, dest: &Path) -> io::Result<()> {
+        self.create_dir_all_with_mode(&self.tmp_dir())?;
+        let mut tmp = NamedTempFile::new_in(self.tmp_dir())?;
+        io::copy(&mut File::open(src)?, tmp.as_file_mut())?;
+        tmp.persist(dest).map_err(|e| e.error)?;
+        Ok(())
     }
 
     /// List every object in the store, with its size on disk.
@@ -810,6 +820,21 @@ mod tests {
         // Real size is 3; ask for 4 → reference hit gets rejected.
         assert!(!shared.contains_with_size(oid, 4));
         assert!(!shared.object_path(oid).is_file());
+    }
+
+    /// The copy used when a hardlink can't be made goes through `tmp`
+    /// and leaves nothing behind there.
+    #[test]
+    fn copy_object_goes_through_tmp() {
+        let (_tmp, source, shared, oid) = shared_fixture();
+        let dest = shared.object_path(oid);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+
+        shared.copy_object(&source.object_path(oid), &dest).unwrap();
+
+        assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
+        let left: Vec<_> = std::fs::read_dir(shared.tmp_dir()).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]

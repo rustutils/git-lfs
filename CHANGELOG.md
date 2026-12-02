@@ -30,6 +30,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   replaced.
 - `git lfs locks --ref` keeps its saved results inside `.git/lfs/cache`.
   Before, a ref with `..` or an absolute path made it write a file elsewhere.
+- An object taken from a Git alternate on another filesystem is copied through
+  a temporary file, so an interrupted copy doesn't leave part of an object in
+  the store.
 
 ## [0.13.0] - 2026-12-02
 
