@@ -76,6 +76,56 @@ pub fn rewrite_for_push(cwd: &Path, url: &str) -> Result<String, Error> {
     }
 }
 
+impl crate::Config {
+    /// The `insteadOf` aliases, then the `pushInsteadOf` ones.
+    ///
+    /// Built once for this config, so the warning about an alias with
+    /// two bases prints once.
+    fn alias_maps(&self) -> &[Aliases; 2] {
+        self.aliases.get_or_init(|| {
+            ["insteadof", "pushinsteadof"].map(|suffix| {
+                let entries: Vec<InsteadOf> = self
+                    .entries()
+                    .filter_map(|(key, value)| {
+                        let base = key.strip_prefix("url.")?.strip_suffix(suffix)?;
+                        Some(InsteadOf {
+                            base: base.strip_suffix('.')?.to_owned(),
+                            alias: value.to_owned(),
+                        })
+                    })
+                    .collect();
+                build_aliases(&entries)
+            })
+        })
+    }
+
+    /// The `url.<base>.insteadOf` aliases.
+    pub fn aliases(&self) -> &Aliases {
+        &self.alias_maps()[0]
+    }
+
+    /// The `url.<base>.pushInsteadOf` aliases.
+    ///
+    /// When none matches a push URL, [`aliases`](Self::aliases) apply,
+    /// as in git.
+    pub fn push_aliases(&self) -> &Aliases {
+        &self.alias_maps()[1]
+    }
+
+    /// Rewrite `url` with the `insteadOf` aliases.
+    pub fn rewrite_url(&self, url: &str) -> String {
+        apply(self.aliases(), url)
+    }
+
+    /// Rewrite a push `url`, as git does.
+    ///
+    /// The `pushInsteadOf` aliases are tried first. If none matches, the
+    /// `insteadOf` aliases are used.
+    pub fn rewrite_push_url(&self, url: &str) -> String {
+        try_apply(self.push_aliases(), url).unwrap_or_else(|| self.rewrite_url(url))
+    }
+}
+
 /// Rewrite `url` with an alias map you already hold.
 ///
 /// The longest alias that prefixes `url` is replaced with its base. With
@@ -197,6 +247,58 @@ fn push_aliases_cache() -> &'static Mutex<HashMap<PathBuf, Aliases>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The snapshot rewrites as the lookups that run `git config` do.
+    #[test]
+    fn snapshot_rewrites_like_the_live_lookups() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let status = Command::new("git")
+            .args(["init", "--quiet"])
+            .arg(tmp.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write(
+            tmp.path().join(".git/config"),
+            "[url \"https://github.com/\"]\n\tinsteadOf = gh:\n\tinsteadOf = hub:\n\
+             [url \"https://github.com/org/\"]\n\tinsteadOf = gh:org/\n\
+             [url \"ssh://git@github.com/\"]\n\tpushInsteadOf = gh:\n\
+             [url \"https://dotted.example.com/a.b/\"]\n\tinsteadOf = dot:\n",
+        )
+        .unwrap();
+        let config = crate::Config::load(tmp.path()).unwrap();
+        for url in [
+            "gh:org/repo",
+            "gh:other/repo",
+            "hub:x",
+            "dot:y",
+            "https://plain/x",
+        ] {
+            assert_eq!(
+                config.rewrite_url(url),
+                rewrite(tmp.path(), url).unwrap(),
+                "{url}"
+            );
+            assert_eq!(
+                config.rewrite_push_url(url),
+                rewrite_for_push(tmp.path(), url).unwrap(),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            config.rewrite_url("gh:org/repo"),
+            "https://github.com/org/repo"
+        );
+        assert_eq!(
+            config.rewrite_push_url("gh:org/repo"),
+            "ssh://git@github.com/org/repo"
+        );
+        assert_eq!(config.rewrite_push_url("hub:x"), "https://github.com/x");
+        assert_eq!(
+            config.rewrite_url("dot:y"),
+            "https://dotted.example.com/a.b/y"
+        );
+    }
 
     #[test]
     fn apply_returns_input_when_no_alias_matches() {

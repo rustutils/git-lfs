@@ -330,6 +330,9 @@ pub struct Config {
     lfsconfig: ConfigList,
     /// The keys of `.lfsconfig` that were left out, sorted.
     ignored: Vec<String>,
+    /// The `insteadOf` and `pushInsteadOf` aliases, built when first
+    /// asked for.
+    pub(crate) aliases: OnceLock<[crate::aliases::Aliases; 2]>,
 }
 
 impl Config {
@@ -387,6 +390,7 @@ impl Config {
             git: git.into_iter().map(fold).collect(),
             lfsconfig,
             ignored,
+            aliases: OnceLock::new(),
         }
     }
 
