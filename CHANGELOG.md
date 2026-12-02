@@ -155,6 +155,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   when given arguments after the remote. Before, they printed that the
   arguments were ignored and went on. Other mistakes on the `git lfs push`
   command line, such as a remote that doesn't exist, now exit 2 as well.
+- `git lfs status --porcelain --json` prints the porcelain format. Before, it
+  printed JSON.
 
 ## [0.13.0] - 2026-12-02
 

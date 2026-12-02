@@ -1073,10 +1073,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return Ok(code as u8);
         }
         Command::Status(StatusArgs { porcelain, json }) => {
-            let format = if json {
-                status::Format::Json
-            } else if porcelain {
+            // With both, porcelain wins, as in upstream.
+            let format = if porcelain {
                 status::Format::Porcelain
+            } else if json {
+                status::Format::Json
             } else {
                 status::Format::Default
             };

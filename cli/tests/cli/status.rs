@@ -102,6 +102,9 @@ fn status_porcelain() {
     let repo = changes_setup(&t, "repo-2", "\n");
     let run = repo.lfs(["status", "--porcelain"]).ok();
     assert_output(&run, " M file1.dat\nA  file3.dat\nA  file2.dat");
+    // Beyond the shell test: with both, `--porcelain` wins.
+    let run = repo.lfs(["status", "--json", "--porcelain"]).ok();
+    assert_output(&run, " M file1.dat\nA  file3.dat\nA  file2.dat");
 }
 
 #[test]
