@@ -241,11 +241,18 @@ impl Client {
     /// Returns the base URL for the call (the `href` override or the
     /// endpoint) and the headers to add. Without a resolver, returns the
     /// endpoint and no headers.
-    pub(crate) fn resolve_ssh(&self, operation: SshOperation) -> Result<(Url, SshAuth), ApiError> {
-        let Some(resolver) = self.ssh_resolver.as_ref() else {
+    ///
+    /// The resolver may run `ssh`, so it's called on a blocking thread.
+    pub(crate) async fn resolve_ssh(
+        &self,
+        operation: SshOperation,
+    ) -> Result<(Url, SshAuth), ApiError> {
+        let Some(resolver) = self.ssh_resolver.clone() else {
             return Ok((self.endpoint.clone(), SshAuth::default()));
         };
-        let auth = resolver.resolve(operation)?;
+        let auth = tokio::task::spawn_blocking(move || resolver.resolve(operation))
+            .await
+            .map_err(|e| ApiError::Decode(format!("ssh resolver: {e}")))??;
         let base = if auth.href.is_empty() {
             self.endpoint.clone()
         } else {
@@ -364,7 +371,7 @@ impl Client {
         B: Serialize + ?Sized,
         R: DeserializeOwned,
     {
-        let (base, ssh) = self.resolve_ssh(op)?;
+        let (base, ssh) = self.resolve_ssh(op).await?;
         let url = Self::join(&base, path)?;
         let body_bytes = serde_json::to_vec(body)
             .map_err(|e| ApiError::Decode(format!("serializing request body: {e}")))?;
@@ -414,7 +421,7 @@ impl Client {
         Q: Serialize + ?Sized,
         R: DeserializeOwned,
     {
-        let (base, ssh) = self.resolve_ssh(op)?;
+        let (base, ssh) = self.resolve_ssh(op).await?;
         let url = Self::join(&base, path)?;
         // Serialize once, so retries don't run the serializer again.
         let qs = serde_urlencoded::to_string(query)

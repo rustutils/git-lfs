@@ -1020,3 +1020,43 @@ async fn ssh_authorization_is_the_only_credential_sent() {
     assert_eq!(values, ["Bearer ssh-token"]);
     assert_eq!(helper.approve_count() + helper.reject_count(), 0);
 }
+
+/// A resolver that takes a while, like one that runs `ssh`.
+struct SlowResolver;
+
+impl git_lfs_api::SshResolver for SlowResolver {
+    fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        Ok(git_lfs_api::SshAuth::default())
+    }
+}
+
+/// The SSH resolver runs off the runtime's thread, so other tasks go on
+/// while it works. This runtime has the one thread, like the CLI's.
+#[tokio::test]
+async fn ssh_resolver_does_not_block_other_tasks() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "objects": [] })))
+        .mount(&server)
+        .await;
+    let endpoint = Url::parse(&server.uri()).unwrap();
+    let client = Client::new(endpoint, Auth::None).with_ssh_resolver(Arc::new(SlowResolver));
+
+    let ticks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counter = ticks.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+
+    let req = BatchRequest::new(Operation::Download, Vec::new());
+    client.batch(&req).await.unwrap();
+    ticker.abort();
+
+    let ticks = ticks.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(ticks >= 10, "{ticks} ticks in about 300 ms");
+}

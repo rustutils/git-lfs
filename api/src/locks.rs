@@ -184,6 +184,7 @@ impl Client {
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
         let (base, ssh) = self
             .resolve_ssh(crate::ssh::SshOperation::Upload)
+            .await
             .map_err(CreateLockError::Api)?;
         let url = Client::join(&base, "locks").map_err(CreateLockError::Api)?;
         // Serialize once, since the auth retry loop may build the request
@@ -264,7 +265,7 @@ impl Client {
         let encoded = url_path_segment(id);
         let path = format!("locks/{encoded}/unlock");
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
-        let (base, ssh) = self.resolve_ssh(crate::ssh::SshOperation::Upload)?;
+        let (base, ssh) = self.resolve_ssh(crate::ssh::SshOperation::Upload).await?;
         let url = Client::join(&base, &path)?;
         let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Decode(e.to_string()))?;
         let resp = self

@@ -80,6 +80,18 @@ impl SshBackend {
         }
     }
 
+    /// [`dispatch`](Self::dispatch) for async code.
+    ///
+    /// The first call for a direction starts `ssh`, so it runs on a
+    /// blocking thread and doesn't hold up the runtime's.
+    pub async fn dispatch_async(self: &Arc<Self>, op: Operation) -> Transport {
+        let backend = self.clone();
+        match tokio::task::spawn_blocking(move || backend.dispatch(op)).await {
+            Ok(transport) => transport,
+            Err(e) => Transport::NoFallback(ConnectionError::Failed(e.to_string())),
+        }
+    }
+
     /// Pick the transport for `op`, spawning its pool on first use.
     ///
     /// The choice is cached for later calls. The direction's lock is held

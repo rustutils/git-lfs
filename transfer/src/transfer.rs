@@ -145,7 +145,7 @@ impl Transfer {
         }
         match &self.backend {
             Backend::Http { api, .. } => self.batch_with_retry(api, &req).await,
-            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch(op) {
+            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(op).await {
                 Transport::Pool(pool) => ssh::batch(pool, &req).await,
                 Transport::Http(http) => self.batch_with_retry(&http.api, &req).await,
                 Transport::NoFallback(e) => {
@@ -349,7 +349,7 @@ impl Transfer {
             Backend::Http { api, .. } => self.batch_with_retry(api, &req).await?,
             // SSH batch requests aren't retried: a failure there means
             // the SSH session itself is broken.
-            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch(dir.into()) {
+            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(dir.into()).await {
                 Transport::Pool(pool) => {
                     adapter = "ssh";
                     ssh::batch(pool, &req).await?
@@ -650,7 +650,7 @@ async fn process_object(
         });
     }
 
-    let transport = resolve_transport(backend, dir);
+    let transport = resolve_transport(backend, dir).await;
     let action_auth = action_auth(config, &obj);
 
     if let Some(workers) = custom {
@@ -842,13 +842,13 @@ fn action_auth<'a>(
 }
 
 /// Pick the transport for `dir`.
-fn resolve_transport(backend: &Backend, dir: Dir) -> Transport {
+async fn resolve_transport(backend: &Backend, dir: Dir) -> Transport {
     match backend {
         Backend::Http { api, http } => Transport::Http(HttpTransport {
             api: api.clone(),
             http: http.clone(),
         }),
-        Backend::Ssh(ssh_backend) => ssh_backend.dispatch(dir.into()),
+        Backend::Ssh(ssh_backend) => ssh_backend.dispatch_async(dir.into()).await,
     }
 }
 
