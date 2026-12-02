@@ -33,6 +33,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An object taken from a Git alternate on another filesystem is copied through
   a temporary file, so an interrupted copy doesn't leave part of an object in
   the store.
+- `git lfs checkout` leaves a pointer file alone when its object isn't local,
+  like upstream. Before, it rewrote the file without its extension lines, and
+  stopped with `Permission denied` when the file was read-only.
 
 ## [0.13.0] - 2026-12-02
 

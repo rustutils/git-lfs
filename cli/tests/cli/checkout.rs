@@ -713,3 +713,56 @@ fn checkout_pointer_extension_with_conflict() {
     assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "Abc");
     assert_smudged(&log);
 }
+
+/// A repository with `a.dat` committed as a pointer with an extension
+/// line, whose object isn't local. Returns the pointer text too.
+fn pointer_without_object<'a>(t: &'a Test, dir: &str) -> (Repo<'a>, String) {
+    let repo = t.init(dir);
+    repo.lfs(["track", "*.dat"]).ok();
+    let id = oid("not local");
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\n\
+         ext-0-foo sha256:{id}\n\
+         oid sha256:{id}\n\
+         size 9\n"
+    );
+    repo.write("a.dat", &pointer);
+    repo.git(["add", ".gitattributes", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a pointer"]).ok();
+    assert_eq!(repo.blob("HEAD", "a.dat").as_deref(), Some(&pointer[..]));
+    (repo, pointer)
+}
+
+/// Not from the shell suite. A pointer file whose object isn't local is
+/// left as it is, extension lines included.
+#[test]
+fn checkout_leaves_a_pointer_whose_object_is_not_local() {
+    let t = Test::new();
+    let (repo, pointer) = pointer_without_object(&t, "checkout-pointer-kept");
+
+    repo.lfs(["checkout"])
+        .ok()
+        .has(r#"Skipped checkout for "a.dat", content not local."#);
+    assert_eq!(repo.read("a.dat"), pointer);
+}
+
+/// Not from the shell suite. The same for a read-only pointer file, which
+/// doesn't stop the checkout.
+#[cfg(unix)]
+#[test]
+fn checkout_leaves_a_read_only_pointer_whose_object_is_not_local() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let (repo, pointer) = pointer_without_object(&t, "checkout-pointer-read-only");
+    let path = repo.path().join("a.dat");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+
+    repo.lfs(["checkout"])
+        .ok()
+        .has(r#"Skipped checkout for "a.dat", content not local."#);
+    assert_eq!(repo.read("a.dat"), pointer);
+    repo.refute_writeable("a.dat");
+}

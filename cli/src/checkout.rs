@@ -202,10 +202,18 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), CheckoutError> {
             continue;
         }
 
+        let pointer = Pointer {
+            oid: p.oid,
+            size: p.size,
+            extensions: p.extensions.clone(),
+            canonical: true,
+        };
         if !store.contains_with_size(p.oid, p.size) {
-            // Like upstream, write the pointer text instead.
-            let pointer = Pointer::new(p.oid, p.size).encode();
-            std::fs::write(&dst, pointer)?;
+            // Like upstream, write the pointer text instead. A file that
+            // is there already holds this pointer, so it's left alone.
+            if preserved_perms.is_none() {
+                std::fs::write(&dst, pointer.encode())?;
+            }
             eprintln!(
                 "Skipped checkout for {rel_str:?}, content not local. Use fetch to download."
             );
@@ -227,12 +235,6 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), CheckoutError> {
                 continue;
             }
             Err(e) => return Err(e.into()),
-        };
-        let pointer = Pointer {
-            oid: p.oid,
-            size: p.size,
-            extensions: p.extensions.clone(),
-            canonical: true,
         };
         smudge_object_to(
             &store,
