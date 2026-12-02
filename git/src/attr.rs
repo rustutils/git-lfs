@@ -30,6 +30,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::Config;
 use bstr::ByteSlice;
 use gix_attributes::{
     Search, StateRef,
@@ -394,12 +395,12 @@ enum FilterEffect {
 /// macro declared in one file applies to the files read after it.
 ///
 /// This only tokenizes lines. It does not match patterns against paths.
-pub fn list_lfs_patterns(repo_root: &Path) -> io::Result<PatternListing> {
+pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<PatternListing> {
     let mut listing = PatternListing::default();
     let mut macros = MacroState::default();
 
     // The global file comes first, as in upstream's listing.
-    if let Some((path, bytes)) = read_global_attributes(repo_root)
+    if let Some((path, bytes)) = read_global_attributes(config)
         && patterns_parse(&bytes, &path)
     {
         scan_attr_lines(&bytes, &path, &mut listing, &mut macros, true);
@@ -442,16 +443,16 @@ pub fn list_lfs_patterns(repo_root: &Path) -> io::Result<PatternListing> {
 /// Read the user's global attributes file, returning its display path and
 /// contents.
 ///
-/// Tries `core.attributesfile` from the effective config, then
+/// Tries `core.attributesfile`, then
 /// `$XDG_CONFIG_HOME/git/attributes`, or `$HOME/.config/git/attributes`
 /// when `XDG_CONFIG_HOME` is unset or empty. Unlike Git, a configured
 /// `core.attributesfile` that can't be read falls through to the XDG
 /// path.
-fn read_global_attributes(repo_root: &Path) -> Option<(String, Vec<u8>)> {
-    if let Ok(Some(path)) = crate::config::get_effective(repo_root, "core.attributesfile") {
-        let expanded = crate::path::expand_tilde(&path);
+fn read_global_attributes(config: &Config) -> Option<(String, Vec<u8>)> {
+    if let Some(path) = config.get("core.attributesfile") {
+        let expanded = crate::path::expand_tilde(path);
         if let Ok(bytes) = fs::read(&expanded) {
-            return Some((path, bytes));
+            return Some((path.to_owned(), bytes));
         }
     }
     let xdg = std::env::var_os("XDG_CONFIG_HOME")
@@ -808,7 +809,7 @@ mod tests {
         )
         .unwrap();
 
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         let tracked: Vec<(&str, &str)> = listing
             .tracked()
             .map(|p| (p.pattern.as_str(), p.source.as_str()))
@@ -847,7 +848,7 @@ mod tests {
              *.bin filter=lfs -text\n",
         )
         .unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         let tracked: Vec<&PatternEntry> = listing.tracked().collect();
         assert_eq!(tracked.len(), 1);
         assert_eq!(tracked[0].pattern, "*.bin");
@@ -862,7 +863,7 @@ mod tests {
              *.bin filter=lfs diff=lfs merge=lfs\n",
         )
         .unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         assert_eq!(listing.patterns.len(), 2);
         assert_eq!(listing.patterns[0].pattern, "*.psd");
         assert!(listing.patterns[0].lockable);
@@ -883,7 +884,7 @@ mod tests {
              *.dat lfs\n",
         )
         .unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         let tracked: Vec<&str> = listing.tracked().map(|p| p.pattern.as_str()).collect();
         assert_eq!(tracked, vec!["*.dat"]);
     }
@@ -902,7 +903,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(tmp.path().join(".gitattributes"), "*.dat lfs\n").unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         let tracked: Vec<&str> = listing.tracked().map(|p| p.pattern.as_str()).collect();
         assert_eq!(tracked, vec!["*.dat"]);
     }
@@ -921,7 +922,7 @@ mod tests {
              other.dat !lfs\n",
         )
         .unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         let tracked: Vec<&str> = listing.tracked().map(|p| p.pattern.as_str()).collect();
         let excluded: Vec<&str> = listing.excluded().map(|p| p.pattern.as_str()).collect();
         assert_eq!(tracked, vec!["**/*.dat"]);
@@ -937,7 +938,7 @@ mod tests {
              a.dat !filter\n",
         )
         .unwrap();
-        let listing = list_lfs_patterns(tmp.path()).unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
         assert_eq!(listing.patterns.len(), 2);
         assert!(listing.patterns[0].tracked);
         assert_eq!(listing.patterns[1].pattern, "a.dat");

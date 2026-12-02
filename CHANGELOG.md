@@ -15,8 +15,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   some client names through. The environment variable wins. Git's own
   `http.userAgent` doesn't apply to Git LFS.
 
+### Changed
+
+- Commands start far fewer Git processes, because Git's config is read once
+  per command and no longer once per setting. A `git lfs push` that started
+  about 150 now starts about 20.
+
 ### Fixed
 
+- `git lfs ext` and `git lfs env` no longer list an extension that
+  `.lfsconfig` names only by its `clean` or `smudge` command, which is
+  ignored there.
 - A `.lfsconfig` with a syntax error no longer hides Git's own config. Every
   command reports it with ``Error reading `git config`:`` and goes on with the
   settings from Git's config. Before, some commands failed and others carried

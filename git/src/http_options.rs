@@ -1,9 +1,9 @@
 //! Read git's `http.<key>` and `http.<url>.<key>` settings.
 //!
 //! [`HttpOptions`] holds the TLS settings and `http.cookieFile` for one URL,
-//! and [`HttpConfig`] reads them once to look up for many URLs.
-//! [`ExtraHeaders`] gives the `http.extraHeader` values for a URL, and
-//! [`lfs_url_bool`] reads URL-scoped `lfs.<url>.<key>` booleans.
+//! and [`HttpConfig`] looks them up for many URLs. [`ExtraHeaders`] gives
+//! the `http.extraHeader` values for a URL, and [`Config::url_get`] reads
+//! other URL-scoped settings, such as `lfs.<url>.access`.
 //!
 //! A URL-scoped key applies when its URL equals the request URL or is a
 //! prefix of it ending at a `/`, compared without case. The longest match
@@ -13,10 +13,7 @@
 //! Other TLS settings, such as `http.sslCertPasswordProtected`, are not
 //! read.
 
-use std::path::Path;
-use std::process::Command;
-
-use crate::{Config, Error};
+use crate::Config;
 
 /// HTTP settings that apply to one URL.
 ///
@@ -45,17 +42,6 @@ pub struct HttpOptions {
     /// `http.cookieFile`: path to a Netscape-format cookie file to send
     /// cookies from, such as a load balancer's session cookie.
     pub cookie_file: Option<String>,
-}
-
-impl HttpOptions {
-    /// Read the settings for `url`.
-    ///
-    /// Each setting comes from the best matching `http.<url>.<key>`, or
-    /// from `http.<key>` when none matches. To look up several URLs, use
-    /// [`HttpConfig`], which reads the config once.
-    pub fn for_url(cwd: &Path, url: &str) -> Result<Self, Error> {
-        Ok(HttpConfig::load(cwd)?.options_for(url))
-    }
 }
 
 /// The `http.*` TLS and cookie settings, read once, to look up per URL.
@@ -134,21 +120,6 @@ impl HttpConfig {
         }
     }
 
-    /// Read the settings from git's merged config, and
-    /// `GIT_SSL_NO_VERIFY` from the environment.
-    pub fn load(cwd: &Path) -> Result<Self, Error> {
-        let scoped = read_scoped_entries(cwd)?;
-        let global = KEYS
-            .iter()
-            .map(|key| (*key, get_global(cwd, &format!("http.{key}")).ok().flatten()))
-            .collect();
-        Ok(Self {
-            scoped,
-            global,
-            no_verify: crate::config::env_bool("GIT_SSL_NO_VERIFY", false),
-        })
-    }
-
     /// The settings for a request to `url`.
     pub fn options_for(&self, url: &str) -> HttpOptions {
         let mut matching: Vec<&(String, String, String)> = self
@@ -198,102 +169,9 @@ fn expand(path: String) -> String {
         .into_owned()
 }
 
-/// URL-scoped entries that match one URL, as `(url, key, value)`, longest
-/// URL first.
-struct Scoped(Vec<(String, String, String)>);
-
-impl Scoped {
-    /// The value of `key` from the longest matching URL.
-    fn lookup(&self, key: &str) -> Option<String> {
-        let key = key.to_ascii_lowercase();
-        self.0
-            .iter()
-            .find(|(_, k, _)| k.to_ascii_lowercase() == key)
-            .map(|(_, _, v)| v.clone())
-    }
-}
-
-/// Read every `http.<url>.<key>` entry as `(url, key, value)`.
-fn read_scoped_entries(cwd: &Path) -> Result<Vec<(String, String, String)>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "config",
-            "--includes",
-            "--null",
-            "--get-regexp",
-            r"^http\..+\..+$",
-        ])
-        .output()?;
-    if !out.status.success() {
-        // Exit 1 means nothing matched. Other failures are treated the
-        // same.
-        return Ok(Vec::new());
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let mut entries: Vec<(String, String, String)> = Vec::new();
-    for record in raw.split('\0').filter(|s| !s.is_empty()) {
-        // With `--null`, each record is the key, a newline, then the
-        // value.
-        let (key_full, value) = match record.split_once('\n') {
-            Some((k, v)) => (k, v),
-            None => (record, ""),
-        };
-        // `http.<url>.<subkey>`, where the URL may contain dots.
-        let parts: Vec<&str> = key_full.splitn(2, '.').collect();
-        if parts.len() != 2 || parts[0] != "http" {
-            continue;
-        }
-        let rest = parts[1];
-        let last_dot = rest.rfind('.').unwrap_or(rest.len());
-        if last_dot == rest.len() {
-            continue;
-        }
-        let prefix = &rest[..last_dot];
-        let subkey = &rest[last_dot + 1..];
-        entries.push((prefix.to_owned(), subkey.to_owned(), value.to_owned()));
-    }
-    Ok(entries)
-}
-
-/// Read `key` from git's merged config.
-///
-/// Returns `Ok(None)` if the key is unset or the config can't be read.
-fn get_global(cwd: &Path, key: &str) -> Result<Option<String>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", "--get", key])
-        .output()?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        Some(1) | Some(128) | Some(129) => Ok(None),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
-    }
-}
-
-/// Read every value of `key` from git's merged config, in config order.
-fn get_all_global(cwd: &Path, key: &str) -> Vec<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", "--get-all", key])
-        .output();
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// `http.extraHeader` settings, looked up per request URL.
 ///
-/// [`ExtraHeaders::load`] reads the config once. Upstream applies these to
+/// Upstream applies these to
 /// every request, including those to storage hosts in action URLs, so look
 /// them up for each request's own URL.
 #[derive(Debug, Clone, Default)]
@@ -321,18 +199,6 @@ impl ExtraHeaders {
                 .map(str::to_owned)
                 .collect(),
         }
-    }
-
-    /// Read the `http.extraHeader` and `http.<url>.extraHeader` values.
-    pub fn load(cwd: &Path) -> Self {
-        let scoped = read_scoped_entries(cwd)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, subkey, _)| subkey.eq_ignore_ascii_case("extraheader"))
-            .map(|(prefix, _, value)| (prefix, value))
-            .collect();
-        let global = get_all_global(cwd, "http.extraHeader");
-        Self { scoped, global }
     }
 
     /// The headers for a request to `url`, as `(name, value)` pairs.
@@ -378,105 +244,6 @@ fn parse_header_line(s: &str) -> Option<(String, String)> {
         return None;
     }
     Some((name.to_owned(), value.trim().to_owned()))
-}
-
-/// Read the boolean `lfs.<url>.<subkey>` that best matches `url`.
-///
-/// Falls back to `lfs.<subkey>`, then to `default` when neither is set.
-/// URLs match as in [`HttpOptions::for_url`]. A set value other than
-/// `true`, `1`, `yes` or `on` reads as false.
-pub fn lfs_url_bool(cwd: &Path, url: &str, subkey: &str, default: bool) -> bool {
-    let scoped = lfs_scoped_keys(cwd, url).unwrap_or(Scoped(Vec::new()));
-    let value = scoped
-        .lookup(subkey)
-        .or_else(|| get_global(cwd, &format!("lfs.{subkey}")).ok().flatten());
-    crate::config::parse_bool(value.as_deref(), default)
-}
-
-/// Read the string `lfs.<url>.<subkey>` that best matches `url`.
-///
-/// Falls back to `lfs.<subkey>`. URLs match as in [`HttpOptions::for_url`].
-pub fn lfs_url_value(cwd: &Path, url: &str, subkey: &str) -> Option<String> {
-    url_value(cwd, "lfs", url, subkey)
-}
-
-/// Read the string `<section>.<url>.<subkey>` that best matches `url`,
-/// such as `lfs.transfer.<url>.httpDownloadEncoding`.
-///
-/// Falls back to `<section>.<subkey>`. URLs match as in
-/// [`HttpOptions::for_url`].
-pub fn url_value(cwd: &Path, section: &str, url: &str, subkey: &str) -> Option<String> {
-    let scoped = scoped_keys_in(cwd, section, url).unwrap_or(Scoped(Vec::new()));
-    if let Some(v) = scoped.lookup(subkey) {
-        return Some(v);
-    }
-    get_global(cwd, &format!("{section}.{subkey}"))
-        .ok()
-        .flatten()
-}
-
-/// Read the `lfs.<url>.<key>` entries that match `url`, like
-/// [`scoped_keys`] does for `http.*`.
-fn lfs_scoped_keys(cwd: &Path, url: &str) -> Result<Scoped, Error> {
-    scoped_keys_in(cwd, "lfs", url)
-}
-
-/// Read the `<section>.<url>.<key>` entries that match `url`. `section`
-/// may itself have a dot, as `lfs.transfer` does.
-///
-/// The entries `.lfsconfig` may set, such as `lfs.<url>.access`, are read
-/// too. For the same URL, git's config wins.
-fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "config",
-            "--includes",
-            "--null",
-            "--get-regexp",
-            &format!(r"^{}\..+\..+$", section.replace('.', r"\.")),
-        ])
-        .output()?;
-    // Exit 1 means nothing matched. Other failures are treated the same.
-    let raw = if out.status.success() {
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    } else {
-        String::new()
-    };
-    let from_git = raw.split('\0').filter(|s| !s.is_empty()).map(|record| {
-        record
-            .split_once('\n')
-            .map_or((record.to_owned(), String::new()), |(k, v)| {
-                (k.to_owned(), v.to_owned())
-            })
-    });
-    let mut entries: Vec<(String, String, String)> = Vec::new();
-    // `.lfsconfig` first, so that git's config is the later of the two.
-    for (key_full, value) in crate::config::lfsconfig_entries(cwd)
-        .into_iter()
-        .chain(from_git)
-    {
-        let Some(rest) = key_full
-            .strip_prefix(section)
-            .and_then(|r| r.strip_prefix('.'))
-        else {
-            continue;
-        };
-        let Some(last_dot) = rest.rfind('.') else {
-            continue;
-        };
-        let prefix = &rest[..last_dot];
-        let subkey = &rest[last_dot + 1..];
-        if url_matches(prefix, url) {
-            entries.push((prefix.to_owned(), subkey.to_owned(), value));
-        }
-    }
-    // Latest first, so a key set twice for a URL gives its last value, as
-    // in Git. The sort keeps this order.
-    entries.reverse();
-    entries.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
-    Ok(Scoped(entries))
 }
 
 /// Whether the URL from a scoped key applies to the request `url`.
@@ -548,104 +315,81 @@ fn parse_ssl_verify(s: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tempfile::TempDir;
 
-    /// A new repository with `git config <key> <value>` set.
-    fn repo_with(key: &str, value: &str) -> TempDir {
-        let tmp = TempDir::new().unwrap();
-        let git = |args: &[&str]| {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(tmp.path())
-                .args(args)
-                .status()
-                .unwrap();
-            assert!(status.success());
-        };
-        git(&["init", "--quiet"]);
-        git(&["config", key, value]);
-        tmp
+    /// A config with these entries, as git lists them.
+    fn config(entries: &[(&str, &str)]) -> Config {
+        Config::from_entries(pairs(entries), [])
     }
 
-    /// The snapshot answers as the lookups that run `git config` do.
     #[test]
-    fn snapshot_matches_the_live_url_lookups() {
-        let tmp = repo_with("lfs.contenttype", "false");
-        std::fs::write(
-            tmp.path().join(".git/config"),
-            "[lfs]\n\tcontenttype = false\n\tlocksverify = true\n\
-             [lfs \"https://host\"]\n\taccess = basic\n\tlocksverify = false\n\
-             [lfs \"https://host/repo\"]\n\taccess = none\n\taccess = ntlm\n\
-             [lfs \"https://host/repo.git/info/lfs\"]\n\tcontentType = true\n\
-             [lfs \"transfer\"]\n\thttpDownloadEncoding = gzip\n\
-             [lfs \"transfer.https://host/repo\"]\n\thttpDownloadEncoding = identity\n\
-             [http]\n\tsslVerify = false\n\tcookieFile = ~/cookies\n\
-             \textraHeader = X-All: one\n\textraHeader = X-All: two\n\
-             [http \"https://host\"]\n\tsslVerify = true\n\tsslCAInfo = /ca\n\
-             \textraHeader = X-Host: a\n\
-             [http \"https://host/repo\"]\n\tsslCert = /cert\n\tsslKey = /key\n\
-             \textraHeader = X-Repo: b\n\textraHeader = X-Repo: c\n",
-        )
-        .unwrap();
-        std::fs::write(
-            tmp.path().join(".lfsconfig"),
-            "[lfs \"https://other\"]\n\taccess = basic\n\
-             [lfs \"https://host/repo\"]\n\taccess = basic\n",
-        )
-        .unwrap();
-        let cwd = tmp.path();
-        let config = Config::load(cwd).unwrap();
-        let old_http = HttpConfig::load(cwd).unwrap();
-        let new_http = HttpConfig::from_config(&config);
-        let old_headers = ExtraHeaders::load(cwd);
-        let new_headers = ExtraHeaders::from_config(&config);
+    fn url_settings_come_from_the_longest_matching_url() {
+        let config = Config::from_entries(
+            pairs(&[
+                ("lfs.contenttype", "false"),
+                ("lfs.locksverify", "true"),
+                ("lfs.https://host.access", "basic"),
+                ("lfs.https://host.locksverify", "false"),
+                ("lfs.https://host/repo.access", "none"),
+                ("lfs.https://host/repo.access", "ntlm"),
+                ("lfs.https://host/repo.git/info/lfs.contentType", "true"),
+                ("lfs.transfer.httpDownloadEncoding", "gzip"),
+                (
+                    "lfs.transfer.https://host/repo.httpDownloadEncoding",
+                    "identity",
+                ),
+                ("http.sslVerify", "false"),
+                ("http.extraHeader", "X-All: one"),
+                ("http.extraHeader", "X-All: two"),
+                ("http.https://host.sslVerify", "true"),
+                ("http.https://host.sslCAInfo", "/ca"),
+                ("http.https://host.extraHeader", "X-Host: a"),
+                ("http.https://host/repo.sslCert", "/cert"),
+                ("http.https://host/repo.extraHeader", "X-Repo: b"),
+                ("http.https://host/repo.extraHeader", "X-Repo: c"),
+            ]),
+            // `.lfsconfig` may set the access of a URL. Git's config wins
+            // for the same one.
+            pairs(&[
+                ("lfs.https://other.access", "basic"),
+                ("lfs.https://host/repo.access", "basic"),
+            ]),
+        );
+        let http = HttpConfig::from_config(&config);
+        let headers = ExtraHeaders::from_config(&config);
+        let encoding = |url| config.url_get("lfs.transfer", url, "httpdownloadencoding");
 
-        for url in [
-            "https://host/repo.git/info/lfs",
-            "https://host/repo.git/info/lfs/objects/batch",
-            "https://host/elsewhere",
-            "https://user:pass@host/repo/x",
-            "https://other/x",
-            "https://unknown/x",
-        ] {
-            for key in ["access", "locksverify", "contenttype", "unset"] {
-                assert_eq!(
-                    config.url_get("lfs", url, key).map(str::to_owned),
-                    lfs_url_value(cwd, url, key),
-                    "{url} {key}"
-                );
-                assert_eq!(
-                    config.url_bool("lfs", url, key, true),
-                    lfs_url_bool(cwd, url, key, true),
-                    "{url} {key}"
-                );
-            }
-            assert_eq!(
-                config
-                    .url_get("lfs.transfer", url, "httpdownloadencoding")
-                    .map(str::to_owned),
-                url_value(cwd, "lfs.transfer", url, "httpdownloadencoding"),
-                "{url}"
-            );
-            assert_eq!(
-                new_http.options_for(url),
-                old_http.options_for(url),
-                "{url}"
-            );
-            assert_eq!(new_headers.for_url(url), old_headers.for_url(url), "{url}");
-        }
-        // Not only equal, but what the settings say.
         let repo = "https://host/repo.git/info/lfs";
         assert_eq!(config.url_get("lfs", repo, "access"), Some("ntlm"));
-        assert_eq!(
-            config.url_get("lfs", "https://other/x", "access"),
-            Some("basic")
-        );
+        assert!(!config.url_bool("lfs", repo, "locksverify", true));
         assert!(config.url_bool("lfs", repo, "contenttype", false));
+        assert_eq!(encoding(repo), Some("identity"));
+        assert_eq!(http.options_for(repo).ssl_verify, Some(true));
+        assert_eq!(http.options_for(repo).ssl_ca_info.as_deref(), Some("/ca"));
+        assert_eq!(http.options_for(repo).ssl_cert.as_deref(), Some("/cert"));
         assert_eq!(
-            new_http.options_for(repo).ssl_cert.as_deref(),
-            Some("/cert")
+            headers.for_url(repo),
+            pairs(&[("X-Repo", "b"), ("X-Repo", "c")])
         );
+
+        let host = "https://host/elsewhere";
+        assert_eq!(config.url_get("lfs", host, "access"), Some("basic"));
+        assert!(!config.url_bool("lfs", host, "contenttype", true));
+        assert_eq!(encoding(host), Some("gzip"));
+        assert_eq!(http.options_for(host).ssl_cert, None);
+        assert_eq!(headers.for_url(host), pairs(&[("X-Host", "a")]));
+
+        let other = "https://other/x";
+        assert_eq!(config.url_get("lfs", other, "access"), Some("basic"));
+        assert!(config.url_bool("lfs", other, "locksverify", false));
+        assert_eq!(http.options_for(other).ssl_verify, Some(false));
+        assert_eq!(
+            headers.for_url(other),
+            pairs(&[("X-All", "one"), ("X-All", "two")])
+        );
+
+        let with_user = "https://user:pass@host/repo/x";
+        assert_eq!(config.url_get("lfs", with_user, "access"), Some("ntlm"));
+        assert_eq!(config.url_get("lfs", "https://unknown/x", "access"), None);
     }
 
     #[test]
@@ -717,40 +461,29 @@ mod tests {
 
     #[test]
     fn a_scoped_key_set_twice_gives_its_last_value() {
-        let repo = repo_with("http.https://lfs.test.sslCAInfo", "/first.pem");
-        let add = |key: &str, value: &str| {
-            let status = Command::new("git")
-                .arg("-C")
-                .arg(repo.path())
-                .args(["config", "--add", key, value])
-                .status()
-                .unwrap();
-            assert!(status.success());
-        };
-        add("http.https://lfs.test.sslCAInfo", "/last.pem");
-        add("lfs.https://lfs.test.access", "basic");
-        add("lfs.https://lfs.test.access", "none");
-
-        let opts = HttpOptions::for_url(repo.path(), "https://lfs.test/x").unwrap();
+        let config = config(&[
+            ("http.https://lfs.test.sslCAInfo", "/first.pem"),
+            ("http.https://lfs.test.sslCAInfo", "/last.pem"),
+        ]);
+        let opts = HttpConfig::from_config(&config).options_for("https://lfs.test/x");
         assert_eq!(opts.ssl_ca_info.as_deref(), Some("/last.pem"));
-        let access = lfs_url_value(repo.path(), "https://lfs.test/x", "access");
-        assert_eq!(access.as_deref(), Some("none"));
     }
 
     #[test]
     fn invalid_ssl_verify_keeps_verification_on() {
         for key in ["http.sslVerify", "http.https://lfs.test.sslVerify"] {
-            let repo = repo_with(key, "ture");
-            let opts = HttpOptions::for_url(repo.path(), "https://lfs.test/x").unwrap();
+            let config = config(&[(key, "ture")]);
+            let opts = HttpConfig::from_config(&config).options_for("https://lfs.test/x");
             assert_ne!(opts.ssl_verify, Some(false), "{key}");
+            assert_eq!(opts.ssl_verify_invalid.as_deref(), Some("ture"), "{key}");
         }
     }
 
     #[test]
     fn ssl_verify_false_values_turn_verification_off() {
         for value in ["false", "no", "off", "0", "f", "FALSE"] {
-            let repo = repo_with("http.sslVerify", value);
-            let opts = HttpOptions::for_url(repo.path(), "https://lfs.test/x").unwrap();
+            let config = config(&[("http.sslVerify", value)]);
+            let opts = HttpConfig::from_config(&config).options_for("https://lfs.test/x");
             assert_eq!(opts.ssl_verify, Some(false), "{value}");
         }
     }

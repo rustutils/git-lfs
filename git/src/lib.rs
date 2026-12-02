@@ -8,7 +8,9 @@
 //!
 //! The modules are independent, so use only what you need. Most functions
 //! take a directory inside the repository as their first argument and run
-//! `git` there.
+//! `git` there. Those that need a setting also take a [`Config`], which
+//! holds git's config and `.lfsconfig` as [`Config::load`] read them, so
+//! that one command reads the config once.
 //!
 //! Functions that run `git` return [`Error`] when it can't be started or
 //! exits with an error.
@@ -36,9 +38,7 @@ mod wildmatch;
 
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
-pub use http_options::{
-    ExtraHeaders, HttpConfig, HttpOptions, lfs_url_bool, lfs_url_value, url_value,
-};
+pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
 pub use path::{
     expand_tilde, git_common_dir, git_dir, lfs_alternate_dirs, lfs_dir, work_tree_root,
 };

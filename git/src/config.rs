@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use crate::Error;
 
@@ -62,60 +62,6 @@ pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, 
     }
 }
 
-/// Read a single config value from git's merged view of all scopes.
-///
-/// Git applies its own precedence and `include.path` handling. Returns
-/// `Ok(None)` if the key isn't set or the config can't be read (exit 128).
-fn get_any_scope(cwd: &Path, key: &str) -> Result<Option<String>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", "--get", key])
-        .output()?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        Some(1) | Some(128) => Ok(None),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
-    }
-}
-
-/// Read a single config value from `file`, relative to `cwd`.
-///
-/// Returns `Ok(None)` if the file doesn't exist or the key isn't set. No
-/// key filtering is applied, unlike [`get_from_lfsconfig`].
-pub fn get_from_file(cwd: &Path, file: &Path, key: &str) -> Result<Option<String>, Error> {
-    if !cwd.join(file).is_file() {
-        // `git config --file` fails on a missing file.
-        return Ok(None);
-    }
-    let file_arg = format!("--file={}", file.display());
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", &file_arg, "--get", key])
-        .output()?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        Some(1) => Ok(None),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
-    }
-}
-
-/// Look up `key` in git's merged config, falling back to `.lfsconfig`.
-///
-/// Anything set in git config wins over `.lfsconfig`, as in upstream.
-/// See [`get_from_lfsconfig`] for which keys `.lfsconfig` may set.
-pub fn get_effective(cwd: &Path, key: &str) -> Result<Option<String>, Error> {
-    if let Some(v) = get_any_scope(cwd, key)? {
-        return Ok(Some(v));
-    }
-    get_from_lfsconfig(cwd, key)
-}
-
 /// Read a boolean setting or environment variable, like upstream's
 /// `config.Bool`.
 ///
@@ -130,12 +76,6 @@ pub fn parse_bool(value: Option<&str>, default: bool) -> bool {
     }
 }
 
-/// The boolean setting `key`, from [`get_effective`], read with
-/// [`parse_bool`].
-pub fn get_bool(cwd: &Path, key: &str, default: bool) -> bool {
-    parse_bool(get_effective(cwd, key).ok().flatten().as_deref(), default)
-}
-
 /// The boolean environment variable `name`, read with [`parse_bool`].
 pub fn env_bool(name: &str, default: bool) -> bool {
     let value = std::env::var_os(name);
@@ -143,22 +83,6 @@ pub fn env_bool(name: &str, default: bool) -> bool {
         value.as_ref().map(|v| v.to_string_lossy()).as_deref(),
         default,
     )
-}
-
-/// Look up `key` in the repository's `.lfsconfig`.
-///
-/// The file is read from the working tree, then the index, then `HEAD`,
-/// and the first one found is used. A bare repository reads only `HEAD`.
-/// Only URL and access settings and a few other safe `lfs.*` keys are
-/// kept. The rest are dropped with a warning on stderr.
-///
-/// The file is parsed once per repository per process. Later lookups, and
-/// the warning, come from that first parse.
-pub fn get_from_lfsconfig(cwd: &Path, key: &str) -> Result<Option<String>, Error> {
-    let entries = load_lfsconfig(cwd)?;
-    Ok(entries
-        .get(&fold_key(key))
-        .and_then(|vs| vs.last().cloned()))
 }
 
 /// Set `key = value` in the given scope, in place of every value the key
@@ -256,61 +180,8 @@ fn fold_key(key: &str) -> String {
     )
 }
 
-/// Every entry `.lfsconfig` may set, as `(key, value)` with the key as
-/// `git config --list` prints it.
-///
-/// Keys come in no particular order. The values of one key keep theirs.
-pub(crate) fn lfsconfig_entries(cwd: &Path) -> Vec<(String, String)> {
-    load_lfsconfig(cwd)
-        .unwrap_or_default()
-        .into_iter()
-        .flat_map(|(key, values)| values.into_iter().map(move |v| (key.clone(), v)))
-        .collect()
-}
-
-type LfsConfigEntries = HashMap<String, Vec<String>>;
-
 /// Config entries as `(key, value)`, in the order git lists them.
 type ConfigList = Vec<(String, String)>;
-
-/// Filtered `.lfsconfig` entries, keyed by the canonicalized work tree
-/// root.
-///
-/// Caching avoids running `git config` on every lookup and makes the
-/// unsafe-key warning print only once.
-static LFSCONFIG_CACHE: OnceLock<Mutex<HashMap<PathBuf, LfsConfigEntries>>> = OnceLock::new();
-
-fn lfsconfig_cache() -> &'static Mutex<HashMap<PathBuf, LfsConfigEntries>> {
-    LFSCONFIG_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn load_lfsconfig(cwd: &Path) -> Result<LfsConfigEntries, Error> {
-    // `.lfsconfig` lives at the top of the work tree. Bare repositories
-    // and non-repository paths have no top level, so use `cwd`.
-    let root = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
-    let canon = root.canonicalize().unwrap_or_else(|_| root.clone());
-    if let Some(cached) = lfsconfig_cache().lock().unwrap().get(&canon) {
-        return Ok(cached.clone());
-    }
-
-    let entries = group(read_lfsconfig(cwd, &root)?.unwrap_or_default());
-    let (safe, ignored) = filter_safe(entries);
-
-    if !ignored.is_empty() {
-        // Upstream's exact wording, which t-config 9 matches.
-        eprintln!("warning: These unsafe '.lfsconfig' keys were ignored:");
-        eprintln!();
-        for key in &ignored {
-            eprintln!("  {key}");
-        }
-    }
-
-    lfsconfig_cache()
-        .lock()
-        .unwrap()
-        .insert(canon, safe.clone());
-    Ok(safe)
-}
 
 /// Git's merged config and the repository's `.lfsconfig`, as they were
 /// when it was loaded.
@@ -355,7 +226,7 @@ impl Config {
             .args(["config", "--includes", "--list", "--null"])
             .output()?;
         let git = if out.status.success() {
-            parse_list_entries_with_bare_keys(&out.stdout)
+            parse_list_entries(&out.stdout)
         } else {
             ConfigList::new()
         };
@@ -485,19 +356,6 @@ fn all_values<'a>(entries: &'a ConfigList, key: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Like [`parse_list_entries`], and a key without a value is kept, with
-/// an empty one.
-fn parse_list_entries_with_bare_keys(bytes: &[u8]) -> ConfigList {
-    String::from_utf8_lossy(bytes)
-        .split('\0')
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| match entry.split_once('\n') {
-            Some((k, v)) => (k.to_owned(), v.to_owned()),
-            None => (entry.to_owned(), String::new()),
-        })
-        .collect()
-}
-
 /// An `lfs.*` key set more than once in one config source, with a value
 /// that differs from the one before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,33 +367,8 @@ pub struct Clash {
     pub value: String,
 }
 
-/// Find the `lfs.*` values that clash, as upstream's `git lfs env` warns.
-///
-/// `.lfsconfig` and git's merged config are read in that order. Within
-/// each, a repeated key clashes when its value differs from the last value
-/// read for it. Unsafe `.lfsconfig` keys are skipped.
-pub fn clashes(cwd: &Path) -> Result<Vec<Clash>, Error> {
-    let root = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
-    let lfsconfig = read_lfsconfig(cwd, &root)?
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(k, _)| is_safe_key(k))
-        .collect();
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", "--list", "--null"])
-        .output()?;
-    let gitconfig = if out.status.success() {
-        parse_list_entries(&out.stdout)
-    } else {
-        ConfigList::new()
-    };
-    Ok(find_clashes([lfsconfig, gitconfig]))
-}
-
 fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
-    let mut values = LfsConfigEntries::new();
+    let mut values: HashMap<String, Vec<String>> = HashMap::new();
     let mut clashes = Vec::new();
     for source in sources {
         let mut seen = std::collections::HashSet::new();
@@ -654,41 +487,18 @@ fn repo_root(cwd: &Path) -> Option<PathBuf> {
 ///
 /// Each entry ends with a NUL, and its key and value are separated by the
 /// first newline, so a value containing a newline can't start another
-/// entry, as in upstream's `ParseConfigEntries`. A key without a value is
-/// skipped. Git already prints keys in canonical case.
+/// entry, as in upstream's `ParseConfigEntries`. A key without a value,
+/// which git reads as true, gets an empty one. Git already prints keys in
+/// canonical case.
 fn parse_list_entries(bytes: &[u8]) -> ConfigList {
     String::from_utf8_lossy(bytes)
         .split('\0')
-        .filter_map(|entry| entry.split_once('\n'))
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| match entry.split_once('\n') {
+            Some((k, v)) => (k.to_owned(), v.to_owned()),
+            None => (entry.to_owned(), String::new()),
+        })
         .collect()
-}
-
-/// Group entries by key. Repeated keys keep every value, in order.
-fn group(entries: ConfigList) -> LfsConfigEntries {
-    let mut grouped = LfsConfigEntries::new();
-    for (k, v) in entries {
-        grouped.entry(k).or_default().push(v);
-    }
-    grouped
-}
-
-/// Split `.lfsconfig` entries into the safe entries and the sorted names
-/// of the ignored keys.
-fn filter_safe(entries: LfsConfigEntries) -> (LfsConfigEntries, Vec<String>) {
-    let mut safe = LfsConfigEntries::new();
-    let mut ignored = Vec::new();
-    let mut keys: Vec<String> = entries.keys().cloned().collect();
-    keys.sort();
-    for k in keys {
-        let values = entries.get(&k).cloned().unwrap_or_default();
-        if is_safe_key(&k) {
-            safe.insert(k, values);
-        } else {
-            ignored.push(k);
-        }
-    }
-    (safe, ignored)
 }
 
 #[cfg(test)]
@@ -744,9 +554,8 @@ mod tests {
         assert!(status.success(), "git {args:?}");
     }
 
-    /// The snapshot answers as the lookups that run `git config` do.
     #[test]
-    fn snapshot_matches_the_live_lookups() {
+    fn snapshot_reads_git_config_then_lfsconfig() {
         let tmp = init_repo();
         let included = tmp.path().join("included");
         std::fs::write(&included, "[lfs]\n\tfromInclude = yes\n").unwrap();
@@ -772,32 +581,27 @@ mod tests {
         .unwrap();
 
         let config = Config::load(tmp.path()).unwrap();
-        for key in [
-            "lfs.url",
-            "LFS.URL",
-            "lfs.bare",
-            "lfs.padded",
-            "lfs.empty",
-            "lfs.fromInclude",
-            "lfs.https://Host/Repo.access",
-            "lfs.https://host/repo.access",
-            "remote.Origin.url",
-            "remote.origin.url",
-            "remote.origin.lfsurl",
-            "lfs.fetchexclude",
-            "lfs.standalonetransferagent",
-            "lfs.unset",
-            "core.repositoryformatversion",
+        for (key, want) in [
+            // The last value in git's config wins, and over `.lfsconfig`.
+            ("lfs.url", Some("https://two")),
+            ("LFS.URL", Some("https://two")),
+            ("lfs.bare", Some("")),
+            ("lfs.padded", Some("spaced")),
+            ("lfs.empty", Some("")),
+            ("lfs.fromInclude", Some("yes")),
+            // The middle of a key keeps its case.
+            ("lfs.https://Host/Repo.access", Some("basic")),
+            ("lfs.https://host/repo.access", None),
+            ("remote.Origin.url", Some("https://host/repo")),
+            ("remote.origin.url", None),
+            ("remote.origin.lfsurl", Some("https://lfs")),
+            ("lfs.fetchexclude", Some("b")),
+            ("lfs.standalonetransferagent", None),
+            ("lfs.unset", None),
+            ("core.repositoryformatversion", Some("0")),
         ] {
-            assert_eq!(
-                config.get(key).map(str::to_owned),
-                get_effective(tmp.path(), key).unwrap(),
-                "{key}"
-            );
+            assert_eq!(config.get(key), want, "{key}");
         }
-        assert_eq!(config.get("lfs.url"), Some("https://two"));
-        assert_eq!(config.get("lfs.bare"), Some(""));
-        assert_eq!(config.get("lfs.standalonetransferagent"), None);
         assert_eq!(config.get_all("lfs.url"), ["https://one", "https://two"]);
         assert_eq!(config.get_all("lfs.fetchexclude"), ["a", "b"]);
         assert_eq!(
@@ -806,7 +610,21 @@ mod tests {
         );
         assert!(config.bool("lfs.fromInclude", false));
         assert!(config.bool("lfs.unset", true));
-        assert_eq!(config.clashes(), clashes(tmp.path()).unwrap());
+        assert_eq!(
+            config.clashes(),
+            [
+                Clash {
+                    key: "lfs.fetchexclude".into(),
+                    earlier: vec!["a".into()],
+                    value: "b".into(),
+                },
+                Clash {
+                    key: "lfs.url".into(),
+                    earlier: vec!["https://from-lfsconfig".into(), "https://one".into()],
+                    value: "https://two".into(),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -950,12 +768,9 @@ mod tests {
     #[test]
     fn parse_list_handles_values_with_equals() {
         let raw = b"lfs.url\nhttp://example.com/path?x=1\0remote.origin.lfsurl\nhttp://a\0";
-        let parsed = group(parse_list_entries(raw));
-        assert_eq!(
-            parsed["lfs.url"],
-            vec!["http://example.com/path?x=1".to_owned()]
-        );
-        assert_eq!(parsed["remote.origin.lfsurl"], vec!["http://a".to_owned()]);
+        let config = Config::from_entries([], parse_list_entries(raw));
+        assert_eq!(config.get("lfs.url"), Some("http://example.com/path?x=1"));
+        assert_eq!(config.get("remote.origin.lfsurl"), Some("http://a"));
     }
 
     #[test]
@@ -988,11 +803,8 @@ mod tests {
     #[test]
     fn parse_list_collects_repeated_keys_in_order() {
         let raw = b"lfs.fetchinclude\na\0lfs.fetchinclude\nb\0";
-        let parsed = group(parse_list_entries(raw));
-        assert_eq!(
-            parsed["lfs.fetchinclude"],
-            vec!["a".to_owned(), "b".to_owned()]
-        );
+        let config = Config::from_entries([], parse_list_entries(raw));
+        assert_eq!(config.get_all("lfs.fetchinclude"), ["a", "b"]);
     }
 
     #[test]
@@ -1056,23 +868,6 @@ mod tests {
     }
 
     #[test]
-    fn filter_safe_partitions_keys() {
-        let mut entries = LfsConfigEntries::new();
-        entries.insert("lfs.url".into(), vec!["http://x".into()]);
-        entries.insert("core.askpass".into(), vec!["unsafe".into()]);
-        entries.insert("lfs.extension.e.priority".into(), vec!["1".into()]);
-        entries.insert("lfs.extension.e.clean".into(), vec!["bad".into()]);
-
-        let (safe, ignored) = filter_safe(entries);
-        assert!(safe.contains_key("lfs.url"));
-        assert!(safe.contains_key("lfs.extension.e.priority"));
-        assert!(!safe.contains_key("core.askpass"));
-        assert!(!safe.contains_key("lfs.extension.e.clean"));
-        // Sorted for deterministic warning output.
-        assert_eq!(ignored, vec!["core.askpass", "lfs.extension.e.clean"]);
-    }
-
-    #[test]
     fn lfsconfig_value_with_newline_does_not_inject_a_key() {
         let repo = init_repo();
         let set = |key: &str, value: &str| {
@@ -1087,7 +882,7 @@ mod tests {
         set("lfs.url", "http://real-endpoint");
         set("lfs.fetchinclude", "x\nlfs.url=http://injected-endpoint");
 
-        let url = get_from_lfsconfig(repo.path(), "lfs.url").unwrap();
-        assert_eq!(url.as_deref(), Some("http://real-endpoint"));
+        let config = Config::load(repo.path()).unwrap();
+        assert_eq!(config.get("lfs.url"), Some("http://real-endpoint"));
     }
 }

@@ -209,6 +209,18 @@ fn extension_commands_in_lfsconfig_are_ignored() {
     assert_line(&run, "  lfs.extension.evil.smudge");
 }
 
+/// An extension that `.lfsconfig` names only by a command isn't listed,
+/// since the command is ignored.
+#[test]
+fn an_extension_with_only_ignored_keys_is_not_listed() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    lfsconfig(&repo, "lfs.extension.evil.clean", "evil-clean");
+
+    repo.lfs(["ext"]).ok().lacks("Extension: evil");
+    repo.lfs(["env"]).ok().lacks("Extension[");
+}
+
 /// A `.lfsconfig` with a syntax error is reported, and Git's own config
 /// still applies. Upstream reads no config at all then.
 #[test]
@@ -223,6 +235,74 @@ fn a_malformed_lfsconfig_leaves_git_config_in_place() {
         .has("Error reading `git config`: ")
         .has("bad config line 1 in file .lfsconfig")
         .has("Endpoint=https://example.com/lfs (auth=none)");
+}
+
+/// A push reads the config once: the listing, and `.lfsconfig` from the
+/// index and from `HEAD` when the working tree has none. Each setting used
+/// to be its own `git config` process, about 80 of them for a push.
+#[cfg(unix)]
+#[test]
+fn a_push_reads_the_config_once() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let repo = t.remote_and_clone("config-read-once");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+
+    // A `git` that logs its arguments and then runs the real one.
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real_git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let shim_dir = t.dir().join("shim");
+    let log = t.dir().join("git.log");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    let shim = shim_dir.join("git");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"$GIT_SHIM_LOG\"\nexec '{}' \"$@\"\n",
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let git_lfs = crate::harness::git_lfs();
+    let shimmed = std::env::join_paths(
+        [
+            shim_dir.as_path(),
+            git_lfs.parent().unwrap(),
+            crate::harness::helper_dir(),
+        ]
+        .into_iter()
+        .map(std::path::Path::to_owned)
+        .chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+
+    repo.lfs_command()
+        .args(["push", "origin", "main"])
+        .env("PATH", shimmed)
+        .env("GIT_SHIM_LOG", &log)
+        .run()
+        .ok();
+
+    let log = std::fs::read_to_string(&log).unwrap();
+    // Reads only: a push also writes the access mode it found.
+    let config_runs: Vec<&str> = log
+        .lines()
+        .filter(|line| line.split(' ').any(|word| word == "config"))
+        .filter(|line| line.contains("--get") || line.contains("--list") || line.contains(" -l"))
+        .collect();
+    assert!(
+        (1..=3).contains(&config_runs.len()),
+        "git config ran {} times:\n{}",
+        config_runs.len(),
+        config_runs.join("\n")
+    );
 }
 
 /// Set the `insteadOf` aliases in `aliases`, as (URL, alias) pairs, with

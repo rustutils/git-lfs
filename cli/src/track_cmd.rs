@@ -60,7 +60,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     }
 
     if args.patterns.is_empty() {
-        return list(args.cwd, args.json, args.no_excluded);
+        return list(args.cwd, args.config, args.json, args.no_excluded);
     }
 
     // A pattern that matches a forbidden file is left out, as in
@@ -98,7 +98,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // a linked worktree or a submodule.
     let known_full: Vec<(String, bool)> = match git_lfs_git::path::work_tree_root(args.cwd)
         .ok()
-        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root).ok())
+        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root, args.config).ok())
     {
         Some(listing) => listing
             .tracked()
@@ -247,8 +247,13 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
 }
 
 /// List the tracked and excluded patterns, for `track` with no patterns.
-fn list(cwd: &Path, json: bool, no_excluded: bool) -> Result<u8, Box<dyn std::error::Error>> {
-    let listing = git_lfs_git::attr::list_lfs_patterns(cwd)?;
+fn list(
+    cwd: &Path,
+    config: &git_lfs_git::Config,
+    json: bool,
+    no_excluded: bool,
+) -> Result<u8, Box<dyn std::error::Error>> {
+    let listing = git_lfs_git::attr::list_lfs_patterns(cwd, config)?;
     if json {
         // t-track.sh compares this with upstream's output, so the key
         // order and single-space indent matter.
