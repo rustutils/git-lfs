@@ -97,6 +97,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   with "Permission denied".
 - `git lfs unlock <path>` works over pure SSH. Before, it failed with
   "unknown command", and only `git lfs unlock --id` worked.
+- Over pure SSH, the connection is kept when the server refuses an object.
+  Before, it was closed and a new one opened for the next object. With
+  shared connections that could close the one the others were using.
 
 ## [0.13.0] - 2026-12-02
 

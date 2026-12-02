@@ -226,6 +226,44 @@ fn batch_transfers_with_ssh_endpoint_and_multiple_objects_exceeding_workers_git_
     push_and_clone_over_ssh(&t, &repo, name, &files, 2);
 }
 
+/// Not from the shell suite. When the server refuses an object, the SSH
+/// connection is kept for the next one.
+#[cfg(unix)]
+#[test]
+fn batch_transfers_with_ssh_endpoint_keep_the_connection_after_a_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    t.pure_ssh();
+    let name = "batch-ssh-transfer-failure";
+    let files = ["test1.dat", "test2.dat", "test3.dat"];
+    let repo = commit_files(&t, name, &files);
+    repo.git(["config", "lfs.url", &t.ssh_remote(name)]).ok();
+    repo.git(["config", "lfs.concurrentTransfers", "1"]).ok();
+    repo.git(["config", "lfs.transfer.maxRetries", "1"]).ok();
+    // The server takes each object, and then can't store it.
+    let lfs = t.remote_dir(name).join("lfs");
+    for dir in ["objects", "incomplete", "tmp", "locks"] {
+        std::fs::create_dir_all(lfs.join(dir)).unwrap();
+    }
+    let storage = lfs.join("objects");
+    std::fs::set_permissions(&storage, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let run = repo
+        .lfs_command()
+        .args(["push", "origin", "main"])
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run();
+    std::fs::set_permissions(&storage, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run = run.fails();
+    assert_eq!(run.count("spawning pure SSH connection"), 1, "{run}");
+}
+
 #[test]
 fn batch_transfers_with_ssh_endpoint_and_multiple_branches_git_lfs_transfer() {
     let t = Test::new();

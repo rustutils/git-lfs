@@ -251,7 +251,9 @@ impl Test {
         assert!(!path.exists(), "{}", path.display());
     }
 
-    fn remote_object_path(&self, name: &str, oid: &str) -> PathBuf {
+    /// Where `git-lfs-transfer` keeps the object `oid` of the remote
+    /// repository `name`.
+    pub fn remote_object_path(&self, name: &str, oid: &str) -> PathBuf {
         self.remote_dir(name)
             .join("lfs/objects")
             .join(&oid[..2])

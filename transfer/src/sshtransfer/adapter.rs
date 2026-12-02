@@ -58,7 +58,9 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
             .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
         if !(200..300).contains(&status) {
             let detail = oid_lines.first().cloned().unwrap_or_default();
-            guard.discard();
+            // The whole reply was read, so the connection can go on, as
+            // in upstream. Ending it could end the one the others share.
+            guard.release();
             return Err(TransferError::Io(std::io::Error::other(format!(
                 "SSH batch returned status {status}: {detail}"
             ))));
@@ -210,12 +212,18 @@ pub async fn download(
             .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
         if !(200..300).contains(&status) {
             // After an error status, the data is a text message.
-            let lines = conn
-                .stream()
-                .read_text_lines_until_flush()
-                .unwrap_or_default();
-            let detail = lines.first().cloned().unwrap_or_default();
-            guard.discard();
+            let lines = conn.stream().read_text_lines_until_flush();
+            let detail = match lines {
+                // The whole reply was read, so the connection can go on.
+                Ok(lines) => {
+                    guard.release();
+                    lines.first().cloned().unwrap_or_default()
+                }
+                Err(_) => {
+                    guard.discard();
+                    String::new()
+                }
+            };
             return Err(TransferError::Io(std::io::Error::other(format!(
                 "get-object {oid_owned} returned status {status}: {detail}"
             ))));
@@ -336,7 +344,7 @@ pub async fn upload(
             .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
         if !(200..300).contains(&status) {
             let detail = lines.first().cloned().unwrap_or_default();
-            guard.discard();
+            guard.release();
             return Err(TransferError::Io(std::io::Error::other(format!(
                 "put-object {oid_owned} returned status {status}: {detail}"
             ))));
@@ -353,7 +361,7 @@ pub async fn upload(
             .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
         if !(200..300).contains(&vstatus) {
             let detail = vlines.first().cloned().unwrap_or_default();
-            guard.discard();
+            guard.release();
             return Err(TransferError::Io(std::io::Error::other(format!(
                 "verify-object {oid_owned} returned status {vstatus}: {detail}"
             ))));
