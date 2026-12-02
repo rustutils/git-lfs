@@ -35,7 +35,7 @@ pub mod scanner;
 mod wildmatch;
 
 pub use attr::AttrSet;
-pub use config::ConfigScope;
+pub use config::{Config, ConfigScope};
 pub use http_options::{
     ExtraHeaders, HttpConfig, HttpOptions, lfs_url_bool, lfs_url_value, url_value,
 };

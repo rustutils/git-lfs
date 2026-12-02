@@ -1,10 +1,13 @@
 //! Read and write git config, including the repository's `.lfsconfig`.
 //!
-//! [`get`], [`set`] and [`unset`] act on one [`ConfigScope`].
-//! [`get_effective`] is what most callers want: git's merged config, then
-//! `.lfsconfig` as a fallback. Only a fixed set of keys is read from
-//! `.lfsconfig`, because it comes from the repository and can't be trusted
-//! with settings that run commands.
+//! [`Config`] is what most callers want: git's merged config and
+//! `.lfsconfig`, read once and then looked up without running `git`.
+//! Only a fixed set of keys is read from `.lfsconfig`, because it comes
+//! from the repository and can't be trusted with settings that run
+//! commands.
+//!
+//! [`get`], [`set`] and [`unset`] act on one [`ConfigScope`], and always
+//! run `git config`, for callers that change the config and read it back.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -309,6 +312,170 @@ fn load_lfsconfig(cwd: &Path) -> Result<LfsConfigEntries, Error> {
     Ok(safe)
 }
 
+/// Git's merged config and the repository's `.lfsconfig`, as they were
+/// when it was loaded.
+///
+/// Lookups don't run `git`, so a command loads this once and passes it
+/// to whatever needs a setting. Anything set in git's config wins over
+/// `.lfsconfig`, as in upstream, and only the keys that are safe to take
+/// from a repository are read from `.lfsconfig`.
+///
+/// A change made later, also by [`set`], isn't seen: load again for that.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    /// Git's entries, in the order git lists them. The last of a key is
+    /// its value.
+    git: ConfigList,
+    /// The safe entries of `.lfsconfig`, in the file's order.
+    lfsconfig: ConfigList,
+    /// The keys of `.lfsconfig` that were left out, sorted.
+    ignored: Vec<String>,
+}
+
+impl Config {
+    /// Read the config that applies in `cwd`.
+    ///
+    /// Outside a repository that's the global and system config. Config
+    /// that git can't read, as when `GIT_WORK_TREE` names a missing
+    /// path, reads as empty, as do the lookups it replaces.
+    ///
+    /// `.lfsconfig` is read from the working tree, then the index, then
+    /// `HEAD`, and the first one found is used. A bare repository reads
+    /// only `HEAD`.
+    pub fn load(cwd: &Path) -> Result<Self, Error> {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(["config", "--includes", "--list", "--null"])
+            .output()?;
+        let git = if out.status.success() {
+            parse_list_entries_with_bare_keys(&out.stdout)
+        } else {
+            ConfigList::new()
+        };
+        let root = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+        let from_file = read_lfsconfig(cwd, &root)?.unwrap_or_default();
+        Ok(Self::from_entries(git, from_file))
+    }
+
+    /// A config with these entries, for tests and for callers that have
+    /// no repository.
+    ///
+    /// `git` is in the order git lists entries, so the last of a key
+    /// wins. `lfsconfig` is every entry of the file: the unsafe ones are
+    /// left out here.
+    pub fn from_entries(
+        git: impl IntoIterator<Item = (String, String)>,
+        lfsconfig: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        let fold = |(key, value): (String, String)| (fold_key(&key), value);
+        let mut ignored = Vec::new();
+        let lfsconfig = lfsconfig
+            .into_iter()
+            .map(fold)
+            .filter(|(key, _)| {
+                let safe = is_safe_key(key);
+                if !safe {
+                    ignored.push(key.clone());
+                }
+                safe
+            })
+            .collect();
+        ignored.sort();
+        ignored.dedup();
+        Self {
+            git: git.into_iter().map(fold).collect(),
+            lfsconfig,
+            ignored,
+        }
+    }
+
+    /// The value of `key`, without surrounding whitespace.
+    ///
+    /// A key that's set without a value, which git reads as true, gives
+    /// an empty string.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        let key = fold_key(key);
+        last_value(&self.git, &key).or_else(|| last_value(&self.lfsconfig, &key))
+    }
+
+    /// Every value of `key`, in order.
+    ///
+    /// Those from git's config if it sets the key at all, else those
+    /// from `.lfsconfig`.
+    pub fn get_all(&self, key: &str) -> Vec<&str> {
+        let key = fold_key(key);
+        let from_git = all_values(&self.git, &key);
+        if from_git.is_empty() {
+            all_values(&self.lfsconfig, &key)
+        } else {
+            from_git
+        }
+    }
+
+    /// The boolean setting `key`, read with [`parse_bool`].
+    pub fn bool(&self, key: &str, default: bool) -> bool {
+        parse_bool(self.get(key), default)
+    }
+
+    /// Every entry as `(key, value)`, with the key as `git config
+    /// --list` prints it.
+    ///
+    /// `.lfsconfig` comes first and then git's config, so that of two
+    /// entries for one key, the later is the one that applies.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.lfsconfig
+            .iter()
+            .chain(&self.git)
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    /// The keys of `.lfsconfig` that were left out as unsafe, sorted.
+    pub fn ignored_lfsconfig_keys(&self) -> &[String] {
+        &self.ignored
+    }
+
+    /// The `lfs.*` values that clash, as upstream's `git lfs env` warns.
+    ///
+    /// `.lfsconfig` and git's config are read in that order. Within
+    /// each, a repeated key clashes when its value differs from the
+    /// last value read for it.
+    pub fn clashes(&self) -> Vec<Clash> {
+        find_clashes([self.lfsconfig.clone(), self.git.clone()])
+    }
+}
+
+/// The last value of `key` in `entries`, trimmed.
+fn last_value<'a>(entries: &'a ConfigList, key: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.trim())
+}
+
+/// Every value of `key` in `entries`, trimmed.
+fn all_values<'a>(entries: &'a ConfigList, key: &str) -> Vec<&'a str> {
+    entries
+        .iter()
+        .filter(|(k, _)| k == key)
+        .map(|(_, v)| v.trim())
+        .collect()
+}
+
+/// Like [`parse_list_entries`], and a key without a value is kept, with
+/// an empty one.
+fn parse_list_entries_with_bare_keys(bytes: &[u8]) -> ConfigList {
+    String::from_utf8_lossy(bytes)
+        .split('\0')
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| match entry.split_once('\n') {
+            Some((k, v)) => (k.to_owned(), v.to_owned()),
+            None => (entry.to_owned(), String::new()),
+        })
+        .collect()
+}
+
 /// An `lfs.*` key set more than once in one config source, with a value
 /// that differs from the one before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -543,6 +710,137 @@ mod tests {
             .unwrap();
         assert!(status.success());
         tmp
+    }
+
+    fn git(repo: &TempDir, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// The snapshot answers as the lookups that run `git config` do.
+    #[test]
+    fn snapshot_matches_the_live_lookups() {
+        let tmp = init_repo();
+        let included = tmp.path().join("included");
+        std::fs::write(&included, "[lfs]\n\tfromInclude = yes\n").unwrap();
+        std::fs::write(
+            tmp.path().join(".git/config"),
+            format!(
+                "[core]\n\trepositoryformatversion = 0\n\
+                 [lfs]\n\turl = https://one\n\turl = https://two\n\
+                 \tbare\n\tpadded = \"  spaced  \"\n\tempty =\n\
+                 [lfs \"https://Host/Repo\"]\n\tAccess = basic\n\
+                 [remote \"Origin\"]\n\turl = https://host/repo\n\
+                 [include]\n\tpath = {}\n",
+                included.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            tmp.path().join(".lfsconfig"),
+            "[lfs]\n\turl = https://from-lfsconfig\n\tfetchexclude = a\n\
+             \tfetchexclude = b\n\tstandalonetransferagent = evil\n\
+             [remote \"origin\"]\n\tlfsurl = https://lfs\n",
+        )
+        .unwrap();
+
+        let config = Config::load(tmp.path()).unwrap();
+        for key in [
+            "lfs.url",
+            "LFS.URL",
+            "lfs.bare",
+            "lfs.padded",
+            "lfs.empty",
+            "lfs.fromInclude",
+            "lfs.https://Host/Repo.access",
+            "lfs.https://host/repo.access",
+            "remote.Origin.url",
+            "remote.origin.url",
+            "remote.origin.lfsurl",
+            "lfs.fetchexclude",
+            "lfs.standalonetransferagent",
+            "lfs.unset",
+            "core.repositoryformatversion",
+        ] {
+            assert_eq!(
+                config.get(key).map(str::to_owned),
+                get_effective(tmp.path(), key).unwrap(),
+                "{key}"
+            );
+        }
+        assert_eq!(config.get("lfs.url"), Some("https://two"));
+        assert_eq!(config.get("lfs.bare"), Some(""));
+        assert_eq!(config.get("lfs.standalonetransferagent"), None);
+        assert_eq!(config.get_all("lfs.url"), ["https://one", "https://two"]);
+        assert_eq!(config.get_all("lfs.fetchexclude"), ["a", "b"]);
+        assert_eq!(
+            config.ignored_lfsconfig_keys(),
+            ["lfs.standalonetransferagent"]
+        );
+        assert!(config.bool("lfs.fromInclude", false));
+        assert!(config.bool("lfs.unset", true));
+        assert_eq!(config.clashes(), clashes(tmp.path()).unwrap());
+    }
+
+    #[test]
+    fn snapshot_reads_lfsconfig_from_the_index_and_from_head() {
+        let tmp = init_repo();
+        git(&tmp, &["config", "user.name", "t"]);
+        git(&tmp, &["config", "user.email", "t@example.com"]);
+        git(&tmp, &["config", "commit.gpgsign", "false"]);
+        let file = tmp.path().join(".lfsconfig");
+        std::fs::write(&file, "[lfs]\n\turl = https://head\n").unwrap();
+        git(&tmp, &["add", ".lfsconfig"]);
+        git(&tmp, &["commit", "--quiet", "-m", "one"]);
+        std::fs::write(&file, "[lfs]\n\turl = https://index\n").unwrap();
+        git(&tmp, &["add", ".lfsconfig"]);
+        std::fs::write(&file, "[lfs]\n\turl = https://worktree\n").unwrap();
+
+        let url = || {
+            Config::load(tmp.path())
+                .unwrap()
+                .get("lfs.url")
+                .map(str::to_owned)
+        };
+        assert_eq!(url().as_deref(), Some("https://worktree"));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(url().as_deref(), Some("https://index"));
+        git(&tmp, &["rm", "--quiet", "--cached", ".lfsconfig"]);
+        assert_eq!(url().as_deref(), Some("https://head"));
+    }
+
+    #[test]
+    fn snapshot_outside_a_repository_is_the_global_config() {
+        let tmp = TempDir::new().unwrap();
+        let config = Config::load(tmp.path()).unwrap();
+        assert_eq!(config.get("lfs.surely.not.set"), None);
+        assert!(config.ignored_lfsconfig_keys().is_empty());
+    }
+
+    #[test]
+    fn snapshot_from_entries_folds_keys_and_drops_unsafe_ones() {
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        let config = Config::from_entries(
+            [pair("LFS.Url", "https://git"), pair("lfs.x.Access", "none")],
+            [
+                pair("lfs.url", "https://file"),
+                pair("lfs.pushurl", "https://push"),
+                pair("core.askpass", "evil"),
+            ],
+        );
+        assert_eq!(config.get("lfs.url"), Some("https://git"));
+        assert_eq!(config.get("lfs.pushurl"), Some("https://push"));
+        assert_eq!(config.get("lfs.x.access"), Some("none"));
+        assert_eq!(config.get("lfs.X.access"), None);
+        assert_eq!(config.get("core.askpass"), None);
+        assert_eq!(config.ignored_lfsconfig_keys(), ["core.askpass"]);
+        let keys: Vec<&str> = config.entries().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["lfs.url", "lfs.pushurl", "lfs.url", "lfs.x.access"]);
     }
 
     #[test]
