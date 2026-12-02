@@ -314,7 +314,7 @@ fn build_retain_set(cwd: &Path, opts: &Options) -> Result<HashSet<Oid>, PruneErr
     if !head_exists(cwd) {
         return Err(PruneError::UnbornBranch(cwd.to_path_buf()));
     }
-    let wts = git_lfs_git::refs::worktrees(cwd);
+    let wts = git_lfs_git::refs::worktrees(cwd)?;
     // A linked worktree on an unborn branch reports an all-zero HEAD.
     if let Some(wt) = wts.iter().find(|wt| {
         wt.head
@@ -400,7 +400,7 @@ fn build_retain_set(cwd: &Path, opts: &Options) -> Result<HashSet<Oid>, PruneErr
         let Some(head) = wt.head.as_deref() else {
             continue;
         };
-        for entry in scan_index_pointers(&wt.dir, head).unwrap_or_default() {
+        for entry in scan_index_pointers(&wt.dir, head)? {
             keep(entry, &mut retained);
         }
     }
@@ -413,8 +413,8 @@ fn build_retain_set(cwd: &Path, opts: &Options) -> Result<HashSet<Oid>, PruneErr
 
     // 6. Unpushed commits, even with `--force` and without the path
     // filter, like upstream's `scanUnpushed`.
-    let excludes = remote_tracking_refs(cwd, &cfg.prune_remote_name).unwrap_or_default();
-    let includes = local_branches_and_tags(cwd).unwrap_or_else(|_| vec!["HEAD".to_owned()]);
+    let excludes = remote_tracking_refs(cwd, &cfg.prune_remote_name)?;
+    let includes = local_branches_and_tags(cwd)?;
     if !includes.is_empty() {
         let include_refs: Vec<&str> = includes.iter().map(String::as_str).collect();
         let exclude_refs: Vec<&str> = excludes.iter().map(String::as_str).collect();
@@ -439,7 +439,10 @@ fn local_branches_and_tags(cwd: &Path) -> std::io::Result<Vec<String>> {
         ])
         .output()?;
     if !out.status.success() {
-        return Ok(Vec::new());
+        return Err(std::io::Error::other(format!(
+            "git for-each-ref failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()

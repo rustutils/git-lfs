@@ -415,8 +415,10 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
 /// Content that git hasn't hashed (an unstaged edit) has no blob to read,
 /// so in practice this finds staged pointers. Deletions, symlinks, and
 /// submodules are skipped. Each LFS object appears once. If `reference`
-/// doesn't resolve, as in a repository with no commits, the result is
-/// empty.
+/// doesn't resolve, as in a repository with no commits, or the repository
+/// is bare, the result is empty. Any other failure of `git diff-index` is
+/// an error, so that a caller deciding what to delete doesn't take a
+/// broken index for an empty one.
 pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error> {
     let scan_cwd = match crate::run_git(cwd, &["rev-parse", "--show-toplevel"]) {
         Ok(s) if !s.is_empty() => PathBuf::from(s),
@@ -424,6 +426,13 @@ pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEnt
             .map(PathBuf::from)
             .unwrap_or_else(|_| cwd.to_path_buf()),
     };
+
+    let tree = format!("{reference}^{{tree}}");
+    if is_bare_repo(cwd)
+        || crate::run_git(cwd, &["rev-parse", "--verify", "--quiet", &tree]).is_err()
+    {
+        return Ok(Vec::new());
+    }
 
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     let mut seen: std::collections::HashSet<(String, PathBuf)> = std::collections::HashSet::new();
@@ -437,8 +446,9 @@ pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEnt
             .args(&args)
             .output()?;
         if !out.status.success() {
-            // Most likely `reference` doesn't exist yet.
-            continue;
+            return Err(Error::Failed(
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            ));
         }
         // Records are `:<src_mode> <dst_mode> <src_sha> <dst_sha>
         // <status>\0<path>\0`, with a second path for renames (R) and

@@ -1022,3 +1022,49 @@ fn prune_doesnt_hang_on_long_lines_in_stash_diff() {
     repo.git(["stash"]).ok();
     prune(&repo, &[], &[], &[]);
 }
+
+/// Stage `contents` as `path`, then break the index of the worktree whose
+/// Git directory is `git_dir`, so Git can't read it.
+fn stage_and_break_index(worktree: &Repo, git_dir: &std::path::Path, path: &str, contents: &str) {
+    worktree.write(path, contents);
+    worktree.git(["add", path]).ok();
+    std::fs::write(git_dir.join("index"), "not an index").unwrap();
+}
+
+/// Not from the shell suite. When the index can't be read, prune stops
+/// and keeps everything, since it can't tell which objects are staged.
+/// Upstream carries on and deletes them.
+#[test]
+fn prune_stops_when_the_index_cannot_be_read() {
+    let t = Test::new();
+    let repo = prune_setup(&t, "prune_broken_index");
+    let staged = "staged, and only the index refers to it";
+    repo.add_commits(&[Commit::new().days_ago(1).file("file.dat", IN_REPO)]);
+    repo.git(["push", "origin", "HEAD"]).ok();
+    stage_and_break_index(&repo, &repo.git_dir(), "staged.dat", staged);
+    assert_kept(&repo, &[staged, IN_REPO]);
+
+    prune_run(&repo, &["--force"]).fails();
+    assert_kept(&repo, &[staged, IN_REPO]);
+}
+
+/// Not from the shell suite. The same, for the index of a linked
+/// worktree.
+#[test]
+fn prune_stops_when_the_index_of_a_worktree_cannot_be_read() {
+    let t = Test::new();
+    let repo = prune_setup(&t, "prune_broken_worktree_index");
+    let staged = "staged in a linked worktree";
+    repo.add_commits(&[Commit::new().days_ago(1).file("file.dat", IN_REPO)]);
+    repo.git(["push", "origin", "HEAD"]).ok();
+    repo.git(["worktree", "add", "../linked_broken_index", "-b", "linked"])
+        .ok();
+    let linked = t.repo("linked_broken_index");
+    linked.lfs(["track", "*.dat"]).ok();
+    let git_dir = repo.git_dir().join("worktrees/linked_broken_index");
+    stage_and_break_index(&linked, &git_dir, "staged.dat", staged);
+    assert_kept(&repo, &[staged, IN_REPO]);
+
+    prune_run(&repo, &["--force"]).fails();
+    assert_kept(&repo, &[staged, IN_REPO]);
+}

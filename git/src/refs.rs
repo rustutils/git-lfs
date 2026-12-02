@@ -163,20 +163,19 @@ pub struct WorktreeEntry {
 /// The main worktree and every linked worktree.
 ///
 /// Runs `git worktree list --porcelain -z`. A bare main repository is left
-/// out. Returns an empty list if the command fails.
-pub fn worktrees(cwd: &Path) -> Vec<WorktreeEntry> {
-    let Ok(out) = Command::new("git")
+/// out.
+pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
+    let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["worktree", "list", "--porcelain", "-z"])
-        .output()
-    else {
-        return Vec::new();
-    };
+        .output()?;
     if !out.status.success() {
-        return Vec::new();
+        return Err(Error::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
     }
-    parse_worktree_list(&out.stdout)
+    Ok(parse_worktree_list(&out.stdout))
 }
 
 fn parse_worktree_list(bytes: &[u8]) -> Vec<WorktreeEntry> {

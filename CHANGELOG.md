@@ -14,6 +14,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   top-level `.gitattributes` when another file has the same content, such as a
   `.gitattributes` in a subdirectory. Before, the rewritten file had only the
   new LFS lines.
+- `git lfs prune` stops with Git's error when it can't read a worktree's
+  index, list the worktrees, or list the refs. Before, it carried on as if
+  there were nothing to keep there, so with a damaged index it deleted the
+  objects of staged files.
 
 ## [0.13.0] - 2026-12-02
 
