@@ -139,6 +139,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   alone, and honors `--include-ref` and `--exclude-ref`, like a plain import.
   Before, it rewrote the whole history of the branch. It also moves the other
   branches and tags that point at a rewritten commit.
+- `git lfs migrate import` and `export` move an annotated tag to the rewritten
+  commit when the tag isn't among the refs being migrated, such as with a
+  branch argument. Before, the tag kept pointing at the old commit.
 
 ## [0.13.0] - 2026-12-02
 

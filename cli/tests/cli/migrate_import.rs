@@ -299,6 +299,33 @@ fn migrate_import_annotated_tags() {
     assert_tag_follows(true);
 }
 
+/// Not from the shell suite. An annotated tag follows its commit when
+/// only the branch is named, and a tag of that tag does too. Both keep
+/// their messages.
+#[test]
+fn migrate_import_annotated_tags_outside_the_walk() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_with_tags(&t, true);
+    repo.git(["tag", "outer", "-m", "of a tag", "v1.0.0"]).ok();
+
+    import(&repo, &["--include=*.txt", "main"]).ok();
+
+    let head = repo.rev_parse("main");
+    for (tag, message) in [("v1.0.0", "v1.0.0"), ("outer", "of a tag")] {
+        assert_eq!(repo.rev_parse(&format!("{tag}^{{commit}}")), head, "{tag}");
+        let kind = repo.git(["cat-file", "-t", tag]).ok();
+        assert_eq!(kind.stdout(), "tag\n", "{tag}");
+        let shown = repo
+            .git(["tag", "-l", "--format=%(contents:subject)", tag])
+            .ok();
+        assert_eq!(shown.stdout(), format!("{message}\n"), "{tag}");
+    }
+    // `outer` points at the new `v1.0.0`, not straight at the commit.
+    repo.git(["cat-file", "-p", "outer"])
+        .ok()
+        .has(&format!("object {}", repo.rev_parse("v1.0.0")));
+}
+
 /// The oids of `a.md` and `a.txt` on `main`, `origin/main`, and
 /// `my-feature` of [`fixtures::multiple_remote_branches`].
 struct RemoteBranchOids {
