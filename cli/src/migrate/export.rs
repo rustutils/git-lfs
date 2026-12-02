@@ -19,8 +19,7 @@ use std::path::{Path, PathBuf};
 use git_lfs_store::Store;
 
 use super::pipeline::{
-    ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree,
-    run_pipeline_with_export_marks,
+    ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree, run_pipeline,
 };
 use super::transform::{Mode, Stats};
 use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern, resolve_refs};
@@ -121,7 +120,7 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
 
     let mut object_map = create_object_map(opts.object_map.as_deref())?;
 
-    let stats = run_pipeline_with_export_marks(
+    let stats = run_pipeline(
         cwd,
         &include_refs,
         &exclude_refs,

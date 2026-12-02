@@ -135,6 +135,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   lfs checkout` when they look at files in the way, by `git lfs status` and
   `git lfs pointer --file` when they hash a file, or when the index is scanned
   for pointers.
+- `git lfs migrate import --fixup` leaves commits that are already on a remote
+  alone, and honors `--include-ref` and `--exclude-ref`, like a plain import.
+  Before, it rewrote the whole history of the branch. It also moves the other
+  branches and tags that point at a rewritten commit.
 
 ## [0.13.0] - 2026-12-02
 

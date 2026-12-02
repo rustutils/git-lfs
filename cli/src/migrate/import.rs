@@ -99,34 +99,7 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
         ));
     }
 
-    let sel = RefSelection {
-        branches: opts.branches.clone(),
-        everything: opts.everything,
-    };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(cwd, &sel)?;
-    for r in &opts.include_ref {
-        if !include_refs.iter().any(|x| x == r) {
-            include_refs.push(r.clone());
-        }
-    }
-    for r in &opts.exclude_ref {
-        if !exclude_refs.iter().any(|x| x == r) {
-            exclude_refs.push(r.clone());
-        }
-    }
-    super::validate_refs(cwd, &include_refs, &exclude_refs)?;
-    super::exclude_remote_refs(
-        cwd,
-        opts.everything,
-        (&opts.include_ref, &opts.exclude_ref),
-        opts.skip_fetch,
-        &mut exclude_refs,
-    )?;
-    if include_refs.is_empty() {
-        return Err(MigrateError::Other(
-            "no resolvable refs to migrate (empty repo?)".into(),
-        ));
-    }
+    let (include_refs, exclude_refs) = selected_refs(cwd, opts)?;
 
     print_pre_migrate_refs(cwd, &include_refs);
 
@@ -160,7 +133,7 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
 
     let mut object_map = super::export::create_object_map(opts.object_map.as_deref())?;
 
-    let stats = super::pipeline::run_pipeline_with_export_marks(
+    let stats = super::pipeline::run_pipeline(
         cwd,
         &include_refs,
         &exclude_refs,
@@ -218,6 +191,47 @@ pub(crate) fn escape_attr_path(p: &str) -> String {
     out
 }
 
+/// The refs to walk from and the refs to stop at.
+///
+/// They come from the branch arguments or `--everything`, then
+/// `--include-ref` and `--exclude-ref`, and commits already on a remote
+/// are left out as [`exclude_remote_refs`](super::exclude_remote_refs)
+/// says.
+fn selected_refs(
+    cwd: &Path,
+    opts: &ImportOptions,
+) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+    let sel = RefSelection {
+        branches: opts.branches.clone(),
+        everything: opts.everything,
+    };
+    let (mut include_refs, mut exclude_refs) = resolve_refs(cwd, &sel)?;
+    for r in &opts.include_ref {
+        if !include_refs.iter().any(|x| x == r) {
+            include_refs.push(r.clone());
+        }
+    }
+    for r in &opts.exclude_ref {
+        if !exclude_refs.iter().any(|x| x == r) {
+            exclude_refs.push(r.clone());
+        }
+    }
+    super::validate_refs(cwd, &include_refs, &exclude_refs)?;
+    super::exclude_remote_refs(
+        cwd,
+        opts.everything,
+        (&opts.include_ref, &opts.exclude_ref),
+        opts.skip_fetch,
+        &mut exclude_refs,
+    )?;
+    if include_refs.is_empty() {
+        return Err(MigrateError::Other(
+            "no resolvable refs to migrate (empty repo?)".into(),
+        ));
+    }
+    Ok((include_refs, exclude_refs))
+}
+
 // --------------------------------------------------------------------
 // --fixup mode
 // --------------------------------------------------------------------
@@ -226,20 +240,9 @@ pub(crate) fn escape_attr_path(p: &str) -> String {
 /// although their commit's attributes track them.
 ///
 /// Prints nothing when there's nothing to fix: t-migrate-fixup checks
-/// that stdout is empty. Unlike the default mode, this doesn't skip
-/// commits on a remote, ignores `--include-ref` and `--exclude-ref`,
-/// and doesn't move other local refs.
+/// that stdout is empty.
 fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
-    let sel = RefSelection {
-        branches: opts.branches.clone(),
-        everything: opts.everything,
-    };
-    let (include_refs, exclude_refs) = resolve_refs(cwd, &sel)?;
-    if include_refs.is_empty() {
-        return Err(MigrateError::Other(
-            "no resolvable refs to migrate (empty repo?)".into(),
-        ));
-    }
+    let (include_refs, exclude_refs) = selected_refs(cwd, opts)?;
 
     // Only the tips are checked for a symlinked `.gitattributes`.
     if super::export::any_attrs_symlink(cwd, &include_refs) {
@@ -249,6 +252,7 @@ fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError>
     }
 
     let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
     let stats = super::pipeline::run_pipeline(
         cwd,
         &include_refs,
@@ -256,11 +260,19 @@ fn import_fixup(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError>
         super::transform::Options::default(),
         Mode::Fixup,
         &store,
+        Some(marks_tmp.path()),
     )?;
 
     if stats.blobs_converted == 0 {
         // fast-import recreated the same commits, so no ref moved.
         return Ok(stats);
+    }
+
+    // The other branches and tags on the rewritten commits follow.
+    let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
+        .map_err(super::export::marks_error)?;
+    if !oid_map.is_empty() {
+        super::export::update_local_refs(cwd, &oid_map)?;
     }
 
     refresh_working_tree(cwd)?;

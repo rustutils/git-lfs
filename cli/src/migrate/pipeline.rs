@@ -19,32 +19,11 @@ use super::transform::{Mode, Options as TransformOptions, Stats, Transform};
 
 /// Rewrite the history between `include_refs` and `exclude_refs`.
 ///
-/// fast-import updates each ref fast-export names, with `--force`.
-pub fn run_pipeline(
-    cwd: &Path,
-    include_refs: &[String],
-    exclude_refs: &[String],
-    transform_opts: TransformOptions,
-    mode: Mode,
-    store: &Store,
-) -> Result<Stats, MigrateError> {
-    run_pipeline_with_export_marks(
-        cwd,
-        include_refs,
-        exclude_refs,
-        transform_opts,
-        mode,
-        store,
-        None,
-    )
-}
-
-/// Like [`run_pipeline`], and also has fast-import write its marks to
-/// `marks_path`.
-///
-/// With [`Stats::commit_marks`], the marks map each old commit to its
+/// fast-import updates each ref fast-export names, with `--force`, and
+/// writes its marks to `marks_path` if there is one. With
+/// [`Stats::commit_marks`], the marks map each old commit to its
 /// rewritten one.
-pub fn run_pipeline_with_export_marks(
+pub fn run_pipeline(
     cwd: &Path,
     include_refs: &[String],
     exclude_refs: &[String],

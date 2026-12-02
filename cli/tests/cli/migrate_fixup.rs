@@ -240,3 +240,80 @@ fn migrate_import_fixup_same_content_at_tracked_and_untracked_paths() {
     assert_eq!(repo.blob("refs/heads/main", "b.md"), Some(first));
     assert_eq!(repo.blob("refs/heads/main", "c.md"), Some(second));
 }
+
+/// A clone whose `main` has `a.txt` committed outside LFS and pushed,
+/// then `b.txt` the same way in a commit that isn't pushed.
+fn pushed_and_unpushed_corrupt(t: &Test) -> Repo<'_> {
+    let repo = t.remote_and_clone("fixup-pushed");
+    repo.write(
+        ".gitattributes",
+        "*.txt filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "track"]).ok();
+    repo.lfs(["uninstall"]).ok();
+    for name in ["a.txt", "b.txt"] {
+        repo.write(name, sized(name, 120));
+        repo.git(["add", name]).ok();
+        repo.git(["commit", "-m", name]).ok();
+        if name == "a.txt" {
+            repo.git(["push", "origin", "main"]).ok();
+        }
+    }
+    repo.lfs(["install"]).ok();
+    repo
+}
+
+/// Not from the shell suite. A commit that's already on the remote is
+/// left alone, as by a plain import.
+#[test]
+fn migrate_import_fixup_leaves_pushed_commits() {
+    let t = Test::new();
+    let repo = pushed_and_unpushed_corrupt(&t);
+    let pushed = repo.rev_parse("origin/main");
+    let b = oid_at(&repo, "main", "b.txt");
+
+    fixup(&repo, &[]).ok();
+
+    assert_eq!(repo.rev_parse("main^"), pushed);
+    repo.assert_pointer("refs/heads/main", "b.txt", &b, 120);
+}
+
+/// Not from the shell suite. `--exclude-ref` stops the walk, and
+/// `--include-ref` starts one.
+#[test]
+fn migrate_import_fixup_ref_options() {
+    let t = Test::new();
+    let repo = pushed_and_unpushed_corrupt(&t);
+    let a = oid_at(&repo, "main", "a.txt");
+    let b = oid_at(&repo, "main", "b.txt");
+    repo.git(["branch", "other", "main"]).ok();
+    repo.git(["tag", "keep", "main^"]).ok();
+    let kept = repo.rev_parse("keep");
+
+    fixup(
+        &repo,
+        &["--include-ref=refs/heads/other", "--exclude-ref=keep"],
+    )
+    .ok();
+
+    assert_eq!(repo.rev_parse("keep"), kept);
+    assert_eq!(repo.rev_parse("other^"), kept);
+    repo.assert_pointer("refs/heads/other", "b.txt", &b, 120);
+    // The rewritten commit's whole tree is fixed, as by upstream.
+    repo.assert_pointer("refs/heads/other", "a.txt", &a, 120);
+    // `main` was on the same commit, so it moved too.
+    assert_eq!(repo.rev_parse("main"), repo.rev_parse("other"));
+}
+
+/// Not from the shell suite. A tag on a rewritten commit moves with it.
+#[test]
+fn migrate_import_fixup_moves_tags() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked_corrupt(&t, Attrs::Plain);
+    repo.git(["tag", "v1", "main"]).ok();
+
+    fixup(&repo, &["main"]).ok();
+
+    assert_eq!(repo.rev_parse("v1"), repo.rev_parse("main"));
+}
