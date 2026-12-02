@@ -165,6 +165,48 @@ async fn download_restarts_when_a_resumed_range_is_wrong() {
     }
 }
 
+/// An object the server lists twice is downloaded once.
+#[tokio::test]
+async fn download_object_listed_twice_is_transferred_once() {
+    let server = MockServer::start().await;
+    let download_url = format!("{}/storage/{ABC_OID}", server.uri());
+    let object = json!({
+        "oid": ABC_OID, "size": 3,
+        "actions": { "download": { "href": download_url } }
+    });
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "transfer": "basic",
+            "objects": [object.clone(), object]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/storage/{ABC_OID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(ABC_BYTES))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let (_tmp, store, transfer) = make_transfer(&server);
+    let report = transfer
+        .download(
+            vec![ObjectSpec {
+                oid: ABC_OID.into(),
+                size: 3,
+            }],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(report.is_complete_success(), "{:?}", report.failed);
+    assert_eq!(report.succeeded, vec![ABC_OID.to_string()]);
+    assert!(store.contains_with_size(Oid::from_hex(ABC_OID).unwrap(), 3));
+}
+
 #[tokio::test]
 async fn download_hash_mismatch_is_failed_and_not_retried() {
     let server = MockServer::start().await;

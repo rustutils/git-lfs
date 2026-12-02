@@ -409,7 +409,13 @@ impl Transfer {
                 results.push((spec, Err(TransferError::NotInResponse)));
             }
         }
+        let mut seen: HashSet<String> = HashSet::new();
         for mut obj in resp.objects {
+            // An object listed twice is transferred once. Two transfers at
+            // once would write the same partial file.
+            if !seen.insert(obj.oid.clone()) {
+                continue;
+            }
             // Only act on objects this batch asked for, as upstream does.
             // An upload of any other OID would send whatever the store has
             // under it.

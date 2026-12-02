@@ -105,6 +105,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   download failed as corrupt.
 - A custom transfer adapter may write bytes that aren't UTF-8 to stderr.
   Before, nothing it wrote from then on was read or traced.
+- An object the server lists twice in one batch response is transferred
+  once. Before, two transfers of it ran at the same time and wrote to the same
+  partial file.
 
 ## [0.13.0] - 2026-12-02
 
