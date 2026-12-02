@@ -39,6 +39,7 @@ pub fn build(cwd: &Path, url: &str) -> reqwest::Client {
 /// share a client, and with it a connection pool.
 pub struct Clients {
     cwd: PathBuf,
+    user_agent: String,
     config: HttpConfig,
     cache: Mutex<HashMap<HttpOptions, reqwest::Client>>,
 }
@@ -51,6 +52,7 @@ impl Clients {
     pub fn load(cwd: &Path) -> Self {
         Self {
             cwd: cwd.to_owned(),
+            user_agent: user_agent(cwd),
             config: HttpConfig::load(cwd).unwrap_or_default(),
             cache: Mutex::new(HashMap::new()),
         }
@@ -65,22 +67,41 @@ impl Clients {
         if let Some(client) = cache.get(&opts) {
             return client.clone();
         }
-        let client = build_with(&self.cwd, &opts);
+        let client = build_with(&self.cwd, &opts, &self.user_agent);
         cache.insert(opts, client.clone());
         client
     }
 }
 
-/// Build a client with `opts`.
+/// The `User-Agent` to send: `GIT_LFS_USER_AGENT`, then `lfs.useragent`,
+/// then our own.
+///
+/// The setting is for getting past a server or proxy that only accepts
+/// some client names. It isn't read from `.lfsconfig`. Git's own
+/// `http.userAgent` is left to Git, so that either can be set alone.
+fn user_agent(cwd: &Path) -> String {
+    std::env::var_os("GIT_LFS_USER_AGENT")
+        .map(|v| v.to_string_lossy().into_owned())
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            git_lfs_git::config::get_effective(cwd, "lfs.useragent")
+                .ok()
+                .flatten()
+                .filter(|v| !v.is_empty())
+        })
+        .unwrap_or_else(git_lfs_api::user_agent)
+}
+
+/// Build a client with `opts` that sends `user_agent`.
 ///
 /// Files that can't be loaded are skipped.
-fn build_with(cwd: &Path, opts: &HttpOptions) -> reqwest::Client {
+fn build_with(cwd: &Path, opts: &HttpOptions, user_agent: &str) -> reqwest::Client {
     if let Some(value) = &opts.ssl_verify_invalid {
         warn_invalid_ssl_verify(value);
     }
     // Redirects are followed by `git_lfs_api::send_with_redirects`.
     let mut builder = reqwest::ClientBuilder::new()
-        .user_agent(git_lfs_api::user_agent())
+        .user_agent(user_agent)
         .redirect(reqwest::redirect::Policy::none());
 
     // The client certificate doesn't depend on how the server's

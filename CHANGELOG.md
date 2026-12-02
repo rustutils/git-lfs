@@ -8,6 +8,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `lfs.useragent` and the `GIT_LFS_USER_AGENT` environment variable set the
+  `User-Agent` header of every request, for a server or proxy that only lets
+  some client names through. The environment variable wins. Git's own
+  `http.userAgent` doesn't apply to Git LFS.
+
 ### Fixed
 
 - `git lfs migrate import` and `migrate export` keep the lines of the

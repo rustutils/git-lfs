@@ -126,7 +126,9 @@ come from reading the code.
   has a port.
 - **The `User-Agent` is `git-lfs-rs/<version>`**, not upstream's
   `git-lfs/<version>`, so a server can tell the two clients apart. A
-  server that only accepts `git-lfs/` needs fixing on its side.
+  server that only accepts `git-lfs/` needs fixing on its side. Until it
+  is, `lfs.useragent` or `GIT_LFS_USER_AGENT` sets the header. Upstream
+  has no such setting.
 - **`git lfs track` creates `.gitattributes` with the mode of any new
   file**, 0644 with the usual umask. Upstream asks for 0660, which gives
   0640.

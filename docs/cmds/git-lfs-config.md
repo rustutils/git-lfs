@@ -162,6 +162,10 @@ See `git-lfs-ext(1)` for inspecting the resolved chain.
 
   Don't abort the smudge filter when an LFS download fails. The pointer is left in the working tree as-is, and the surrounding `git checkout` (or whatever invoked smudge) reports success. Useful when you need to operate on a repository whose remote is temporarily unavailable, but be aware that scripts checking smudge exit status won't see the failure.
 
+- `lfs.useragent` / `GIT_LFS_USER_AGENT`
+
+  The `User-Agent` header of every request, in place of `git-lfs-rs/<version> (<os> <arch>)`. For a server or proxy that only lets some client names through. The environment variable wins. Git's own `http.userAgent` doesn't apply to Git LFS, so each can be set without the other.
+
 - `GIT_LFS_SKIP_SMUDGE`
 
   Skip pointer-to-content conversion in `git lfs smudge` and `git lfs filter-process`. Equivalent to running `git lfs install --skip-smudge` (which sets it via `filter.lfs.process`). Any value other than empty / `0` / `false` enables it.

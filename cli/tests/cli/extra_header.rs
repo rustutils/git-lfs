@@ -112,10 +112,9 @@ fn http_url_extraheader_with_mixed_case_urls() {
     assert_pushes_headers(&repo, &key);
 }
 
-/// Not from the shell suite. Every request has a `User-Agent`, with our
-/// own name and not upstream's `git-lfs`.
-#[test]
-fn requests_have_a_user_agent() {
+/// The `User-Agent` of the request that `git lfs locks` makes in a new
+/// repository, after `setup` has changed the command.
+fn sent_user_agent(dir: &str, config: Option<&str>, env: Option<&str>) -> String {
     use std::io::{Read, Write};
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -134,14 +133,47 @@ fn requests_have_a_user_agent() {
         stream
             .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .unwrap();
-        String::from_utf8_lossy(&head).to_lowercase()
+        String::from_utf8_lossy(&head).into_owned()
     });
 
     let t = Test::new();
-    let repo = t.init("user-agent");
+    let repo = t.init(dir);
     repo.git(["config", "lfs.url", &url]).ok();
-    repo.lfs(["locks"]).fails();
+    // Git's own setting, which Git LFS leaves to Git.
+    repo.git(["config", "http.userAgent", "for-git-only"]).ok();
+    if let Some(value) = config {
+        repo.git(["config", "lfs.useragent", value]).ok();
+    }
+    let mut command = repo.lfs_command().args(["locks"]);
+    if let Some(value) = env {
+        command = command.env("GIT_LFS_USER_AGENT", value);
+    }
+    command.run().fails();
 
     let head = server.join().unwrap();
-    assert!(head.contains("\r\nuser-agent: git-lfs-rs/"), "{head}");
+    head.lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(": ")?;
+            name.eq_ignore_ascii_case("user-agent")
+                .then(|| value.to_owned())
+        })
+        .unwrap_or_else(|| panic!("no User-Agent in:\n{head}"))
+}
+
+/// Not from the shell suite. Every request has a `User-Agent`, with our
+/// own name and not upstream's `git-lfs`.
+#[test]
+fn requests_have_a_user_agent() {
+    let agent = sent_user_agent("user-agent", None, None);
+    assert!(agent.starts_with("git-lfs-rs/"), "{agent}");
+}
+
+/// Not from the shell suite. `lfs.useragent` replaces the `User-Agent`,
+/// and `GIT_LFS_USER_AGENT` wins over it.
+#[test]
+fn user_agent_can_be_set() {
+    let agent = sent_user_agent("user-agent-config", Some("from-config/1"), None);
+    assert_eq!(agent, "from-config/1");
+    let agent = sent_user_agent("user-agent-env", Some("from-config/1"), Some("from-env/2"));
+    assert_eq!(agent, "from-env/2");
 }
