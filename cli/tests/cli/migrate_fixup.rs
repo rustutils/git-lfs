@@ -209,3 +209,34 @@ fn migrate_import_no_potential_fixup_fixup_gitattributes_with_macro() {
     repo.git(["commit", "-m", "macro"]).ok();
     assert_nothing_to_fix(&repo);
 }
+
+/// Not from the shell suite. A file is fixed by its own path, also when
+/// another file with the same content isn't tracked.
+#[test]
+fn migrate_import_fixup_same_content_at_tracked_and_untracked_paths() {
+    let t = Test::new();
+    let repo = t.init("migrate-fixup-shared-content");
+    repo.write(
+        ".gitattributes",
+        "*.txt filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    // In each pair, one name is tracked. The tracked one comes first in
+    // one pair and last in the other.
+    let first = sized("first", 60);
+    let second = sized("second", 70);
+    repo.write("a.txt", &first);
+    repo.write("b.md", &first);
+    repo.write("c.md", &second);
+    repo.write("d.txt", &second);
+    repo.lfs(["uninstall"]).ok();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo.lfs(["install"]).ok();
+
+    fixup(&repo, &["--everything"]).ok();
+
+    repo.assert_pointer("refs/heads/main", "a.txt", &oid(&first), 60);
+    repo.assert_pointer("refs/heads/main", "d.txt", &oid(&second), 70);
+    assert_eq!(repo.blob("refs/heads/main", "b.md"), Some(first));
+    assert_eq!(repo.blob("refs/heads/main", "c.md"), Some(second));
+}

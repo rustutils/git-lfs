@@ -281,7 +281,7 @@ impl<'a> Transform<'a> {
     /// added `.gitattributes` aren't converted.
     fn process_commit_fixup<W: Write>(
         &mut self,
-        c: Commit,
+        mut c: Commit,
         writer: &mut Writer<W>,
     ) -> io::Result<()> {
         self.stats.commits_seen += 1;
@@ -320,32 +320,54 @@ impl<'a> Transform<'a> {
             attrs.add_buffer_at(&self.opts.info_attrs, "");
         }
 
-        for change in &c.file_changes {
-            if let FileChange::Modify {
-                dataref: DataRef::Mark(m),
+        // Each path decides for itself, so a blob that is tracked at one
+        // path and not at another gets both versions.
+        for change in &mut c.file_changes {
+            let FileChange::Modify {
+                dataref,
                 path,
                 mode,
             } = change
-                && !is_attrs_path(path)
-                && !self.emitted.contains(m)
-                && let Some(content) = self.blob_buffer.remove(m)
-            {
-                // A symlink's blob is its target, never an LFS file.
-                if mode != "120000" && attrs.is_lfs_tracked(path) {
-                    let (out, _) = self.import_blob(path, content)?;
-                    writer.write(&Command::Blob(Blob {
-                        mark: Some(*m),
-                        original_oid: None,
-                        data: out,
-                    }))?;
-                } else {
-                    writer.write(&Command::Blob(Blob {
-                        mark: Some(*m),
-                        original_oid: None,
-                        data: content,
-                    }))?;
+            else {
+                continue;
+            };
+            let DataRef::Mark(m) = *dataref else {
+                continue;
+            };
+            if is_attrs_path(path) {
+                continue;
+            }
+            // A symlink's blob is its target, never an LFS file.
+            let tracked = mode != "120000" && attrs.is_lfs_tracked(path);
+            if self.emitted.contains(&m) {
+                if let Some(written) = self.written.get(&m).copied()
+                    && (tracked && !written.pointer) != written.converted
+                {
+                    let (alternate, _, _) = self.alternate(m, path, writer)?;
+                    *dataref = alternate;
                 }
-                self.emitted.insert(*m);
+            } else if let Some(content) = self.blob_buffer.remove(&m) {
+                let size = content.len() as u64;
+                let pointer = Pointer::parse(&content).is_ok();
+                let (out, converted) = if tracked {
+                    self.import_blob(path, content)?
+                } else {
+                    (content, false)
+                };
+                writer.write(&Command::Blob(Blob {
+                    mark: Some(m),
+                    original_oid: None,
+                    data: out,
+                }))?;
+                self.emitted.insert(m);
+                self.written.insert(
+                    m,
+                    Written {
+                        converted,
+                        size,
+                        pointer,
+                    },
+                );
             }
         }
 
@@ -549,7 +571,12 @@ impl<'a> Transform<'a> {
             Some(id) if converted_before => (DataRef::Sha(id), false),
             Some(id) => {
                 let content = read_blob(&self.opts.cwd, &id)?;
-                match self.transform_blob(path, content)? {
+                // In fixup, the caller has checked the attributes.
+                let transformed = match self.mode {
+                    Mode::Fixup => self.import_blob(path, content)?,
+                    _ => self.transform_blob(path, content)?,
+                };
+                match transformed {
                     (out, true) => {
                         let mark = self.alloc_fresh();
                         writer.write(&Command::Blob(Blob {

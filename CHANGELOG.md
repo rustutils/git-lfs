@@ -45,6 +45,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   existing file was written over.
 - `git lfs migrate` reports a branch or tag that it couldn't move to its
   rewritten commit. Before, that was silent.
+- `git lfs migrate import --fixup` decides for each path, like upstream. Before,
+  two files with the same content were both converted or both left alone,
+  whichever the first one's attributes said.
 
 ## [0.13.0] - 2026-12-02
 
