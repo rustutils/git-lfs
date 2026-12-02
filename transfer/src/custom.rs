@@ -274,9 +274,14 @@ impl Worker {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| adapter.path.clone());
         let stderr = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                trace(format_args!("xfer[{name}]: {}", line.trim()));
+            // By bytes, since a line needn't be UTF-8. If this stopped
+            // reading, the adapter's next write to stderr would fail.
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while let Ok(1..) = reader.read_until(b'\n', &mut line).await {
+                let text = String::from_utf8_lossy(&line);
+                trace(format_args!("xfer[{name}]: {}", text.trim()));
+                line.clear();
             }
         });
         Ok(Self {

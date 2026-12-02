@@ -103,6 +103,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A resumed download starts again when the server's reply doesn't begin
   where the partial file ends. Before, the reply was appended anyway, and the
   download failed as corrupt.
+- A custom transfer adapter may write bytes that aren't UTF-8 to stderr.
+  Before, nothing it wrote from then on was read or traced.
 
 ## [0.13.0] - 2026-12-02
 

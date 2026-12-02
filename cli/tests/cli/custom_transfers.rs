@@ -121,6 +121,40 @@ fn custom_transfer_upload_download() {
     assert_local_objects(&repo, 12);
 }
 
+/// Not from the shell suite. An adapter may write bytes that aren't UTF-8
+/// to stderr, and what it writes after them is still read.
+#[cfg(unix)]
+#[test]
+fn custom_transfer_with_stderr_that_is_not_utf8() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let repo = t.remote_and_clone("custom-transfer-stderr");
+    let adapter = t.dir().join("latin1-adapter");
+    std::fs::write(
+        &adapter,
+        "#!/bin/sh\nprintf 'caf\\351\\n' >&2\nexec lfstest-customadapter \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.command("git")
+        .args(["config", "lfs.customtransfer.testcustom.path"])
+        .args([&adapter])
+        .run()
+        .ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "Tracking"]).ok();
+    add_objects(&repo);
+
+    let run = traced(&repo, &["push", "origin", "main"])
+        .run()
+        .ok()
+        .has("Uploading LFS objects: 100% (12/12)");
+    let traced = run.count("xfer[latin1-adapter]:");
+    assert!(traced > 1, "{traced} lines\n{run}");
+}
+
 /// Clone the new remote `name` from its directory, not through the server.
 fn clone_from_directory<'a>(t: &'a Test, name: &str) -> Repo<'a> {
     t.remote(name);
