@@ -86,6 +86,10 @@ impl<W: Write> Writer<W> {
             self.line(b"author ", a.as_bytes())?;
         }
         self.line(b"committer ", c.committer.as_bytes())?;
+        for (kind, signature) in &c.signatures {
+            writeln!(self.inner, "gpgsig {kind}")?;
+            self.write_data_block(signature)?;
+        }
         if let Some(e) = &c.encoding {
             writeln!(self.inner, "encoding {e}")?;
         }
@@ -313,6 +317,7 @@ mod tests {
             original_oid: Some("abc".into()),
             author: Some("A <a@b> 1 +0000".into()),
             committer: "B <b@c> 2 +0000".into(),
+            signatures: vec![("sha1 ssh".into(), b"sig\n".to_vec())],
             encoding: Some("UTF-8".into()),
             message: b"hi".to_vec(),
             from: Some(":2".into()),
@@ -330,6 +335,7 @@ mod tests {
             "original-oid abc\n",
             "author A <a@b> 1 +0000\n",
             "committer B <b@c> 2 +0000\n",
+            "gpgsig sha1 ssh\ndata 4\nsig\n",
             "encoding UTF-8\n",
             "data 2\nhi\n",
             "from :2\n",

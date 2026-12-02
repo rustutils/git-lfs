@@ -51,6 +51,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate import --no-rewrite` checks every path before it converts
   any, like upstream. Before, a path that couldn't be converted left the files
   named before it as pointers in the working tree, uncommitted.
+- `git lfs migrate` keeps the signatures of signed commits, like upstream, so a
+  signed commit with nothing to convert comes out unchanged. The signature of
+  a commit that is rewritten no longer verifies. Before, every signature in the
+  rewritten history was dropped, which changed every commit after the first
+  signed one. This needs a Git whose `git fast-export` has `--signed-commits`.
 
 ## [0.13.0] - 2026-12-02
 

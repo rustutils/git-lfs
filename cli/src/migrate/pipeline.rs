@@ -113,6 +113,19 @@ pub fn run_pipeline_with_export_marks(
     Ok(stats)
 }
 
+/// Whether `git fast-export` has `--signed-commits`, going by its usage
+/// text.
+fn fast_export_has_signed_commits() -> bool {
+    Command::new("git")
+        .args(["fast-export", "-h"])
+        .output()
+        .is_ok_and(|out| {
+            [out.stdout, out.stderr]
+                .iter()
+                .any(|text| String::from_utf8_lossy(text).contains("signed-commits"))
+        })
+}
+
 fn spawn_fast_export(
     cwd: &Path,
     include: &[String],
@@ -143,6 +156,13 @@ fn spawn_fast_export(
         // points at, and fast-export refuses it.
         "--mark-tags",
     ]);
+    // A signed commit keeps its signature, as in upstream, so a commit
+    // with nothing to convert comes out the same. The signature of a
+    // commit that does change no longer verifies. The default is to
+    // drop them all. Older versions of Git don't have the option.
+    if fast_export_has_signed_commits() {
+        cmd.arg("--signed-commits=verbatim");
+    }
     for r in include {
         cmd.arg(r);
     }

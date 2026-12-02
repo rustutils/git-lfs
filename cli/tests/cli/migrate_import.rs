@@ -1400,3 +1400,74 @@ fn migrate_import_object_map_that_exists() {
     assert_ref_unmoved(&repo, "refs/heads/main", &main);
     assert_eq!(std::fs::read_to_string(&map).unwrap(), "kept\n");
 }
+
+/// Commit HEAD's tree again on top of HEAD, as a commit that is signed
+/// as far as Git can tell without checking the signature.
+fn commit_signed(repo: &Repo) {
+    let commit = format!(
+        "tree {}\nparent {}\nauthor A <a@example.com> 1 +0000\n\
+         committer A <a@example.com> 1 +0000\n\
+         gpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\n\
+         signed\n",
+        repo.rev_parse("HEAD^{tree}"),
+        repo.rev_parse("HEAD")
+    );
+    let id = repo
+        .command("git")
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .stdin(commit)
+        .run()
+        .ok();
+    repo.git(["update-ref", "HEAD", id.stdout().trim()]).ok();
+}
+
+/// Whether `git fast-export` can keep the signature of a commit.
+fn git_keeps_commit_signatures(repo: &Repo) -> bool {
+    let usage = repo
+        .command("git")
+        .args(["fast-export", "-h"])
+        .merged()
+        .run();
+    usage.stdout().contains("signed-commits")
+}
+
+/// Not from the shell suite. A signed commit with nothing to convert is
+/// left as it is, signature included, as upstream does.
+#[test]
+fn migrate_import_leaves_a_signed_commit_with_nothing_to_convert() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("a.txt", "one\n");
+    commit_files(&repo, "one");
+    commit_signed(&repo);
+    if !git_keeps_commit_signatures(&repo) {
+        return;
+    }
+    let head = repo.rev_parse("HEAD");
+
+    import(&repo, &["--everything", "--above=1mb"]).ok();
+
+    assert_ref_unmoved(&repo, "HEAD", &head);
+}
+
+/// Not from the shell suite. A signed commit that is rewritten keeps its
+/// signature, as upstream does, though it no longer verifies.
+#[test]
+fn migrate_import_keeps_the_signature_of_a_rewritten_commit() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("b.bin", "two\n");
+    commit_files(&repo, "one");
+    commit_signed(&repo);
+    if !git_keeps_commit_signatures(&repo) {
+        return;
+    }
+
+    import(&repo, &["--everything", "--include=*.bin"]).ok();
+
+    repo.assert_pointer("HEAD", "b.bin", &oid("two\n"), 4);
+    repo.git(["cat-file", "commit", "HEAD"])
+        .ok()
+        .has("gpgsig -----BEGIN PGP SIGNATURE-----")
+        .has("signed");
+}

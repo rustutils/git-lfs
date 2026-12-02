@@ -135,6 +135,9 @@ pub struct Commit {
     /// `<name> <email> <when>`, unparsed.
     pub author: Option<Name>,
     pub committer: Name,
+    /// The commit's signatures, each as the rest of its `gpgsig` line,
+    /// such as `sha1 openpgp`, and the signature itself.
+    pub signatures: Vec<(String, Vec<u8>)>,
     pub encoding: Option<String>,
     pub message: Vec<u8>,
     pub from: Option<String>,
@@ -286,6 +289,7 @@ impl<R: Read> Reader<R> {
         let mut original_oid = None;
         let mut author = None;
         let mut committer: Option<Name> = None;
+        let mut signatures = Vec::new();
         let mut encoding = None;
         let mut message = Vec::new();
         let mut from = None;
@@ -304,6 +308,18 @@ impl<R: Read> Reader<R> {
                 author = Some(rest.into());
             } else if let Some(rest) = line.strip_prefix(b"committer ") {
                 committer = Some(rest.into());
+            } else if let Some(rest) = line.strip_prefix(b"gpgsig ") {
+                let kind = text(rest)?;
+                let data = self
+                    .read_line()?
+                    .ok_or_else(|| io::Error::other("unexpected EOF in commit signature"))?;
+                let Some(len) = data.strip_prefix(b"data ") else {
+                    return Err(io::Error::other(format!(
+                        "expected the data of a commit signature, got {:?}",
+                        show(&data)
+                    )));
+                };
+                signatures.push((kind, self.read_data_block(len)?));
             } else if let Some(rest) = line.strip_prefix(b"encoding ") {
                 encoding = Some(text(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"data ") {
@@ -350,6 +366,7 @@ impl<R: Read> Reader<R> {
             original_oid,
             author,
             committer,
+            signatures,
             encoding,
             message,
             from,
