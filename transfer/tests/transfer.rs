@@ -106,6 +106,65 @@ async fn download_happy_path_writes_verified_bytes_to_store() {
     assert!(matches!(events.last(), Some(Event::Completed { .. })));
 }
 
+/// A 206 that doesn't start where the partial file ends isn't appended
+/// to it: the download starts again.
+#[tokio::test]
+async fn download_restarts_when_a_resumed_range_is_wrong() {
+    for content_range in [Some("bytes 0-2/3"), Some("nonsense"), None] {
+        let server = MockServer::start().await;
+        let download_url = format!("{}/storage/{ABC_OID}", server.uri());
+        Mock::given(method("POST"))
+            .and(path("/objects/batch"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "transfer": "basic",
+                "objects": [{
+                    "oid": ABC_OID, "size": 3,
+                    "actions": { "download": { "href": download_url } }
+                }]
+            })))
+            .mount(&server)
+            .await;
+        // Asked for bytes 1 to 2, the server sends all three.
+        let mut partial = ResponseTemplate::new(206).set_body_bytes(ABC_BYTES);
+        if let Some(value) = content_range {
+            partial = partial.insert_header("Content-Range", value);
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/storage/{ABC_OID}")))
+            .and(wiremock::matchers::header_exists("range"))
+            .respond_with(partial)
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/storage/{ABC_OID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(ABC_BYTES))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (_tmp, store, transfer) = make_transfer(&server);
+        let oid = Oid::from_hex(ABC_OID).unwrap();
+        store.prepare_incomplete_dir().unwrap();
+        std::fs::write(store.incomplete_path(oid), b"a").unwrap();
+        let report = transfer
+            .download(
+                vec![ObjectSpec {
+                    oid: ABC_OID.into(),
+                    size: 3,
+                }],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert!(report.is_complete_success(), "{:?}", report.failed);
+        assert!(store.contains_with_size(oid, 3), "{content_range:?}");
+    }
+}
+
 #[tokio::test]
 async fn download_hash_mismatch_is_failed_and_not_retried() {
     let server = MockServer::start().await;

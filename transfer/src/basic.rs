@@ -14,7 +14,9 @@ use git_lfs_api::{
 };
 use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
-use reqwest::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, RANGE};
+use reqwest::header::{
+    ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, RANGE,
+};
 use reqwest::{Body, Method, Response};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -178,6 +180,34 @@ pub(crate) async fn download(
 
     check_status(&resp, &action.href)?;
 
+    // A 206 must say it starts where the partial file ends, as upstream
+    // checks. Otherwise start again. Without the partial file, the second
+    // call sends no range, so this recurses at most once.
+    if let Some(offset) = resume_offset
+        && resp.status().as_u16() == 206
+        && content_range_start(&resp) != Some(offset)
+    {
+        if trace_enabled() {
+            eprintln!(
+                "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
+            );
+        }
+        let _ = std::fs::remove_file(&partial_path);
+        return Box::pin(download(
+            clients,
+            store,
+            oid,
+            size,
+            action,
+            extra_headers,
+            encoding,
+            zstd_slot,
+            auth,
+            events,
+        ))
+        .await;
+    }
+
     let server_resumed = matches!((resume_offset, resp.status().as_u16()), (Some(_), 206),);
     if let Some(offset) = resume_offset
         && server_resumed
@@ -254,6 +284,13 @@ pub(crate) async fn download(
     .map_err(|join_err| std::io::Error::other(join_err.to_string()))??;
 
     Ok(total)
+}
+
+/// The first byte of a `Content-Range: bytes <start>-<end>/<size>` header.
+fn content_range_start(resp: &Response) -> Option<u64> {
+    let value = resp.headers().get(CONTENT_RANGE)?.to_str().ok()?;
+    let (start, _) = value.trim().strip_prefix("bytes ")?.split_once('-')?;
+    start.trim().parse().ok()
 }
 
 type FrameDecoder = ruzstd::decoding::FrameDecoder;
