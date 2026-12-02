@@ -226,6 +226,17 @@ fn track_outside_git_repo() {
     let t = Test::new();
     let run = t.command(t.dir(), git_lfs()).args(["track", "*.foo"]).run();
     assert_eq!(run.code(), Some(128), "{run}");
+    // Beyond the shell test: the message, and the one inside the Git
+    // directory, where `.gitattributes` has no place.
+    assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+    let repo = t.init("repo");
+    let run = repo.at(".git").lfs(["track", "*.foo"]);
+    assert_eq!(run.code(), Some(128), "{run}");
+    assert_eq!(
+        run.stdout(),
+        "This operation must be run in a work tree.\n",
+        "{run}"
+    );
 }
 
 #[test]

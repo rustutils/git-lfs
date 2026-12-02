@@ -301,21 +301,20 @@ fn list(cwd: &Path, json: bool, no_excluded: bool) -> Result<u8, Box<dyn std::er
 
 /// The root of the work tree, which honors `GIT_WORK_TREE`.
 ///
-/// Outside a repository, or inside the Git directory, prints an error and
-/// returns exit code 128.
-fn check_repo_context(cwd: &Path) -> Result<std::path::PathBuf, u8> {
-    let work_tree = match git_lfs_git::work_tree_root(cwd) {
-        Ok(p) => p,
-        Err(_) => {
-            eprintln!("fatal: not in a git repository");
-            return Err(128);
-        }
-    };
-    if git_bool(cwd, "--is-inside-git-dir") == Some(true) {
-        eprintln!("fatal: this operation must be run in a work tree");
+/// Outside a repository, in a bare one, or inside the Git directory,
+/// prints upstream's message on stdout and returns exit code 128.
+pub(crate) fn check_repo_context(cwd: &Path) -> Result<std::path::PathBuf, u8> {
+    if !crate::fetch::is_in_git_repo(cwd) {
+        println!("Not in a Git repository.");
         return Err(128);
     }
-    Ok(work_tree)
+    match git_lfs_git::work_tree_root(cwd) {
+        Ok(work_tree) if git_bool(cwd, "--is-inside-git-dir") != Some(true) => Ok(work_tree),
+        _ => {
+            println!("This operation must be run in a work tree.");
+            Err(128)
+        }
+    }
 }
 
 /// Check `lfs.repositoryformatversion` in the local config, like

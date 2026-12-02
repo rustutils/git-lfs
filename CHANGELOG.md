@@ -172,6 +172,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   request.
 - A `Retry-After` header that gives a date is honored. Before, only a number
   of seconds was, and a date fell back to the usual backoff.
+- `git lfs track` and `git lfs untrack` print `Not in a Git repository.`
+  outside a repository and `This operation must be run in a work tree.` in a
+  bare repository or inside the Git directory, on stdout, like the other
+  commands. Before, both cases printed `fatal: not in a git repository` on
+  stderr.
 
 ## [0.13.0] - 2026-12-02
 

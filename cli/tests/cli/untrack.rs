@@ -34,6 +34,17 @@ fn untrack_outside_git_repo() {
     let run = t.repo("outside").lfs(["untrack", "*.foo"]);
 
     assert_eq!(run.code(), Some(128), "{run}");
+    // Beyond the shell test: the message, and the one inside the Git
+    // directory.
+    assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+    let repo = t.init("repo");
+    let run = repo.at(".git").lfs(["untrack", "*.foo"]);
+    assert_eq!(run.code(), Some(128), "{run}");
+    assert_eq!(
+        run.stdout(),
+        "This operation must be run in a work tree.\n",
+        "{run}"
+    );
 }
 
 #[test]

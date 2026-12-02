@@ -712,7 +712,7 @@ pub(crate) fn print_starting_progress(cwd: &Path, verb: &str, total: usize) {
     }
 }
 
-fn is_in_git_repo(cwd: &Path) -> bool {
+pub(crate) fn is_in_git_repo(cwd: &Path) -> bool {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)

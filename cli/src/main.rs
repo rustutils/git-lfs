@@ -1274,12 +1274,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             // directory, or at the work tree root if `GIT_WORK_TREE`
             // points elsewhere. A bare repository fails like no
             // repository.
-            let work_tree = match git_lfs_git::work_tree_root(&cwd) {
+            let work_tree = match track_cmd::check_repo_context(&cwd) {
                 Ok(p) => p,
-                Err(_) => {
-                    eprintln!("fatal: not in a git repository");
-                    return Ok(128);
-                }
+                Err(code) => return Ok(code),
             };
             let attrs_dir = if cwd.starts_with(&work_tree) {
                 cwd.clone()
