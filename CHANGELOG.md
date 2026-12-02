@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   index, list the worktrees, or list the refs. Before, it carried on as if
   there were nothing to keep there, so with a damaged index it deleted the
   objects of staged files.
+- An object that the server leaves out of its answer to a batch request counts
+  as failed, with `The server did not answer for this object.` Before, it was
+  taken as done, so a push could succeed without the object on the server.
 
 ## [0.13.0] - 2026-12-02
 

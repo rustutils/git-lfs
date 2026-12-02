@@ -66,6 +66,10 @@ pub enum TransferError {
     #[error("The server returned an unknown OID.")]
     UnknownOid,
 
+    /// The batch response left out an object that was requested.
+    #[error("The server did not answer for this object.")]
+    NotInResponse,
+
     /// The batch response named a hash algorithm other than `sha256`.
     #[error("unsupported hash algorithm: {0}")]
     UnsupportedHashAlgo(String),
@@ -197,6 +201,7 @@ impl TransferError {
             | TransferError::Corrupt { .. }
             | TransferError::InvalidOid(_)
             | TransferError::UnknownOid
+            | TransferError::NotInResponse
             | TransferError::UnsupportedHashAlgo(_)
             | TransferError::InsecureRedirect
             | TransferError::Redirect(_)

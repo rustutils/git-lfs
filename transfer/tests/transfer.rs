@@ -335,6 +335,48 @@ async fn download_per_object_error_surfaces_in_report() {
     assert!(err.to_string().contains("Object does not exist"));
 }
 
+/// An object the server leaves out of its response counts as failed.
+#[tokio::test]
+async fn object_missing_from_the_batch_response_is_failed() {
+    const OTHER_OID: &str = "0000000000000000000000000000000000000000000000000000000000000001";
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "transfer": "basic",
+            "objects": [{ "oid": ABC_OID, "size": 3 }]
+        })))
+        .mount(&server)
+        .await;
+
+    let (_tmp, store, transfer) = make_transfer(&server);
+    store.insert(&mut &ABC_BYTES[..]).unwrap();
+    let report = transfer
+        .upload(
+            vec![
+                ObjectSpec {
+                    oid: ABC_OID.into(),
+                    size: 3,
+                },
+                ObjectSpec {
+                    oid: OTHER_OID.into(),
+                    size: 5,
+                },
+            ],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(report.succeeded, [ABC_OID]);
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    let (oid, err) = &report.failed[0];
+    assert_eq!(oid, OTHER_OID);
+    assert!(err.to_string().contains("did not answer"), "{err}");
+}
+
 #[tokio::test]
 async fn download_action_4xx_is_failed_without_retry() {
     let server = MockServer::start().await;
@@ -1069,12 +1111,25 @@ async fn object_the_batch_didnt_ask_for_is_not_uploaded() {
     };
     let report = transfer.upload(vec![spec], None, None).await.unwrap();
 
-    assert_eq!(report.failed.len(), 1);
-    assert_eq!(report.failed[0].0, other_oid);
-    assert_eq!(
-        report.failed[0].1.to_string(),
-        "The server returned an unknown OID."
-    );
+    // The object it asked for wasn't answered, so that fails too.
+    let mut failed: Vec<(String, String)> = report
+        .failed
+        .iter()
+        .map(|(oid, err)| (oid.clone(), err.to_string()))
+        .collect();
+    failed.sort();
+    let mut expected = vec![
+        (
+            ABC_OID.to_owned(),
+            "The server did not answer for this object.".to_owned(),
+        ),
+        (
+            other_oid.clone(),
+            "The server returned an unknown OID.".to_owned(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(failed, expected);
     let puts = server
         .received_requests()
         .await

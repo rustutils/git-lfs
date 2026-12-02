@@ -396,6 +396,19 @@ impl Transfer {
         let mut join: JoinSet<(String, Result<(), TransferError>)> = JoinSet::new();
 
         let mut results = Vec::new();
+        // An object the server leaves out has neither succeeded nor
+        // failed, so a caller that only looks at failures would take it
+        // for done. Count it as failed.
+        let answered: HashSet<&str> = resp.objects.iter().map(|o| o.oid.as_str()).collect();
+        for (oid, size) in &req_sizes {
+            if !answered.contains(oid.as_str()) {
+                let spec = ObjectSpec {
+                    oid: oid.clone(),
+                    size: *size,
+                };
+                results.push((spec, Err(TransferError::NotInResponse)));
+            }
+        }
         for mut obj in resp.objects {
             // Only act on objects this batch asked for, as upstream does.
             // An upload of any other OID would send whatever the store has
