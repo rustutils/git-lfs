@@ -211,3 +211,29 @@ fn update_outside_git_repository() {
     assert!(run.stdout().contains("Not in a Git repository"), "{run}");
     assert!(!dir.path().join("hooks").exists(), "hooks directory made");
 }
+
+/// Not from the shell suite. An access value that is set twice is
+/// rewritten or removed as a whole.
+#[test]
+fn update_lfs_url_access_set_twice() {
+    let t = Test::new();
+    let repo = t.init("update-access-twice");
+    for (url, value) in [
+        ("https://example.com", "private"),
+        ("https://example3.com", "other"),
+    ] {
+        let key = format!("lfs.{url}.access");
+        repo.git(["config", "--add", &key, value]).ok();
+        repo.git(["config", "--add", &key, value]).ok();
+    }
+
+    repo.lfs(["update"]).ok();
+
+    for (url, value) in [
+        ("https://example.com", "basic\n"),
+        ("https://example3.com", ""),
+    ] {
+        let run = repo.git(["config", "--get-all", &format!("lfs.{url}.access")]);
+        assert_eq!(run.stdout(), value, "{url}");
+    }
+}

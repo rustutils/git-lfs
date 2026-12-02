@@ -158,12 +158,13 @@ pub fn get_from_lfsconfig(cwd: &Path, key: &str) -> Result<Option<String>, Error
         .and_then(|vs| vs.last().cloned()))
 }
 
-/// Set `key = value` in the given scope.
+/// Set `key = value` in the given scope, in place of every value the key
+/// has there.
 pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), Error> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["config", scope.flag(), key, value])
+        .args(["config", scope.flag(), "--replace-all", key, value])
         .output()?;
     if out.status.success() {
         Ok(())
@@ -174,18 +175,18 @@ pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(),
     }
 }
 
-/// Unset `key` in the given scope.
+/// Unset every value of `key` in the given scope.
 ///
 /// Returns `Ok(())` if the key wasn't set.
 pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["config", scope.flag(), "--unset", key])
+        .args(["config", scope.flag(), "--unset-all", key])
         .output()?;
     match out.status.code() {
         Some(0) => Ok(()),
-        // git config --unset exits 5 when the key isn't set.
+        // `git config --unset-all` exits 5 when the key isn't set.
         Some(5) => Ok(()),
         _ => Err(Error::Failed(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),

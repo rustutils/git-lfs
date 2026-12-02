@@ -82,6 +82,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `lfs.<url>.access` in `.lfsconfig` applies to every URL under `<url>`, and
   to requests as well as to `git lfs env`. Before, only `git lfs env` read it,
   and only for the exact URL.
+- A setting with several values is replaced or removed as a whole. Before,
+  `git lfs uninstall` left a `filter.lfs.*` setting that was set twice and
+  reported success, and `git lfs update` left such an `lfs.<url>.access`
+  after saying it had changed it.
 
 ## [0.13.0] - 2026-12-02
 

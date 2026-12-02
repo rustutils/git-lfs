@@ -274,7 +274,7 @@ fn scoped_unset(cwd: &Path, scope: &InstallScope, key: &str) -> Result<(), Insta
     let args = vec![
         "config".into(),
         scope_arg.clone(),
-        "--unset".into(),
+        "--unset-all".into(),
         key.into(),
     ];
     let out = Command::new("git")
@@ -282,7 +282,7 @@ fn scoped_unset(cwd: &Path, scope: &InstallScope, key: &str) -> Result<(), Insta
         .arg(cwd)
         .arg("config")
         .arg(&scope_arg)
-        .args(["--unset", key])
+        .args(["--unset-all", key])
         .output()?;
     match out.status.code() {
         // 5 means the key wasn't set.

@@ -186,6 +186,21 @@ fn uninstall_local() {
     );
 }
 
+/// Not from the shell suite. A filter setting with several values is
+/// removed as a whole.
+#[test]
+fn uninstall_local_with_a_setting_set_twice() {
+    let t = Test::new();
+    let repo = t.init("t-uninstall-local-twice");
+    repo.lfs(["install", "--local"]).ok();
+    repo.git(["config", "--local", "--add", "filter.lfs.clean", "other"])
+        .ok();
+
+    repo.lfs(["uninstall", "--local"]).ok();
+
+    assert_no_filters(&repo, &["--local"]);
+}
+
 /// `--file` is meant for other global config files, such as
 /// `$XDG_CONFIG_HOME/git/config`, so it says the global config was
 /// removed.
