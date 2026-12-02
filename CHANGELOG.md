@@ -132,6 +132,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - When the server refuses an `Authorization` header set with
   `http.extraHeader`, the request fails with that 401. Before, the credential
   helpers were asked, and the retry carried two `Authorization` headers.
+- `git lfs migrate export` no longer crashes on a pointer that claims a
+  huge size. Before, it tried to set aside that much memory.
 
 ## [0.13.0] - 2026-12-02
 

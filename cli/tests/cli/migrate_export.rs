@@ -545,3 +545,47 @@ fn migrate_export_keeps_the_objects_of_stashed_changes() {
     repo.refute_local_object(&oid(&md));
     repo.assert_local_object(&oid(&stashed), stashed.len());
 }
+
+/// Not from the shell suite. A pointer's size is whatever it says, so
+/// memory for the object isn't set aside from it.
+#[test]
+fn migrate_export_pointer_with_a_huge_size() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "one"]).ok();
+    // The same pointer, claiming an exabyte.
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 1152921504606846976\n",
+        oid("a\n")
+    );
+    let blob = repo
+        .command("git")
+        .args(["hash-object", "-w", "--stdin", "--no-filters"])
+        .stdin(pointer)
+        .run()
+        .ok()
+        .stdout()
+        .trim()
+        .to_owned();
+    repo.git([
+        "update-index",
+        "--cacheinfo",
+        &format!("100644,{blob},a.dat"),
+    ])
+    .ok();
+    repo.git(["commit", "-m", "two"]).ok();
+
+    repo.lfs([
+        "migrate",
+        "export",
+        "--include=*.dat",
+        "--everything",
+        "--yes",
+    ])
+    .ok();
+
+    assert_eq!(repo.blob("HEAD", "a.dat").as_deref(), Some("a\n"));
+}

@@ -640,7 +640,8 @@ impl<'a> Transform<'a> {
             }
             Err(e) => return Err(e),
         };
-        let mut buf = Vec::with_capacity(pointer.size as usize);
+        // Not sized from the pointer, whose size is whatever it says.
+        let mut buf = Vec::new();
         std::io::Read::read_to_end(&mut file, &mut buf)?;
         self.stats.blobs_converted += 1;
         self.stats.bytes_converted += pointer.size;
