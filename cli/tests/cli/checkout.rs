@@ -766,3 +766,26 @@ fn checkout_leaves_a_read_only_pointer_whose_object_is_not_local() {
     assert_eq!(repo.read("a.dat"), pointer);
     repo.refute_writeable("a.dat");
 }
+
+/// Not from the shell suite. Progress goes to stderr, and stdout stays
+/// empty. Upstream writes it to stdout.
+#[test]
+fn checkout_progress_goes_to_stderr() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "one"]).ok();
+    std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+
+    let run = repo.lfs(["checkout"]).ok();
+
+    assert_eq!(run.stdout(), "", "{run}");
+    assert!(
+        run.stderr()
+            .contains("Checking out LFS objects: 100% (1/1), 2 B"),
+        "{run}"
+    );
+    assert_eq!(repo.read("a.dat"), "a\n");
+}

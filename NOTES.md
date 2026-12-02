@@ -113,6 +113,10 @@ come from reading the code.
   reads them from there for a checkout.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
+- **Progress goes to stderr**, as Git's own does: the `Downloading`,
+  `Checking out` and `Uploading LFS objects` lines of `fetch`, `pull`,
+  `checkout`, `prune` and `push`. Upstream writes them to stdout. That
+  keeps stdout for output a script reads.
 - **A certificate or key file that can't be loaded gets a warning**, and
   the request goes on without it. Upstream fails the request when it's
   the client certificate, and says nothing when it's `http.sslCAInfo`.
