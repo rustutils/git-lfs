@@ -94,6 +94,9 @@ impl HttpConfig {
             .scoped
             .iter()
             .filter(|(prefix, _, _)| url_matches(prefix, url))
+            // Latest first, so a key set twice for a URL gives its last
+            // value, as in Git. The sort below keeps this order.
+            .rev()
             .collect();
         matching.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
         let get = |key: &str| {
@@ -368,6 +371,9 @@ fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error>
             entries.push((prefix.to_owned(), subkey.to_owned(), value.to_owned()));
         }
     }
+    // Latest first, so a key set twice for a URL gives its last value, as
+    // in Git. The sort keeps this order.
+    entries.reverse();
     entries.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
     Ok(Scoped(entries))
 }
@@ -463,6 +469,28 @@ mod tests {
         let storage = config.options_for("https://storage.test/abc");
         assert_eq!(storage.ssl_verify, None);
         assert_eq!(storage.ssl_ca_info.as_deref(), Some("/global.pem"));
+    }
+
+    #[test]
+    fn a_scoped_key_set_twice_gives_its_last_value() {
+        let repo = repo_with("http.https://lfs.test.sslCAInfo", "/first.pem");
+        let add = |key: &str, value: &str| {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(["config", "--add", key, value])
+                .status()
+                .unwrap();
+            assert!(status.success());
+        };
+        add("http.https://lfs.test.sslCAInfo", "/last.pem");
+        add("lfs.https://lfs.test.access", "basic");
+        add("lfs.https://lfs.test.access", "none");
+
+        let opts = HttpOptions::for_url(repo.path(), "https://lfs.test/x").unwrap();
+        assert_eq!(opts.ssl_ca_info.as_deref(), Some("/last.pem"));
+        let access = lfs_url_value(repo.path(), "https://lfs.test/x", "access");
+        assert_eq!(access.as_deref(), Some("none"));
     }
 
     #[test]

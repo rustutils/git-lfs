@@ -850,3 +850,19 @@ fn env_with_values_that_are_not_utf8() {
     assert_ne!(run.code(), Some(101), "{run}");
     run.lacks("panicked");
 }
+
+/// Not from the shell suite. A setting for a URL that is set twice gives
+/// its last value, as in Git.
+#[test]
+fn env_with_a_url_setting_set_twice() {
+    let t = Test::new();
+    let repo = t.init("env-url-twice");
+    let url = "https://lfs.test/repo.git/info/lfs";
+    repo.git(["config", "lfs.url", url]).ok();
+    let key = format!("lfs.{url}.access");
+    repo.git(["config", "--add", &key, "none"]).ok();
+    repo.git(["config", "--add", &key, "basic"]).ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!("Endpoint={url} (auth=basic)"));
+}

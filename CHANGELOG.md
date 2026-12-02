@@ -76,6 +76,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   with a parse error.
 - When `.netrc` has several logins for a host, the username in the remote's
   URL picks the entry. Before, the first entry for the host was used.
+- A setting for a URL that is set twice, such as `lfs.<url>.access` or
+  `http.<url>.sslCAInfo`, takes its last value, as in Git. Before, it took
+  the first.
 
 ## [0.13.0] - 2026-12-02
 
