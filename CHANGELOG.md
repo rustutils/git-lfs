@@ -8,6 +8,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- `git lfs migrate import` and `migrate export` keep the lines of the
+  top-level `.gitattributes` when another file has the same content, such as a
+  `.gitattributes` in a subdirectory. Before, the rewritten file had only the
+  new LFS lines.
+
 ## [0.13.0] - 2026-12-02
 
 Brings behavior closer to upstream in many small ways: exit codes, the default

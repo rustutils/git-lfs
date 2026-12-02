@@ -372,7 +372,10 @@ impl<'a> Transform<'a> {
     }
 
     /// The content of the `.gitattributes` blob `dataref`, from the
-    /// buffer, from an earlier commit, or from the repository for an ID.
+    /// buffer, from an earlier commit, or from the repository.
+    ///
+    /// A blob that was already written out for another path is read from
+    /// the repository by its original ID.
     fn attrs_content(&mut self, dataref: &DataRef) -> io::Result<Option<Vec<u8>>> {
         let key = match dataref {
             DataRef::Mark(m) => format!(":{m}"),
@@ -382,9 +385,10 @@ impl<'a> Transform<'a> {
             return Ok(Some(content.clone()));
         }
         let content = match dataref {
-            DataRef::Mark(m) => match self.blob_buffer.get(m) {
-                Some(content) => content.clone(),
-                None => return Ok(None),
+            DataRef::Mark(m) => match (self.blob_buffer.get(m), self.original_ids.get(m)) {
+                (Some(content), _) => content.clone(),
+                (None, Some(id)) => read_blob(&self.opts.cwd, id)?,
+                (None, None) => return Ok(None),
             },
             DataRef::Sha(id) => read_blob(&self.opts.cwd, id)?,
         };
@@ -401,6 +405,10 @@ impl<'a> Transform<'a> {
         if let (Some(mark), Some(oid)) = (c.mark, c.original_oid.as_ref()) {
             self.stats.commit_marks.push((mark, oid.clone()));
         }
+
+        // Read before any blob leaves the buffer: another file in this
+        // commit may have the same blob.
+        let existing_attrs = self.read_existing_attrs(&c)?;
 
         // No `.gitattributes` is converted, as in upstream. The original
         // top-level one is never written out: it's replaced below. Nested
@@ -482,7 +490,6 @@ impl<'a> Transform<'a> {
             }
         }
 
-        let existing_attrs = self.read_existing_attrs(&c);
         let new_attrs = build_attrs(
             &existing_attrs,
             &self.attrs_add,
@@ -613,25 +620,24 @@ impl<'a> Transform<'a> {
         Ok((buf, true))
     }
 
-    fn read_existing_attrs(&self, c: &Commit) -> String {
+    /// The content of the top-level `.gitattributes` that `c` writes, or
+    /// nothing if it doesn't write one.
+    fn read_existing_attrs(&mut self, c: &Commit) -> io::Result<String> {
         for ch in &c.file_changes {
-            if let FileChange::Modify {
-                dataref: DataRef::Mark(m),
-                path,
-                ..
-            } = ch
-                && path == ATTRS_PATH
-                && let Some(bytes) = self.blob_buffer.get(m)
-            {
-                return String::from_utf8_lossy(bytes).into_owned();
-            }
-            if let FileChange::ModifyInline { path, data, .. } = ch
-                && path == ATTRS_PATH
-            {
-                return String::from_utf8_lossy(data).into_owned();
+            let content = match ch {
+                FileChange::Modify { dataref, path, .. } if path == ATTRS_PATH => {
+                    self.attrs_content(dataref)?
+                }
+                FileChange::ModifyInline { path, data, .. } if path == ATTRS_PATH => {
+                    Some(data.clone())
+                }
+                _ => None,
+            };
+            if let Some(content) = content {
+                return Ok(String::from_utf8_lossy(&content).into_owned());
             }
         }
-        String::new()
+        Ok(String::new())
     }
 
     fn add_pattern_for_path(&mut self, path: &str) {

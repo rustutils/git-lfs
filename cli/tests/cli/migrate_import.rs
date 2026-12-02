@@ -1316,3 +1316,48 @@ fn migrate_import_keeps_a_signed_tag() {
         .has("release")
         .has("-----BEGIN PGP SIGNATURE-----");
 }
+
+/// Not from the shell suite. The top-level `.gitattributes` keeps its
+/// own lines when another file in the commit has the same content.
+#[test]
+fn migrate_import_keeps_gitattributes_lines_shared_with_another_file() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write(".gitattributes", "*.txt text\n");
+    repo.write("sub/.gitattributes", "*.txt text\n");
+    repo.write("a.bin", "binary\n");
+    commit_files(&repo, "first");
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    assert_attrs(
+        &repo,
+        "HEAD",
+        &["*.txt text", "*.bin filter=lfs diff=lfs merge=lfs -text"],
+    );
+    assert_eq!(
+        repo.blob("HEAD", "sub/.gitattributes").as_deref(),
+        Some("*.txt text\n")
+    );
+}
+
+/// Not from the shell suite. The same, when the other file with that
+/// content came in an earlier commit.
+#[test]
+fn migrate_import_keeps_gitattributes_lines_shared_with_an_earlier_file() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("notes", "*.txt text\n");
+    repo.write("a.bin", "binary\n");
+    commit_files(&repo, "first");
+    repo.write(".gitattributes", "*.txt text\n");
+    commit_files(&repo, "second");
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    assert_attrs(
+        &repo,
+        "HEAD",
+        &["*.txt text", "*.bin filter=lfs diff=lfs merge=lfs -text"],
+    );
+}
