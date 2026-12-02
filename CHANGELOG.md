@@ -74,6 +74,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   x86_64)`. Before, none was sent.
 - `git lfs lock` reads a gzipped response from the server. Before, it failed
   with a parse error.
+- When `.netrc` has several logins for a host, the username in the remote's
+  URL picks the entry. Before, the first entry for the host was used.
 
 ## [0.13.0] - 2026-12-02
 

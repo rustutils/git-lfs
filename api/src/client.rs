@@ -482,9 +482,11 @@ impl Client {
         let filled_already = self.filled.lock().unwrap().is_some();
         if filled_already && let Some(helper) = self.credentials.clone() {
             let query = self.cred_query();
-            if let Ok(Some(c)) = tokio::task::spawn_blocking(move || helper.fill(&query))
-                .await
-                .unwrap_or(Ok(None))
+            let ctx = self.fill_context(Vec::new(), Vec::new());
+            if let Ok(Some(c)) =
+                tokio::task::spawn_blocking(move || helper.fill_with_context(&query, &ctx))
+                    .await
+                    .unwrap_or(Ok(None))
             {
                 *self.auth.lock().unwrap() = auth_from_creds(&c);
                 *self.filled.lock().unwrap() = Some((self.cred_query(), c));

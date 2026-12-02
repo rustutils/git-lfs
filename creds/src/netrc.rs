@@ -31,7 +31,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::helper::{Credentials, Helper, HelperError, HelperOutcome};
+use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
 use crate::trace::trace_enabled;
 
@@ -91,25 +91,38 @@ impl NetrcCredentialHelper {
         Some(Self::from_contents(&content))
     }
 
-    /// Find the entry for `host`.
+    /// Find the entry for `host`, and for `login` if there is one.
     ///
     /// Returns the first `machine` whose name equals `host` ignoring ASCII
-    /// case, or else the first `default` block.
-    fn find_machine(&self, host: &str) -> Option<&NetrcEntry> {
+    /// case and whose login is `login`, or else the first `default`
+    /// block, like upstream. Without a login, or with an empty one, any
+    /// login matches.
+    fn find_machine(&self, host: &str, login: Option<&str>) -> Option<&NetrcEntry> {
+        let login = login.filter(|l| !l.is_empty());
         self.entries
             .iter()
-            .find(|e| e.machine.eq_ignore_ascii_case(host))
+            .find(|e| e.machine.eq_ignore_ascii_case(host) && login.is_none_or(|l| e.login == l))
             .or_else(|| self.entries.iter().find(|e| e.machine == "*"))
     }
 }
 
 impl Helper for NetrcCredentialHelper {
     fn fill(&self, query: &Query) -> Result<Option<Credentials>, HelperError> {
+        self.fill_with_context(query, &FillContext::default())
+    }
+
+    /// A username in `ctx`, from the URL, picks the entry with that
+    /// login when a host has several.
+    fn fill_with_context(
+        &self,
+        query: &Query,
+        ctx: &FillContext,
+    ) -> Result<Option<Credentials>, HelperError> {
         let host = strip_port(&query.host);
         if self.skip.lock().unwrap().contains(host) {
             return Ok(None);
         }
-        let Some(entry) = self.find_machine(host) else {
+        let Some(entry) = self.find_machine(host, ctx.username.as_deref()) else {
             return Ok(None);
         };
         trace_netrc_fill(&query.protocol, &query.host, &entry.login, &query.path);
@@ -118,7 +131,7 @@ impl Helper for NetrcCredentialHelper {
 
     fn approve(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
         let host = strip_port(&query.host);
-        let Some(entry) = self.find_machine(host) else {
+        let Some(entry) = self.find_machine(host, Some(&creds.username)) else {
             return Ok(HelperOutcome::Continue);
         };
         if entry.login != creds.username || entry.password != creds.password {
@@ -132,7 +145,7 @@ impl Helper for NetrcCredentialHelper {
 
     fn reject(&self, query: &Query, creds: &Credentials) -> Result<HelperOutcome, HelperError> {
         let host = strip_port(&query.host);
-        let Some(entry) = self.find_machine(host) else {
+        let Some(entry) = self.find_machine(host, Some(&creds.username)) else {
             return Ok(HelperOutcome::Continue);
         };
         if entry.login != creds.username || entry.password != creds.password {
@@ -346,6 +359,33 @@ mod tests {
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "a");
+    }
+
+    #[test]
+    fn username_picks_among_logins_for_a_host() {
+        let h = NetrcCredentialHelper::from_contents(
+            "machine example.com login alice password one\n\
+             machine example.com login bob password two\n",
+        );
+        let q = Query {
+            protocol: "https".into(),
+            host: "example.com".into(),
+            path: String::new(),
+        };
+        let fill = |username: Option<&str>| {
+            let ctx = FillContext {
+                username: username.map(str::to_owned),
+                ..FillContext::default()
+            };
+            h.fill_with_context(&q, &ctx).unwrap()
+        };
+        assert_eq!(fill(Some("bob")), Some(Credentials::new("bob", "two")));
+        assert_eq!(fill(Some("alice")), Some(Credentials::new("alice", "one")));
+        // Without a username, or with an empty one, the first entry.
+        assert_eq!(fill(None), Some(Credentials::new("alice", "one")));
+        assert_eq!(fill(Some("")), Some(Credentials::new("alice", "one")));
+        // No entry for this login, and no `default` block.
+        assert_eq!(fill(Some("carol")), None);
     }
 
     #[test]

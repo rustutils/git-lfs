@@ -471,6 +471,19 @@ fn credentials_from_netrc() {
     assert_netrc_push(&repo);
 }
 
+/// Not from the shell suite. When `.netrc` has several logins for a host,
+/// the username in the URL picks one.
+#[test]
+fn credentials_from_netrc_for_the_username_in_the_url() {
+    let t = Test::new();
+    let netrc = "machine localhost login other password badpass\n\
+                 machine localhost login netrcuser password netrcpass\n";
+    let repo = netrc_repo(&t, netrc, "netrctest", "netrc-username");
+    let url = format!("{}/netrctest", t.localhost_url()).replacen("://", "://netrcuser@", 1);
+    repo.git(["remote", "set-url", "netrc", &url]).ok();
+    assert_netrc_push(&repo);
+}
+
 #[test]
 fn credentials_from_netrc_with_unknown_keyword() {
     let t = Test::new();
