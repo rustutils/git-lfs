@@ -14,9 +14,24 @@ use crate::error::ApiError;
 /// `DoWithRedirect`.
 const MAX_REDIRECTS: usize = 2;
 
+/// The `User-Agent` of every request, such as
+/// `git-lfs-rs/1.2.3 (linux x86_64)`.
+///
+/// The name isn't upstream's `git-lfs`, so that a server can tell the
+/// two clients apart.
+pub fn user_agent() -> String {
+    format!(
+        "git-lfs-rs/{} ({} {})",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 /// A `reqwest::Client` that leaves redirects to [`send_with_redirects`].
 pub fn http_client() -> Client {
     Client::builder()
+        .user_agent(user_agent())
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .expect("TLS backend should initialize")

@@ -63,6 +63,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An argument or an environment variable that isn't UTF-8 no longer crashes
   `git lfs`. Before, any command with such an argument panicked, and so did
   `git lfs env` with such a `GIT_` variable.
+- Requests have a `User-Agent` header, such as `git-lfs-rs/0.13.0 (linux
+  x86_64)`. Before, none was sent.
 
 ## [0.13.0] - 2026-12-02
 

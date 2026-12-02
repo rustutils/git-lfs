@@ -124,6 +124,9 @@ come from reading the code.
   without a port: `machine ::1` for `http://[::1]/` and
   `http://[::1]:8080/`. Upstream only removes the brackets when the URL
   has a port.
+- **The `User-Agent` is `git-lfs-rs/<version>`**, not upstream's
+  `git-lfs/<version>`, so a server can tell the two clients apart. A
+  server that only accepts `git-lfs/` needs fixing on its side.
 - **`git lfs track` creates `.gitattributes` with the mode of any new
   file**, 0644 with the usual umask. Upstream asks for 0660, which gives
   0640.

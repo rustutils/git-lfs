@@ -111,3 +111,37 @@ fn http_url_extraheader_with_mixed_case_urls() {
     let key = format!("http.{}.git.ExtraHeader", t.remote_url(name));
     assert_pushes_headers(&repo, &key);
 }
+
+/// Not from the shell suite. Every request has a `User-Agent`, with our
+/// own name and not upstream's `git-lfs`.
+#[test]
+fn requests_have_a_user_agent() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/repo.git/info/lfs",
+        listener.local_addr().unwrap()
+    );
+    // Answer one request with a 404, and hand back its head.
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        String::from_utf8_lossy(&head).to_lowercase()
+    });
+
+    let t = Test::new();
+    let repo = t.init("user-agent");
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.lfs(["locks"]).fails();
+
+    let head = server.join().unwrap();
+    assert!(head.contains("\r\nuser-agent: git-lfs-rs/"), "{head}");
+}

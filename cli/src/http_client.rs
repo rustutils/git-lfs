@@ -79,7 +79,9 @@ fn build_with(cwd: &Path, opts: &HttpOptions) -> reqwest::Client {
         warn_invalid_ssl_verify(value);
     }
     // Redirects are followed by `git_lfs_api::send_with_redirects`.
-    let mut builder = reqwest::ClientBuilder::new().redirect(reqwest::redirect::Policy::none());
+    let mut builder = reqwest::ClientBuilder::new()
+        .user_agent(git_lfs_api::user_agent())
+        .redirect(reqwest::redirect::Policy::none());
 
     // The client certificate doesn't depend on how the server's
     // certificate is checked.
