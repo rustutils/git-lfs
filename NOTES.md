@@ -111,6 +111,9 @@ come from reading the code.
 - **Objects in a Git alternate are pushed**, with a branch and with `git
   lfs push --object-id`. Upstream reports them as missing, although it
   reads them from there for a checkout.
+- **A `.lfsconfig` that can't be parsed is left out**, with the error, and
+  Git's own config still applies. Upstream then reads no config at all, so
+  a setting like `lfs.url` in `.git/config` is lost too.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
 - **Progress goes to stderr**, as Git's own does: the `Downloading`,

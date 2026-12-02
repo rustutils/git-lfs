@@ -17,6 +17,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- A `.lfsconfig` with a syntax error no longer hides Git's own config. Every
+  command reports it with ``Error reading `git config`:`` and goes on with the
+  settings from Git's config. Before, some commands failed and others carried
+  on without saying anything.
 - `git lfs migrate import` and `migrate export` keep the lines of the top-level
   `.gitattributes` when another file has the same content, such as a
   `.gitattributes` in a subdirectory. Before, the rewritten file had only the

@@ -209,6 +209,22 @@ fn extension_commands_in_lfsconfig_are_ignored() {
     assert_line(&run, "  lfs.extension.evil.smudge");
 }
 
+/// A `.lfsconfig` with a syntax error is reported, and Git's own config
+/// still applies. Upstream reads no config at all then.
+#[test]
+fn a_malformed_lfsconfig_leaves_git_config_in_place() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.git(["config", "lfs.url", "https://example.com/lfs"])
+        .ok();
+    repo.write(".lfsconfig", "[lfs\n\turl = https://other.example.com\n");
+
+    env(&repo)
+        .has("Error reading `git config`: ")
+        .has("bad config line 1 in file .lfsconfig")
+        .has("Endpoint=https://example.com/lfs (auth=none)");
+}
+
 /// Set the `insteadOf` aliases in `aliases`, as (URL, alias) pairs, with
 /// `--add`.
 fn insteadof(repo: &Repo, aliases: &[(&str, &str)]) {

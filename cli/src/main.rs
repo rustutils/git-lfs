@@ -367,12 +367,15 @@ fn collect_smudge_extensions(config: &git_lfs_git::Config) -> Vec<SmudgeExtensio
 /// Read the config that applies in `cwd`, once for the command.
 ///
 /// Warns about the `.lfsconfig` keys that were left out, in upstream's
-/// wording. A config that can't be read is reported and then empty.
+/// wording, and about a `.lfsconfig` that can't be read.
 pub(crate) fn load_config(cwd: &std::path::Path) -> git_lfs_git::Config {
     let config = git_lfs_git::Config::load(cwd).unwrap_or_else(|e| {
         eprintln!("Error reading `git config`: {e}");
         git_lfs_git::Config::default()
     });
+    if let Some(e) = config.lfsconfig_error() {
+        eprintln!("Error reading `git config`: {e}");
+    }
     let ignored = config.ignored_lfsconfig_keys();
     if !ignored.is_empty() {
         eprintln!("warning: These unsafe '.lfsconfig' keys were ignored:");

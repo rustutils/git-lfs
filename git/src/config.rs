@@ -330,6 +330,8 @@ pub struct Config {
     lfsconfig: ConfigList,
     /// The keys of `.lfsconfig` that were left out, sorted.
     ignored: Vec<String>,
+    /// Why `.lfsconfig` couldn't be read, if it couldn't.
+    lfsconfig_error: Option<String>,
     /// The `insteadOf` and `pushInsteadOf` aliases, built when first
     /// asked for.
     pub(crate) aliases: OnceLock<[crate::aliases::Aliases; 2]>,
@@ -344,7 +346,8 @@ impl Config {
     ///
     /// `.lfsconfig` is read from the working tree, then the index, then
     /// `HEAD`, and the first one found is used. A bare repository reads
-    /// only `HEAD`.
+    /// only `HEAD`. One that can't be parsed is left out, with
+    /// [`lfsconfig_error`](Self::lfsconfig_error) set.
     pub fn load(cwd: &Path) -> Result<Self, Error> {
         let out = Command::new("git")
             .arg("-C")
@@ -357,8 +360,14 @@ impl Config {
             ConfigList::new()
         };
         let root = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
-        let from_file = read_lfsconfig(cwd, &root)?.unwrap_or_default();
-        Ok(Self::from_entries(git, from_file))
+        let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, &root) {
+            Ok(entries) => (entries.unwrap_or_default(), None),
+            Err(e) => (ConfigList::new(), Some(e.to_string())),
+        };
+        Ok(Self {
+            lfsconfig_error,
+            ..Self::from_entries(git, from_file)
+        })
     }
 
     /// A config with these entries, for tests and for callers that have
@@ -390,6 +399,7 @@ impl Config {
             git: git.into_iter().map(fold).collect(),
             lfsconfig,
             ignored,
+            lfsconfig_error: None,
             aliases: OnceLock::new(),
         }
     }
@@ -432,6 +442,14 @@ impl Config {
             .iter()
             .chain(&self.git)
             .map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
+    /// Why `.lfsconfig` couldn't be read, such as a syntax error in it.
+    ///
+    /// Git's own config still applies then. Upstream reads no config at
+    /// all in that case.
+    pub fn lfsconfig_error(&self) -> Option<&str> {
+        self.lfsconfig_error.as_deref()
     }
 
     /// The keys of `.lfsconfig` that were left out as unsafe, sorted.
