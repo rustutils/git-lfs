@@ -17,14 +17,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
-- `git lfs migrate import` and `migrate export` keep the lines of the
-  top-level `.gitattributes` when another file has the same content, such as a
+- `git lfs migrate import` and `migrate export` keep the lines of the top-level
+  `.gitattributes` when another file has the same content, such as a
   `.gitattributes` in a subdirectory. Before, the rewritten file had only the
   new LFS lines.
-- `git lfs prune` stops with Git's error when it can't read a worktree's
-  index, list the worktrees, or list the refs. Before, it carried on as if
-  there were nothing to keep there, so with a damaged index it deleted the
-  objects of staged files.
+- `git lfs prune` stops with Git's error when it can't read a worktree's index,
+  list the worktrees, or list the refs. Before, it carried on as if there were
+  nothing to keep there, so with a damaged index it deleted the objects of
+  staged files.
 - An object that the server leaves out of its answer to a batch request counts
   as failed, with `The server did not answer for this object.` Before, it was
   taken as done, so a push could succeed without the object on the server.
@@ -33,8 +33,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   owner only. A `.gitattributes` that is a symbolic link is written through,
   like upstream, not replaced by a file.
 - `git lfs track` and `untrack` write back lines of `.gitattributes` that
-  aren't UTF-8 as they were. Before, the bytes that aren't UTF-8 were
-  replaced.
+  aren't UTF-8 as they were. Before, the bytes that aren't UTF-8 were replaced.
 - `git lfs locks --ref` keeps its saved results inside `.git/lfs/cache`.
   Before, a ref with `..` or an absolute path made it write a file elsewhere.
 - An object taken from a Git alternate on another filesystem is copied through
@@ -52,15 +51,15 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   existing file was written over.
 - `git lfs migrate` reports a branch or tag that it couldn't move to its
   rewritten commit. Before, that was silent.
-- `git lfs migrate import --fixup` decides for each path, like upstream. Before,
-  two files with the same content were both converted or both left alone,
-  whichever the first one's attributes said.
+- `git lfs migrate import --fixup` decides for each path, like upstream.
+  Before, two files with the same content were both converted or both left
+  alone, whichever the first one's attributes said.
 - `git lfs migrate import --no-rewrite` checks every path before it converts
   any, like upstream. Before, a path that couldn't be converted left the files
   named before it as pointers in the working tree, uncommitted.
 - `git lfs migrate` keeps the signatures of signed commits, like upstream, so a
-  signed commit with nothing to convert comes out unchanged. The signature of
-  a commit that is rewritten no longer verifies. Before, every signature in the
+  signed commit with nothing to convert comes out unchanged. The signature of a
+  commit that is rewritten no longer verifies. Before, every signature in the
   rewritten history was dropped, which changed every commit after the first
   signed one. This needs a Git whose `git fast-export` has `--signed-commits`.
 - A file whose name isn't UTF-8 no longer stops the commands that look through
@@ -74,70 +73,68 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   x86_64)`. Before, none was sent.
 - `git lfs lock` reads a gzipped response from the server. Before, it failed
   with a parse error.
-- When `.netrc` has several logins for a host, the username in the remote's
-  URL picks the entry. Before, the first entry for the host was used.
+- When `.netrc` has several logins for a host, the username in the remote's URL
+  picks the entry. Before, the first entry for the host was used.
 - A setting for a URL that is set twice, such as `lfs.<url>.access` or
-  `http.<url>.sslCAInfo`, takes its last value, as in Git. Before, it took
-  the first.
-- `lfs.<url>.access` in `.lfsconfig` applies to every URL under `<url>`, and
-  to requests as well as to `git lfs env`. Before, only `git lfs env` read it,
-  and only for the exact URL.
-- A setting with several values is replaced or removed as a whole. Before,
-  `git lfs uninstall` left a `filter.lfs.*` setting that was set twice and
-  reported success, and `git lfs update` left such an `lfs.<url>.access`
-  after saying it had changed it.
+  `http.<url>.sslCAInfo`, takes its last value, as in Git. Before, it took the
+  first.
+- `lfs.<url>.access` in `.lfsconfig` applies to every URL under `<url>`, and to
+  requests as well as to `git lfs env`. Before, only `git lfs env` read it, and
+  only for the exact URL.
+- A setting with several values is replaced or removed as a whole. Before, `git
+  lfs uninstall` left a `filter.lfs.*` setting that was set twice and reported
+  success, and `git lfs update` left such an `lfs.<url>.access` after saying it
+  had changed it.
 - `git lfs fetch` accepts an `http.sslKey` path that starts with `~`. Before,
   it failed with "Error decoding PEM block". The check now also covers
   `http.<url>.sslKey`, and only runs when a certificate is set as well.
-- When the post-checkout, post-commit or post-merge hook can't set the mode
-  of lockable files, it prints a warning. Before, it failed, and so did the
-  `git checkout` or `git merge` that ran it.
-- A directory that can't be read is skipped when looking for
-  `.gitattributes` files. Before, commands such as `git lfs track` failed
-  with "Permission denied".
-- `git lfs unlock <path>` works over pure SSH. Before, it failed with
-  "unknown command", and only `git lfs unlock --id` worked.
+- When the post-checkout, post-commit or post-merge hook can't set the mode of
+  lockable files, it prints a warning. Before, it failed, and so did the `git
+  checkout` or `git merge` that ran it.
+- A directory that can't be read is skipped when looking for `.gitattributes`
+  files. Before, commands such as `git lfs track` failed with "Permission
+  denied".
+- `git lfs unlock <path>` works over pure SSH. Before, it failed with "unknown
+  command", and only `git lfs unlock --id` worked.
 - Over pure SSH, the connection is kept when the server refuses an object.
-  Before, it was closed and a new one opened for the next object. With
-  shared connections that could close the one the others were using.
-- A resumed download starts again when the server's reply doesn't begin
-  where the partial file ends. Before, the reply was appended anyway, and the
+  Before, it was closed and a new one opened for the next object. With shared
+  connections that could close the one the others were using.
+- A resumed download starts again when the server's reply doesn't begin where
+  the partial file ends. Before, the reply was appended anyway, and the
   download failed as corrupt.
 - A custom transfer adapter may write bytes that aren't UTF-8 to stderr.
   Before, nothing it wrote from then on was read or traced.
-- An object the server lists twice in one batch response is transferred
-  once. Before, two transfers of it ran at the same time and wrote to the same
+- An object the server lists twice in one batch response is transferred once.
+  Before, two transfers of it ran at the same time and wrote to the same
   partial file.
-- A transfer that fails for a local reason that won't change, such as a
-  missing file, a full disk or no permission, fails at once. Before, it was
-  retried with a growing delay like a network error.
+- A transfer that fails for a local reason that won't change, such as a missing
+  file, a full disk or no permission, fails at once. Before, it was retried
+  with a growing delay like a network error.
 - A custom transfer adapter's processes are started once for a command.
-  Before, they were stopped and started again for every batch of 100
-  objects.
+  Before, they were stopped and started again for every batch of 100 objects.
 - `git lfs install` and `git lfs update` treat an existing hook that isn't
   UTF-8 like any other hook of yours: they report it, and `--force` replaces
   it. Before, they failed with "stream did not contain valid UTF-8".
 - In a linked worktree or a submodule, `git lfs track` run in a subdirectory
-  finds a pattern that the root `.gitattributes` already has for it. Before,
-  it added the pattern again in the subdirectory.
-- `git lfs migrate` accepts a branch argument that is also the name of a
-  file or of a tag. Before, the first failed as ambiguous, and the second
-  wrote the rewritten ref to a file outside `refs/`. As in Git, a name that
-  is both a tag and a branch means the tag.
-- `git lfs migrate --everything` leaves out a tag that points at a tree or
-  a blob. Before, it failed with "can't resolve ref".
-- In a SHA-256 repository, `git lfs status` and `git lfs ls-files` work
-  before the first commit. Before, `status` failed and `ls-files` listed
-  nothing.
+  finds a pattern that the root `.gitattributes` already has for it. Before, it
+  added the pattern again in the subdirectory.
+- `git lfs migrate` accepts a branch argument that is also the name of a file
+  or of a tag. Before, the first failed as ambiguous, and the second wrote the
+  rewritten ref to a file outside `refs/`. As in Git, a name that is both a tag
+  and a branch means the tag.
+- `git lfs migrate --everything` leaves out a tag that points at a tree or a
+  blob. Before, it failed with "can't resolve ref".
+- In a SHA-256 repository, `git lfs status` and `git lfs ls-files` work before
+  the first commit. Before, `status` failed and `ls-files` listed nothing.
 - When the server refuses an `Authorization` header set with
   `http.extraHeader`, the request fails with that 401. Before, the credential
   helpers were asked, and the retry carried two `Authorization` headers.
-- `git lfs migrate export` no longer crashes on a pointer that claims a
-  huge size. Before, it tried to set aside that much memory.
-- Large files are no longer read into memory whole by `git lfs pull` and
-  `git lfs checkout` when they look at files in the way, by `git lfs status`
-  and `git lfs pointer --file` when they hash a file, or when the index is
-  scanned for pointers.
+- `git lfs migrate export` no longer crashes on a pointer that claims a huge
+  size. Before, it tried to set aside that much memory.
+- Large files are no longer read into memory whole by `git lfs pull` and `git
+  lfs checkout` when they look at files in the way, by `git lfs status` and
+  `git lfs pointer --file` when they hash a file, or when the index is scanned
+  for pointers.
 
 ## [0.13.0] - 2026-12-02
 
