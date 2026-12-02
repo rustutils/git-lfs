@@ -190,6 +190,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A file named by `http.sslCAInfo`, `http.sslCert` or `http.sslKey` that can't
   be read, or has no certificate in it, gets a warning. Before, it was left
   out without a word, and the request failed later with a certificate error.
+- When a file can't be cleaned or smudged, as with an object that can't be
+  read or stored, the reason is printed. Before, Git only said that the filter
+  failed.
 
 ## [0.13.0] - 2026-12-02
 

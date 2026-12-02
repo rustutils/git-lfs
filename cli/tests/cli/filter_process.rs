@@ -463,3 +463,43 @@ fn filter_process_takes_a_file_name_that_is_not_utf8() {
         .ok();
     assert_eq!(std::fs::read(&file).unwrap(), b"contents\n");
 }
+
+/// Not from the shell suite. Git only learns that the filter failed, so
+/// the reason goes to stderr. Upstream prints nothing.
+#[test]
+fn filter_process_says_why_a_clean_or_smudge_failed() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("repo");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "one"]).ok();
+    let set_mode = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+
+    // A smudge that can't read the object.
+    let object = repo.local_object_path(&oid("a\n"));
+    set_mode(&object, 0o000);
+    std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+    let run = repo.git(["checkout", "--", "a.dat"]).fails();
+    set_mode(&object, 0o644);
+    run.has("a.dat").has("Permission denied").has("git-lfs: ");
+
+    // A clean that can't store the object.
+    repo.git(["checkout", "--", "a.dat"]).ok();
+    let lfs = repo.git_dir().join("lfs");
+    for dir in ["objects", "tmp"] {
+        set_mode(&lfs.join(dir), 0o555);
+    }
+    repo.write("b.dat", "b\n");
+    let run = repo.git(["add", "b.dat"]).fails();
+    for dir in ["objects", "tmp"] {
+        set_mode(&lfs.join(dir), 0o755);
+    }
+    run.has("b.dat").has("Permission denied").has("git-lfs: ");
+}
