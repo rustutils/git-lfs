@@ -265,7 +265,7 @@ pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<String>, MigrateError> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["for-each-ref", "--format=%(refname)"])
+        .args(["for-each-ref", "--format=%(objecttype) %(refname)"])
         .output()?;
     if !out.status.success() {
         return Err(MigrateError::Other(format!(
@@ -275,9 +275,23 @@ pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<String>, MigrateError> {
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with("refs/remotes/") && !is_special_ref(l))
-        .map(String::from)
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(_, name)| !name.starts_with("refs/remotes/") && !is_special_ref(name))
+        // A tag of a tree or a blob has no history to rewrite.
+        .filter(|(kind, name)| *kind == "commit" || peels_to_commit(cwd, name))
+        .map(|(_, name)| name.to_owned())
         .collect())
+}
+
+/// Whether `refname`, a tag object, leads to a commit.
+fn peels_to_commit(cwd: &Path, refname: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("{refname}^{{commit}}"))
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 /// Whether `refname` isn't history, and so mustn't be rewritten.

@@ -1507,3 +1507,20 @@ fn migrate_import_name_of_a_tag_and_a_branch() {
     // Nothing was written outside `refs/`.
     assert!(!repo.git_dir().join("main").exists());
 }
+
+/// Not from the shell suite. A tag of a tree has no history, so
+/// `--everything` leaves it out.
+#[test]
+fn migrate_import_everything_with_a_tag_of_a_tree() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("b.bin", "two\n");
+    commit_files(&repo, "one");
+    let tree = repo.rev_parse("HEAD^{tree}");
+    repo.git(["tag", "a-tree", &tree]).ok();
+
+    import(&repo, &["--everything", "--include=*.bin"]).ok();
+
+    repo.assert_pointer("HEAD", "b.bin", &oid("two\n"), 4);
+    assert_ref_unmoved(&repo, "refs/tags/a-tree", &tree);
+}
