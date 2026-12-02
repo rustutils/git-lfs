@@ -850,6 +850,12 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
             Err(e) => return Err(Box::new(e)),
         },
+        Command::Migrate(_) if !fetch::is_in_git_repo(&cwd) => {
+            // Upstream fails here too, with whichever Git command it
+            // runs first.
+            let error = migrate::MigrateError::Usage("Not in a Git repository.".into());
+            return Ok(handle_migrate_error(error));
+        }
         Command::Migrate(MigrateArgs { cmd }) => match cmd {
             MigrateCmd::Export(MigrateExportArgs {
                 branches,

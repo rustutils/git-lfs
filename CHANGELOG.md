@@ -181,6 +181,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   command lines that can't be parsed. Before, it exited 1.
 - `git lfs migrate import` and `git lfs migrate info` no longer accept
   `--remote`, which did nothing there. Only `git lfs migrate export` has it.
+- `git lfs migrate` outside a repository prints `Not in a Git repository.` and
+  exits 2. Before, `git lfs migrate info` printed nothing and exited 0, and
+  the others printed Git's error and exited 1.
 
 ## [0.13.0] - 2026-12-02
 

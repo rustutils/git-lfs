@@ -685,3 +685,22 @@ fn migrate_info_fixup_exclude() {
         "Cannot use --fixup with --include, --exclude",
     );
 }
+
+/// Not from the shell suite. Outside a repository there's nothing to
+/// migrate, and each command says so. Upstream fails too, with the error
+/// of the first Git command it runs.
+#[test]
+fn migrate_outside_git_repository() {
+    let t = Test::new();
+    std::fs::create_dir(t.dir().join("outside")).unwrap();
+    let outside = t.repo("outside");
+    for args in [
+        &["migrate", "info"][..],
+        &["migrate", "import", "--everything"],
+        &["migrate", "export", "--include=*.dat", "--everything"],
+    ] {
+        let run = outside.lfs(args.iter().copied());
+        assert_eq!(run.code(), Some(2), "{run}");
+        assert_eq!(run.stderr(), "Not in a Git repository.\n", "{run}");
+    }
+}
