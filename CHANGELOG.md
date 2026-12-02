@@ -170,6 +170,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `expires_in` decides when to ask again, as the API says. Before, the earlier
   of the two did, so a server whose clock was behind was asked again for every
   request.
+- A `Retry-After` header that gives a date is honored. Before, only a number
+  of seconds was, and a date fell back to the usual backoff.
 
 ## [0.13.0] - 2026-12-02
 

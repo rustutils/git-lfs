@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
@@ -188,18 +188,92 @@ impl ApiError {
     }
 }
 
-/// Parse a `Retry-After` header value.
+/// Parse a `Retry-After` header value into how long to wait from now.
 ///
-/// Accepts only the delay in seconds, such as `5`. Returns `None` for the
-/// HTTP date form and for anything else that doesn't parse.
+/// Accepts the delay in seconds, such as `5`, and the date form, such as
+/// `Sun, 06 Nov 1994 08:49:37 GMT`. A date in the past is no wait.
+/// Returns `None` for anything else.
 pub fn parse_retry_after(value: &str) -> Option<Duration> {
+    parse_retry_after_at(value, SystemTime::now())
+}
+
+fn parse_retry_after_at(value: &str, now: SystemTime) -> Option<Duration> {
     let trimmed = value.trim();
-    trimmed.parse::<u64>().ok().map(Duration::from_secs)
+    if let Ok(secs) = trimmed.parse::<u64>() {
+        return Some(Duration::from_secs(secs));
+    }
+    let at = parse_http_date(trimmed)?;
+    Some(at.duration_since(now).unwrap_or_default())
+}
+
+/// Parse an HTTP date, `<day>, DD Mon YYYY hh:mm:ss GMT`.
+///
+/// This is the only form a server may send now. The day of the week
+/// isn't checked.
+fn parse_http_date(s: &str) -> Option<SystemTime> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mut fields = s.split_ascii_whitespace();
+    let _weekday = fields.next()?.strip_suffix(',')?;
+    let day: u32 = fields.next()?.parse().ok()?;
+    let month_name = fields.next()?;
+    let month = MONTHS.iter().position(|m| *m == month_name)? as u32 + 1;
+    let year: i32 = fields.next()?.parse().ok()?;
+    let mut clock = fields.next()?.split(':');
+    let hour: u64 = clock.next()?.parse().ok()?;
+    let min: u64 = clock.next()?.parse().ok()?;
+    let sec: u64 = clock.next()?.parse().ok()?;
+    let zone = fields.next()?;
+    if clock.next().is_some()
+        || fields.next().is_some()
+        || !matches!(zone, "GMT" | "UTC")
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || min > 59
+        || sec > 60
+    {
+        return None;
+    }
+    let days = u64::try_from(crate::batch::days_from_civil(year, month, day)).ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(
+        days * 86400 + hour * 3600 + min * 60 + sec,
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_after_as_a_date() {
+        // `date -u -d 'Sun, 06 Nov 1994 08:49:37 GMT' +%s` gives 784111777.
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(784_111_777);
+        let date = "Sun, 06 Nov 1994 08:49:37 GMT";
+        let before = at - Duration::from_secs(90);
+        assert_eq!(
+            parse_retry_after_at(date, before),
+            Some(Duration::from_secs(90))
+        );
+        // A date that has passed is no wait.
+        let after = at + Duration::from_secs(5);
+        assert_eq!(parse_retry_after_at(date, after), Some(Duration::ZERO));
+
+        assert_eq!(
+            parse_retry_after_at(" 5 ", before),
+            Some(Duration::from_secs(5))
+        );
+        for bad in [
+            "soon",
+            "-5",
+            "Sun, 06 Nov 1994 08:49:37 PST",
+            "Sun, 06 Foo 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49 GMT",
+            "06 Nov 1994 08:49:37 GMT",
+        ] {
+            assert_eq!(parse_retry_after_at(bad, before), None, "{bad}");
+        }
+    }
 
     /// An error with a message and an optional source.
     #[derive(Debug)]

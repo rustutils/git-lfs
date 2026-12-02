@@ -280,7 +280,7 @@ fn parse_rfc3339(s: &str) -> Option<SystemTime> {
 /// Days since 1970-01-01 for a proleptic Gregorian date.
 ///
 /// Howard Hinnant's days-from-civil algorithm.
-fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let y = (if month <= 2 { year - 1 } else { year }) as i64;
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
     let yoe = y - era * 400;
