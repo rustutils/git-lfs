@@ -450,3 +450,23 @@ fn status_permission_change() {
     let run = repo.lfs_command().args(["status"]).merged().run().ok();
     assert_output(&run, &expected(None, &[], &[]));
 }
+
+/// Not from the shell suite. In a SHA-256 repository, staged files show
+/// before the first commit, where the empty tree stands in for `HEAD`.
+#[test]
+fn status_before_the_first_commit_in_a_sha256_repository() {
+    let t = Test::new();
+    let dir = t.dir().join("status-sha256");
+    std::fs::create_dir(&dir).unwrap();
+    t.command(&dir, "git")
+        .args(["init", "--object-format=sha256"])
+        .run()
+        .ok();
+    let repo = t.repo("status-sha256");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.git(["add", "a.dat", ".gitattributes"]).ok();
+
+    repo.lfs(["status"]).ok().has("a.dat (LFS: ");
+    repo.lfs(["ls-files"]).ok().has("a.dat");
+}

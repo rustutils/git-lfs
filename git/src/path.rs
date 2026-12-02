@@ -96,6 +96,25 @@ pub fn lfs_dir(cwd: &Path) -> Result<PathBuf, Error> {
     })
 }
 
+/// The ID of the empty tree in the repository's hash algorithm.
+///
+/// It stands in for `HEAD` before the first commit. Git knows it without
+/// it being in the object database.
+pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["hash-object", "-t", "tree", "--stdin"])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    if !out.status.success() {
+        return Err(Error::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
 /// The root of the working tree containing `cwd`.
 ///
 /// Honors `GIT_WORK_TREE`, so `cwd` may be outside the working tree.

@@ -80,9 +80,6 @@ impl BlobInfo {
     }
 }
 
-/// Git's empty tree, which stands in for HEAD before the first commit.
-const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
 pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
     if !is_in_git_repo(cwd) {
         return Err(StatusError::NotInRepo);
@@ -93,7 +90,15 @@ pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
     let head = current_head(cwd);
     // Before the first commit, every staged file is an addition.
     let has_head = head.is_some();
-    let refname: &str = head.as_deref().unwrap_or(EMPTY_TREE_SHA);
+    // Git's empty tree stands in for HEAD then.
+    let empty_tree;
+    let refname: &str = match head.as_deref() {
+        Some(head) => head,
+        None => {
+            empty_tree = git_lfs_git::path::empty_tree(cwd)?;
+            &empty_tree
+        }
+    };
     let staged = diff_index(cwd, refname, true)?;
     let combined = diff_index(cwd, refname, false)?;
     let unstaged = subtract(&combined, &staged);

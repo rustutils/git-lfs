@@ -16,9 +16,6 @@ use serde::Serialize;
 
 use crate::humanize::format_bytes;
 
-/// Git's empty tree, which stands in for HEAD before the first commit.
-const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-
 #[derive(Debug, thiserror::Error)]
 pub enum LsFilesError {
     #[error(transparent)]
@@ -103,7 +100,12 @@ pub fn run(cwd: &Path, refs: &[String], opts: &Options) -> Result<(), LsFilesErr
     } else {
         // The index, then HEAD. Before the first commit, only the index.
         let has_head = head_exists(cwd);
-        let ref_or_empty = if has_head { "HEAD" } else { EMPTY_TREE_SHA };
+        // Git's empty tree stands in for HEAD before the first commit.
+        let ref_or_empty = if has_head {
+            "HEAD".to_owned()
+        } else {
+            git_lfs_git::path::empty_tree(cwd)?
+        };
         let tree = if has_head {
             scan_tree(cwd, "HEAD")?
         } else {
@@ -111,7 +113,7 @@ pub fn run(cwd: &Path, refs: &[String], opts: &Options) -> Result<(), LsFilesErr
         };
         // `scan_index_pointers` gives one entry per OID with all its
         // paths. Split it into one entry per path.
-        let index_raw = scan_index_pointers(cwd, ref_or_empty).unwrap_or_default();
+        let index_raw = scan_index_pointers(cwd, &ref_or_empty).unwrap_or_default();
         let mut index: Vec<PointerEntry> = Vec::new();
         for e in index_raw {
             if e.paths.is_empty() {

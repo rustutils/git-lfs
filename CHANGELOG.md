@@ -126,6 +126,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   is both a tag and a branch means the tag.
 - `git lfs migrate --everything` leaves out a tag that points at a tree or
   a blob. Before, it failed with "can't resolve ref".
+- In a SHA-256 repository, `git lfs status` and `git lfs ls-files` work
+  before the first commit. Before, `status` failed and `ls-files` listed
+  nothing.
 
 ## [0.13.0] - 2026-12-02
 
