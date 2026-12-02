@@ -775,3 +775,22 @@ fn push_warns_about_certificate_files_it_cannot_read() {
     let warning = format!("warning: can't read http.sslCert file {missing:?}: ");
     assert_eq!(run.count(&warning), 1, "{run}");
 }
+
+/// Not from the shell suite. The ref sent is the pushed branch's, not the
+/// current one's. The server only accepts `main`.
+#[test]
+fn push_sends_the_ref_of_the_branch_pushed() {
+    let t = Test::new();
+    let name = "push-other-main-branch-required";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.git(["checkout", "-b", "other"]).ok();
+
+    repo.lfs(["push", "origin", "other"])
+        .fails()
+        .has(r#"got "refs/heads/other""#);
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}

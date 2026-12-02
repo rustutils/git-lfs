@@ -162,6 +162,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   they always sent the branch it merges from, which is wrong with
   `push.default` set to `current`, and when pushing to another remote than the
   one the branch pulls from.
+- `git lfs push <remote> <branch>` sends the server the ref of the branch
+  being pushed. Before, it sent the current branch's.
 - Only the `http.<url>.extraHeader` key whose URL matches a request best adds
   its headers, and `http.extraHeader` only when no URL matches. Before, every
   matching key added its headers, so a header set for one host couldn't
