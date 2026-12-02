@@ -273,3 +273,23 @@ fn cached_locks_with_failed_lock() {
     repo.lfs(["unlock", "--json", "cached1.dat", "cached2.dat"]);
     assert_lines(&repo.lfs(["locks", "--local"]).ok(), 0);
 }
+
+/// Not from the shell suite. The saved results of a search stay inside
+/// the cache directory, whatever `--ref` says. Upstream has no `--ref`.
+#[test]
+fn locks_with_a_ref_that_leaves_the_cache_directory() {
+    let t = Test::new();
+    let name = "locks-ref-escape";
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    lock(&t, &repo, name, "f.dat");
+
+    // From `.git/lfs/cache/locks`, this is the working tree.
+    repo.lfs(["locks", "--ref", "../../../../escaped"]).ok();
+    assert!(!repo.path().join("escaped").exists());
+    assert!(
+        repo.git_dir()
+            .join("lfs/cache/locks/escaped/remote")
+            .is_file()
+    );
+}

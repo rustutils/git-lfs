@@ -28,6 +28,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs track` and `untrack` write back lines of `.gitattributes` that
   aren't UTF-8 as they were. Before, the bytes that aren't UTF-8 were
   replaced.
+- `git lfs locks --ref` keeps its saved results inside `.git/lfs/cache`.
+  Before, a ref with `..` or an absolute path made it write a file elsewhere.
 
 ## [0.13.0] - 2026-12-02
 

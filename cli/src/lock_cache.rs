@@ -102,7 +102,8 @@ pub fn remove_by_path(cwd: &Path, repo_relative_path: &str) {
 /// Path of the saved search results of `kind` for `refspec`.
 ///
 /// `kind` is `remote` for a plain search, or `verifiable` for one with
-/// `--verify`.
+/// `--verify`. Only the plain names in `refspec` are used, so a `--ref`
+/// with `..` or an absolute path stays inside the cache directory.
 pub fn search_path(
     cwd: &Path,
     refspec: Option<&str>,
@@ -110,7 +111,10 @@ pub fn search_path(
 ) -> Result<PathBuf, git_lfs_git::Error> {
     let mut dir = git_lfs_git::lfs_dir(cwd)?.join("cache").join("locks");
     if let Some(r) = refspec {
-        dir.push(r);
+        dir.extend(Path::new(r).components().filter_map(|c| match c {
+            std::path::Component::Normal(name) => Some(name),
+            _ => None,
+        }));
     }
     Ok(dir.join(kind))
 }
