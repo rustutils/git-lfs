@@ -26,7 +26,7 @@ pub struct TransferConfig {
     /// the first.
     ///
     /// Default 9: the first attempt and 8 retries, as for upstream's
-    /// `lfs.transfer.maxRetries`.
+    /// `lfs.transfer.maxRetries`. Zero means one.
     pub max_attempts: u32,
     /// Delay before the first retry.
     ///

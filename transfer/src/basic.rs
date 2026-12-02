@@ -757,6 +757,8 @@ pub(crate) async fn verify(
     let mut request_auth =
         RequestAuth::start(auth_for(auth, &action.header, &extra), &action.href, oid).await;
     let mut last_err: Option<TransferError> = None;
+    // Zero attempts would verify nothing, so it means one.
+    let max_attempts = max_attempts.max(1);
     for attempt in 1..=max_attempts {
         if trace_enabled() {
             eprintln!("tq: verify {short} attempt #{attempt} (max: {max_attempts})");

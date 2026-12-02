@@ -534,14 +534,16 @@ impl Transfer {
         let mut backoff = self.config.initial_backoff;
         let mut retry_count: u32 = 0;
         let mut last_err: Option<git_lfs_api::ApiError> = None;
-        for attempt in 0..self.config.max_attempts {
+        // Zero attempts would send nothing, so it means one.
+        let max_attempts = self.config.max_attempts.max(1);
+        for attempt in 0..max_attempts {
             if trace_enabled() {
                 eprintln!("tq: sending batch of size {}", req.objects.len());
             }
             match api.batch(req).await {
                 Ok(resp) => return Ok(resp),
                 Err(e) => {
-                    let retry = e.is_retryable() && attempt + 1 < self.config.max_attempts;
+                    let retry = e.is_retryable() && attempt + 1 < max_attempts;
                     if matches!(e, git_lfs_api::ApiError::ControlCharacterInHref { .. }) {
                         return Err(TransferError::BatchRequest(Box::new(e)));
                     }

@@ -165,6 +165,52 @@ async fn download_restarts_when_a_resumed_range_is_wrong() {
     }
 }
 
+/// `max_attempts: 0` still makes the one attempt.
+#[tokio::test]
+async fn download_with_no_attempts_allowed_makes_one() {
+    let server = MockServer::start().await;
+    let download_url = format!("{}/storage/{ABC_OID}", server.uri());
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "transfer": "basic",
+            "objects": [{
+                "oid": ABC_OID, "size": 3,
+                "actions": { "download": { "href": download_url } }
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/storage/{ABC_OID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(ABC_BYTES))
+        .mount(&server)
+        .await;
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::new(tmp.path().join("lfs"));
+    let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
+    let config = TransferConfig {
+        max_attempts: 0,
+        ..fast_config()
+    };
+    let transfer = Transfer::new(api, store.clone(), config);
+    let report = transfer
+        .download(
+            vec![ObjectSpec {
+                oid: ABC_OID.into(),
+                size: 3,
+            }],
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert!(report.is_complete_success(), "{:?}", report.failed);
+    assert!(store.contains_with_size(Oid::from_hex(ABC_OID).unwrap(), 3));
+}
+
 /// An object the server lists twice is downloaded once.
 #[tokio::test]
 async fn download_object_listed_twice_is_transferred_once() {
