@@ -392,8 +392,10 @@ pub enum HookStatus {
 
 /// Classify the file at `hook_path`, the hook named `hook`.
 pub fn classify_hook(hook_path: &Path, hook: &str) -> io::Result<HookStatus> {
-    let existing = match fs::read_to_string(hook_path) {
-        Ok(s) => s,
+    // A hook needn't be UTF-8. One that isn't is someone else's, so it's
+    // a conflict, shown with the other bytes replaced.
+    let existing = match fs::read(hook_path) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HookStatus::Missing),
         Err(e) => return Err(e),
     };

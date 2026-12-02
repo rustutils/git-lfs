@@ -114,6 +114,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A custom transfer adapter's processes are started once for a command.
   Before, they were stopped and started again for every batch of 100
   objects.
+- `git lfs install` and `git lfs update` treat an existing hook that isn't
+  UTF-8 like any other hook of yours: they report it, and `--force` replaces
+  it. Before, they failed with "stream did not contain valid UTF-8".
 
 ## [0.13.0] - 2026-12-02
 

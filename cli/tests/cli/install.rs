@@ -405,3 +405,25 @@ fn can_install_when_multiple_global_values_registered() {
 
     dir.lfs(["install", "--force"]).ok();
 }
+
+/// Not from the shell suite. A hook that isn't UTF-8 is someone else's
+/// hook, and `--force` replaces it.
+#[test]
+fn install_with_a_hook_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("install-latin1-hook");
+    let path = repo.path().join(".git/hooks/pre-push");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, b"#!/bin/sh\necho caf\xe9\n").unwrap();
+
+    repo.lfs_command()
+        .args(["install"])
+        .merged()
+        .run()
+        .fails()
+        .has("Hook already exists: pre-push");
+    assert!(!repo.path().join(".git/hooks/post-checkout").exists());
+
+    repo.lfs(["install", "--force"]).ok();
+    assert_eq!(repo.read(".git/hooks/pre-push"), hook("pre-push"));
+}
