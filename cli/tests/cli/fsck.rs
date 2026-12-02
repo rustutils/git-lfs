@@ -355,6 +355,22 @@ fn invalid_objects(name: &str, exclude_foo: bool, args: &[&str]) {
     assert_eq!(count(&output, REPAIR, ""), 1, "{run}");
 }
 
+/// Not from the shell suite. Objects that `lfs.fetchinclude` leaves out
+/// aren't expected locally either. Upstream only looks at
+/// `lfs.fetchexclude`, and reports them as missing.
+#[test]
+fn fsck_skips_what_fetchinclude_leaves_out() {
+    let t = Test::new();
+    let repo = setup_invalid_objects(&t, "fsck-fetchinclude");
+    repo.git(["config", "lfs.fetchinclude", "/foo"]).ok();
+    let run = repo.lfs(["fsck"]);
+    assert_eq!(run.code(), Some(1), "{run}");
+    run.has("objects: corruptObject: foo/a.dat (")
+        .has("objects: openError: foo/b.dat (")
+        .lacks("objects: corruptObject: a.dat (")
+        .lacks("objects: openError: b.dat (");
+}
+
 #[test]
 fn fsck_detects_invalid_objects() {
     invalid_objects("fsck-objects", false, &[]);

@@ -88,7 +88,8 @@ pub fn run(cwd: &Path, refspec: Option<&str>, opts: &Options) -> Result<i32, Fsc
 
     if matches!(opts.mode, Mode::Objects | Mode::Both) {
         // Objects that fetch wouldn't download aren't expected locally.
-        // Upstream only applies `lfs.fetchexclude` here.
+        // Upstream only applies `lfs.fetchexclude` here, and reports
+        // what `lfs.fetchinclude` leaves out as missing. See NOTES.md.
         let include_set = fetch_filter_set(cwd, "lfs.fetchinclude")?;
         let exclude_set = fetch_filter_set(cwd, "lfs.fetchexclude")?;
         // Like upstream's `ScanRef`, a single ref is checked without its

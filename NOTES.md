@@ -113,6 +113,10 @@ come from reading the code.
   reads them from there for a checkout.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
+- **`git lfs fsck` skips the objects that `lfs.fetchinclude` leaves out**,
+  as well as those that `lfs.fetchexclude` names. Upstream only applies
+  `lfs.fetchexclude`, so with `lfs.fetchinclude` set it reports every
+  object that was never fetched as missing.
 - **The `lfs.<url>.locksverify` key that a push suggests or writes has no
   username or password.** Upstream uses the endpoint URL as it is, so a
   password in it is printed and written to the config a second time.
