@@ -638,3 +638,30 @@ fn clone_http_server_proxy_require_cookies() {
     t.write_creds("localhost", ":user:pass");
     clone_both_ways(&t, &t.localhost_url(), "require-cookie-test");
 }
+
+/// Not from the shell suite. A hook that came with the clone, from a
+/// template, and isn't ours is reported, as by `git lfs install`.
+#[test]
+fn clone_with_a_hook_from_a_template() {
+    let t = Test::new();
+    let name = "clone-template-hook";
+    t.remote_with_file(name, "a.dat");
+    let hooks = t.dir().join("template/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-push");
+    std::fs::write(&hook, "#!/bin/sh\necho mine\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let template = format!("--template={}", t.dir().join("template").display());
+    let run = lfs_clone(&t, &[&template, &t.remote_url(name), "clone"])
+        .fails()
+        .has("Hook already exists: pre-push")
+        .has("\techo mine");
+    assert_eq!(run.code(), Some(2), "{run}");
+    // The clone is there, and the hook is as it was.
+    let clone = t.repo("clone");
+    assert_eq!(
+        std::fs::read_to_string(clone.git_dir().join("hooks/pre-push")).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+}

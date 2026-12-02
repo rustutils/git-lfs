@@ -577,6 +577,17 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     eprintln!("{e}");
                     return Ok(2);
                 }
+                Err(clone::CloneError::Hooks(install::InstallError::HookConflict {
+                    hook,
+                    existing,
+                })) => {
+                    install::print_hook_conflict(&hook, &existing);
+                    return Ok(2);
+                }
+                Err(clone::CloneError::Hooks(e)) => {
+                    eprintln!("{e}");
+                    return Ok(2);
+                }
                 Err(e) => return Err(e.into()),
             }
         }

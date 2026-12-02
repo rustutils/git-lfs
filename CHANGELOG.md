@@ -184,6 +184,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate` outside a repository prints `Not in a Git repository.` and
   exits 2. Before, `git lfs migrate info` printed nothing and exited 0, and
   the others printed Git's error and exited 1.
+- `git lfs clone` reports a hook that it can't install, such as one from a
+  template that isn't ours, and exits 2 with the clone made. Before, it said
+  nothing and left the clone without that hook.
 
 ## [0.13.0] - 2026-12-02
 

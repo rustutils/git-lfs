@@ -31,6 +31,9 @@ pub enum CloneError {
     /// `git lfs pull` failed in a submodule. Its errors were printed.
     #[error("Error performing `git lfs pull` for submodules: exit status {0}")]
     Submodules(i32),
+    /// The hooks couldn't be installed in the clone.
+    #[error(transparent)]
+    Hooks(#[from] install::InstallError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -128,8 +131,16 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
         }
     }
 
+    // Like upstream, a hook from a template that isn't ours stops here,
+    // with the clone already made.
     if !decoded.skip_repo {
-        let _ = install::try_install_hooks(&clonedir);
+        let opts = install::InstallOptions {
+            scope: install::InstallScope::Local,
+            force: false,
+            skip_repo: false,
+            skip_smudge: false,
+        };
+        install::install_all_hooks(&clonedir, &opts)?;
     }
 
     Ok(())
