@@ -113,6 +113,9 @@ come from reading the code.
   reads them from there for a checkout.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
+- **A certificate or key file that can't be loaded gets a warning**, and
+  the request goes on without it. Upstream fails the request when it's
+  the client certificate, and says nothing when it's `http.sslCAInfo`.
 - **`git lfs fsck` skips the objects that `lfs.fetchinclude` leaves out**,
   as well as those that `lfs.fetchexclude` names. Upstream only applies
   `lfs.fetchexclude`, so with `lfs.fetchinclude` set it reports every

@@ -94,7 +94,9 @@ fn user_agent(cwd: &Path) -> String {
 
 /// Build a client with `opts` that sends `user_agent`.
 ///
-/// Files that can't be loaded are skipped.
+/// A certificate or key file that can't be loaded is skipped, with a
+/// warning. Upstream fails the request for a client certificate, and
+/// says nothing for the others.
 fn build_with(cwd: &Path, opts: &HttpOptions, user_agent: &str) -> reqwest::Client {
     if let Some(value) = &opts.ssl_verify_invalid {
         warn_invalid_ssl_verify(value);
@@ -214,14 +216,7 @@ type Identity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
 ///
 /// Returns `None` if `path` has no certificates.
 fn pinned_cert_config(path: &str, identity: Option<Identity>) -> Option<rustls::ClientConfig> {
-    let pem = std::fs::read(path).ok()?;
-    let mut cursor = std::io::Cursor::new(&pem);
-    let pinned: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cursor)
-        .filter_map(Result::ok)
-        .collect();
-    if pinned.is_empty() {
-        return None;
-    }
+    let pinned = read_certs("http.sslCAInfo", path)?;
 
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();
@@ -281,15 +276,45 @@ fn pem_section(out: &mut Vec<u8>, label: &str, der: &[u8]) {
 /// Load a client certificate chain and private key from two PEM files
 /// (`http.sslCert` and `http.sslKey`).
 fn load_client_identity(cwd: &Path, cert_path: &str, key_path: &str) -> Option<Identity> {
-    let cert_pem = std::fs::read(cert_path).ok()?;
-    let mut cursor = std::io::Cursor::new(&cert_pem);
-    let certs: Vec<CertificateDer<'static>> = rustls_pemfile::certs(&mut cursor)
-        .filter_map(Result::ok)
-        .collect();
+    let certs = read_certs("http.sslCert", cert_path)?;
+    Some((certs, load_client_key(cwd, key_path)?))
+}
+
+/// The certificates in the PEM file `path`, which the setting `key`
+/// names.
+///
+/// `None`, with a warning, if the file can't be read or has none.
+fn read_certs(key: &str, path: &str) -> Option<Vec<CertificateDer<'static>>> {
+    let pem = match std::fs::read(path) {
+        Ok(pem) => pem,
+        Err(e) => {
+            warn_once(format!("warning: can't read {key} file {path:?}: {e}"));
+            return None;
+        }
+    };
+    let certs: Vec<CertificateDer<'static>> =
+        rustls_pemfile::certs(&mut std::io::Cursor::new(&pem))
+            .filter_map(Result::ok)
+            .collect();
     if certs.is_empty() {
+        warn_once(format!("warning: no certificate in {key} file {path:?}"));
         return None;
     }
-    Some((certs, load_client_key(cwd, key_path)?))
+    Some(certs)
+}
+
+/// Print `message` to stderr, unless it was printed before.
+///
+/// Commands build more than one client, each loading the same files.
+fn warn_once(message: String) {
+    static SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if seen.insert(message.clone()) {
+        eprintln!("{message}");
+    }
 }
 
 /// Load the private key at `path`, asking for its passphrase if it's
@@ -311,7 +336,9 @@ fn load_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
 }
 
 fn read_client_key(cwd: &Path, path: &str) -> Option<PrivateKeyDer<'static>> {
-    let pem = std::fs::read(path).ok()?;
+    let pem = std::fs::read(path)
+        .inspect_err(|e| eprintln!("warning: can't read http.sslKey file {path:?}: {e}"))
+        .ok()?;
     let result = match client_key::parse(&pem) {
         Ok(Key::Plain(key)) => Ok(key),
         Ok(Key::Encrypted(key)) => decrypt_client_key(cwd, path, &key),

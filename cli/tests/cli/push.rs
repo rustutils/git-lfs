@@ -747,3 +747,31 @@ fn push_sends_the_ref_that_push_default_picks() {
     repo.lfs(["push", "origin", "main"]).ok();
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
+
+/// Not from the shell suite. A certificate file that can't be read is
+/// left out, with one warning for each file. Upstream says nothing for
+/// the CA file, and fails the request for the client certificate.
+#[test]
+fn push_warns_about_certificate_files_it_cannot_read() {
+    let t = Test::new();
+    let name = "push-missing-certs";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    let missing = t.dir().join("missing.pem");
+    let missing = missing.to_str().unwrap();
+
+    repo.git(["config", "http.sslCAInfo", missing]).ok();
+    let run = repo.lfs(["push", "origin", "main"]).ok();
+    let warning = format!("warning: can't read http.sslCAInfo file {missing:?}: ");
+    assert_eq!(run.count(&warning), 1, "{run}");
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+
+    repo.git(["config", "--unset", "http.sslCAInfo"]).ok();
+    repo.git(["config", "http.sslCert", missing]).ok();
+    repo.git(["config", "http.sslKey", missing]).ok();
+    let run = repo.lfs(["push", "origin", "main"]).ok();
+    let warning = format!("warning: can't read http.sslCert file {missing:?}: ");
+    assert_eq!(run.count(&warning), 1, "{run}");
+}

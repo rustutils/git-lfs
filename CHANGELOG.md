@@ -187,6 +187,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs clone` reports a hook that it can't install, such as one from a
   template that isn't ours, and exits 2 with the clone made. Before, it said
   nothing and left the clone without that hook.
+- A file named by `http.sslCAInfo`, `http.sslCert` or `http.sslKey` that can't
+  be read, or has no certificate in it, gets a warning. Before, it was left
+  out without a word, and the request failed later with a certificate error.
 
 ## [0.13.0] - 2026-12-02
 
