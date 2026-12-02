@@ -89,8 +89,9 @@ come from reading the code.
   it, as in `git lfs migrate` without a command and `git lfs lock` without
   a path, which exit 0 there.
 - URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
-  key's URL is a plain prefix of the request's. Upstream also matches `*`
-  in host names, default ports, and a username in the key.
+  key's URL is a plain prefix of the request's, with or without the
+  request's username. Upstream also matches `*` in host names and default
+  ports.
 - `git lfs migrate` leaves out what the remote-tracking refs have, after
   fetching them. Upstream asks each remote for its branches and tags, so
   it also leaves out what only a tag on the remote has. The `migrate:`
@@ -112,6 +113,9 @@ come from reading the code.
   reads them from there for a checkout.
 - **`git lfs env` hides passwords in endpoint URLs.** Upstream prints
   them, and the output of `git lfs env` is often pasted into bug reports.
+- **The `lfs.<url>.locksverify` key that a push suggests or writes has no
+  username or password.** Upstream uses the endpoint URL as it is, so a
+  password in it is printed and written to the config a second time.
 - **Batch requests answered with 408 or 5xx are retried** with backoff,
   like object transfers. Upstream only retries a 429 and fails at once on a
   5xx from the batch API, although it retries a 5xx from storage. A 502 or

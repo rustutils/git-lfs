@@ -397,13 +397,51 @@ fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error>
 ///
 /// Like upstream, the `.git` of a default LFS URL is optional in the
 /// prefix: `https://host/repo` matches `https://host/repo.git/info/lfs`.
+///
+/// As in Git, a key without a username applies whatever the request's
+/// username, and a password in the request never counts.
 fn url_matches(prefix: &str, url: &str) -> bool {
     let p = prefix.trim_end_matches('/').to_ascii_lowercase();
-    let u = url.trim_end_matches('/').to_ascii_lowercase();
-    let matches = |u: &str| u == p || u.starts_with(&format!("{p}/"));
-    matches(&u)
-        || u.strip_suffix(".git/info/lfs")
-            .is_some_and(|repo| matches(&format!("{repo}/info/lfs")))
+    let matches_as = |url: &str| {
+        let u = url.trim_end_matches('/').to_ascii_lowercase();
+        let matches = |u: &str| u == p || u.starts_with(&format!("{p}/"));
+        matches(&u)
+            || u.strip_suffix(".git/info/lfs")
+                .is_some_and(|repo| matches(&format!("{repo}/info/lfs")))
+    };
+    matches_as(url) || matches_as(&without_password(url)) || matches_as(&url_without_userinfo(url))
+}
+
+/// Where the `user:password@` of `url` starts and ends, the `@` included.
+fn userinfo_span(url: &str) -> Option<(usize, usize)> {
+    let start = url.find("://")? + 3;
+    let authority_end = url[start..]
+        .find(['/', '?', '#'])
+        .map_or(url.len(), |i| start + i);
+    let at = url[start..authority_end].rfind('@')?;
+    Some((start, start + at + 1))
+}
+
+/// `url` without its username and password.
+///
+/// The rest is kept as written. This is the URL to name a server by, in
+/// a config key or a message.
+pub fn url_without_userinfo(url: &str) -> String {
+    match userinfo_span(url) {
+        Some((start, end)) => format!("{}{}", &url[..start], &url[end..]),
+        None => url.to_owned(),
+    }
+}
+
+/// `url` with its username but not its password.
+fn without_password(url: &str) -> String {
+    let Some((start, end)) = userinfo_span(url) else {
+        return url.to_owned();
+    };
+    match url[start..end].find(':') {
+        Some(colon) => format!("{}@{}", &url[..start + colon], &url[end..]),
+        None => url.to_owned(),
+    }
 }
 
 /// Parse an `http.sslVerify` value.
@@ -454,6 +492,30 @@ mod tests {
             "https://host/org/repo",
             "https://host/org/repo.git/x"
         ));
+    }
+
+    #[test]
+    fn url_matches_whatever_the_username_unless_the_key_has_one() {
+        let url = "https://alice:secret@host/repo.git/info/lfs";
+        assert!(url_matches("https://host", url));
+        assert!(url_matches("https://host/repo", url));
+        assert!(url_matches("https://alice@host/repo", url));
+        assert!(url_matches("https://alice:secret@host", url));
+        assert!(!url_matches("https://bob@host", url));
+        assert!(!url_matches("https://other", url));
+    }
+
+    #[test]
+    fn url_without_userinfo_keeps_the_rest() {
+        for (url, want) in [
+            ("https://alice:secret@host/a@b", "https://host/a@b"),
+            ("https://alice@host:8080", "https://host:8080"),
+            ("https://host/a@b", "https://host/a@b"),
+            ("ssh://git@host/repo", "ssh://host/repo"),
+            ("git@host:repo", "git@host:repo"),
+        ] {
+            assert_eq!(url_without_userinfo(url), want);
+        }
     }
 
     #[test]

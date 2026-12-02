@@ -78,7 +78,7 @@ pub fn run(
             "Locking support detected on remote \"{remote_label}\". \
              Consider enabling it with: "
         );
-        eprintln!("  $ git config lfs.{endpoint}.locksverify true");
+        eprintln!("  $ git config {} true", setting_key(endpoint));
     }
     Ok(Outcome::Verified {
         ours: resp.ours,
@@ -132,7 +132,7 @@ fn handle_error(
     let enabled = matches!(setting, Setting::Enabled);
     match Failure::of(e) {
         Failure::NotImplemented => {
-            let key = format!("lfs.{endpoint}.locksverify");
+            let key = setting_key(endpoint);
             let _ = git_lfs_git::config::set(cwd, ConfigScope::Local, &key, "false");
             Outcome::Skipped
         }
@@ -149,7 +149,7 @@ fn handle_error(
                 "\"{remote_label}\" does not support the Git LFS locking API. \
                  Consider disabling it with:"
             );
-            eprintln!("  $ git config lfs.{endpoint}.locksverify false");
+            eprintln!("  $ git config {} false", setting_key(endpoint));
             if enabled {
                 eprintln!("error: {e}");
                 Outcome::Aborted
@@ -158,6 +158,15 @@ fn handle_error(
             }
         }
     }
+}
+
+/// The key that sets `locksverify` for `endpoint`.
+///
+/// Without the endpoint's username and password: the key goes into the
+/// config and onto the terminal, and applies whoever the user is.
+fn setting_key(endpoint: &str) -> String {
+    let url = git_lfs_git::http_options::url_without_userinfo(endpoint);
+    format!("lfs.{url}.locksverify")
 }
 
 /// Read the `lfs.<url>.locksverify` whose URL best matches the endpoint,

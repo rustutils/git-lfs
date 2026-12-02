@@ -695,6 +695,54 @@ fn pre_push_locks_verify_200() {
     t.assert_server_objects(name, &[&oid(EXAMPLE)], &[]);
 }
 
+/// [`lock_verify_setup`] with the setting unset, and an LFS URL that has
+/// a username and password.
+fn lock_verify_setup_with_password<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = lock_verify_setup(t, name, None);
+    let url = t.endpoint(name).replace("://", "://user:pass@");
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo
+}
+
+/// Not from the shell suite. The key in the hint has no username or
+/// password from the URL, and it's the key that then applies.
+#[test]
+fn pre_push_locks_verify_hint_without_the_password() {
+    let t = Test::new();
+    let name = "lock-verify-200";
+    let repo = lock_verify_setup_with_password(&t, name);
+    repo.git(["push", "origin", "main"])
+        .ok()
+        .has(&format!("git config {} true", locksverify_key(&t, name)))
+        .lacks("user:pass@");
+
+    let name = "lock-unset-verify-5xx";
+    let repo = lock_verify_setup_with_password(&t, name);
+    repo.git(["push", "origin", "main"])
+        .ok()
+        .has(&format!("git config {} false", locksverify_key(&t, name)))
+        .lacks("user:pass@");
+    repo.git(["commit", "--allow-empty", "-m", "again"]).ok();
+    set_locksverify(&t, &repo, name, Some(false));
+    repo.git(["push", "origin", "main"])
+        .ok()
+        .lacks("does not support the Git LFS locking API");
+}
+
+/// Not from the shell suite. The key written for a server without lock
+/// verification has no username or password either.
+#[test]
+fn pre_push_locks_verify_501_without_the_password() {
+    let t = Test::new();
+    let name = "lock-unset-verify-501";
+    let repo = lock_verify_setup_with_password(&t, name);
+    repo.git(["push", "origin", "main"]).ok();
+    assert_eq!(locksverify(&t, &repo, name), "false");
+    repo.git(["config", "--get-regexp", "locksverify"])
+        .ok()
+        .lacks("user:pass@");
+}
+
 #[test]
 fn pre_push_locks_verify_403_with_verification_enabled() {
     let t = Test::new();

@@ -146,6 +146,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   Before, it wrote the file with LF line endings and a final newline, and
   replaced bytes that aren't UTF-8. Lines it adds now end the way the file's
   own lines do.
+- The `lfs.<url>.locksverify` key that a push suggests, or sets for a server
+  without locking, no longer includes a username and password from the LFS
+  URL.
+- Settings for a URL, such as `lfs.<url>.locksverify` and `http.<url>.*`, now
+  apply when the LFS URL has a username and the key has none, as in Git.
 
 ## [0.13.0] - 2026-12-02
 
