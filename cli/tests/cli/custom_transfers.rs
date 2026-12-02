@@ -121,6 +121,36 @@ fn custom_transfer_upload_download() {
     assert_local_objects(&repo, 12);
 }
 
+/// Not from the shell suite. The adapter's process is kept from one batch
+/// to the next.
+#[test]
+fn custom_transfer_keeps_the_adapter_between_batches() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("custom-transfer-batches");
+    repo.git([
+        "config",
+        "lfs.customtransfer.testcustom.path",
+        "lfstest-customadapter",
+    ])
+    .ok();
+    repo.git(["config", "lfs.transfer.batchSize", "4"]).ok();
+    repo.git(["config", "lfs.concurrentTransfers", "1"]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "Tracking"]).ok();
+    add_objects(&repo);
+
+    let run = traced(&repo, &["push", "origin", "main"])
+        .run()
+        .ok()
+        .has("Uploading LFS objects: 100% (12/12)");
+    assert_eq!(
+        run.count("xfer: started custom adapter process"),
+        1,
+        "{run}"
+    );
+}
+
 /// Not from the shell suite. An adapter may write bytes that aren't UTF-8
 /// to stderr, and what it writes after them is still read.
 #[cfg(unix)]

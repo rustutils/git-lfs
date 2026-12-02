@@ -165,27 +165,36 @@ impl Transfer {
         if objects.is_empty() {
             return Ok(Report::default());
         }
-        let batch_size = self.config.batch_size.max(1);
-        if objects.len() > batch_size {
-            let mut report = Report::default();
-            for chunk in objects.chunks(batch_size) {
-                let chunk_report =
-                    Box::pin(self.run(dir, chunk.to_vec(), r#ref.clone(), events.clone())).await?;
-                report.succeeded.extend(chunk_report.succeeded);
-                report.failed.extend(chunk_report.failed);
-            }
-            return Ok(report);
-        }
-
+        // One session for every batch, so a custom adapter's processes
+        // are started once and not again for each batch.
         let mut session = Session::new(self.config.concurrency.max(1));
-        let result = self
-            .run_rounds(dir, objects, r#ref, events, &mut session)
-            .await;
+        let batch_size = self.config.batch_size.max(1);
+        let mut report = Report::default();
+        let mut error = None;
+        for chunk in objects.chunks(batch_size) {
+            let chunk = chunk.to_vec();
+            match self
+                .run_rounds(dir, chunk, r#ref.clone(), events.clone(), &mut session)
+                .await
+            {
+                Ok(chunk_report) => {
+                    report.succeeded.extend(chunk_report.succeeded);
+                    report.failed.extend(chunk_report.failed);
+                }
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
+            }
+        }
         if let Some(workers) = session.workers {
             workers.shutdown().await;
         }
         basic::close_zstd_slots(&session.zstd_slots);
-        result
+        match error {
+            Some(e) => Err(e),
+            None => Ok(report),
+        }
     }
 
     /// Transfer `objects`, retrying failures in rounds.

@@ -111,6 +111,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A transfer that fails for a local reason that won't change, such as a
   missing file, a full disk or no permission, fails at once. Before, it was
   retried with a growing delay like a network error.
+- A custom transfer adapter's processes are started once for a command.
+  Before, they were stopped and started again for every batch of 100
+  objects.
 
 ## [0.13.0] - 2026-12-02
 
