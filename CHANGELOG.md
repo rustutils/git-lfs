@@ -39,6 +39,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate export` deletes only the local objects that `git lfs prune`
   would, like upstream. Before, it also deleted the objects of stashed changes
   and of other worktrees.
+- `git lfs migrate --object-map` creates its file before it rewrites anything,
+  and refuses a file that's already there, like upstream. Before, a path that
+  couldn't be written was only noticed after the history had changed, and an
+  existing file was written over.
+- `git lfs migrate` reports a branch or tag that it couldn't move to its
+  rewritten commit. Before, that was silent.
 
 ## [0.13.0] - 2026-12-02
 

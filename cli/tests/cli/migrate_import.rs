@@ -1361,3 +1361,42 @@ fn migrate_import_keeps_gitattributes_lines_shared_with_an_earlier_file() {
         &["*.txt text", "*.bin filter=lfs diff=lfs merge=lfs -text"],
     );
 }
+
+/// Not from the shell suite. An `--object-map` file that can't be
+/// created stops the migration before any history changes.
+#[test]
+fn migrate_import_object_map_that_cannot_be_created() {
+    let t = Test::new();
+    let repo = fixtures::multiple_local_branches(&t);
+    let main = repo.rev_parse("refs/heads/main");
+    let map = t.dir().join("no-such-directory/object-map.txt");
+
+    import(
+        &repo,
+        &["--everything", "--object-map", map.to_str().unwrap()],
+    )
+    .fails()
+    .has("could not create object map file");
+    assert_ref_unmoved(&repo, "refs/heads/main", &main);
+    repo.assert_clean_status();
+}
+
+/// Not from the shell suite. Like upstream, an `--object-map` file that
+/// is already there isn't written over.
+#[test]
+fn migrate_import_object_map_that_exists() {
+    let t = Test::new();
+    let repo = fixtures::multiple_local_branches(&t);
+    let main = repo.rev_parse("refs/heads/main");
+    let map = t.dir().join("object-map.txt");
+    std::fs::write(&map, "kept\n").unwrap();
+
+    import(
+        &repo,
+        &["--everything", "--object-map", map.to_str().unwrap()],
+    )
+    .fails()
+    .has("could not create object map file");
+    assert_ref_unmoved(&repo, "refs/heads/main", &main);
+    assert_eq!(std::fs::read_to_string(&map).unwrap(), "kept\n");
+}

@@ -119,6 +119,8 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
     let marks_path: Option<&Path> = Some(marks_tmp.path());
 
+    let mut object_map = create_object_map(opts.object_map.as_deref())?;
+
     let stats = run_pipeline_with_export_marks(
         cwd,
         &include_refs,
@@ -138,7 +140,7 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
         marks_path,
     )?;
 
-    let oid_map = read_oid_map(marks_tmp.path(), &stats.commit_marks).unwrap_or_default();
+    let oid_map = read_oid_map(marks_tmp.path(), &stats.commit_marks).map_err(marks_error)?;
 
     // fast-import only updates the refs that were walked. Move the
     // others that pointed at a rewritten commit, as upstream does.
@@ -146,8 +148,8 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
         update_local_refs(cwd, &oid_map)?;
     }
 
-    if let Some(out_path) = &opts.object_map {
-        write_object_map_from(out_path, &oid_map, &stats.commit_marks).map_err(MigrateError::Io)?;
+    if let Some(out) = &mut object_map {
+        write_object_map(out, &oid_map, &stats.commit_marks).map_err(MigrateError::Io)?;
     }
 
     refresh_working_tree(cwd)?;
@@ -270,14 +272,40 @@ pub(super) fn read_oid_map(
     Ok(map)
 }
 
+/// The error for a marks file from `git fast-import` that can't be read.
+///
+/// Without it there's no telling which refs to move, so the migration
+/// stops rather than leave them behind.
+pub(super) fn marks_error(e: std::io::Error) -> MigrateError {
+    MigrateError::Other(format!("could not read the marks of git fast-import: {e}"))
+}
+
+/// Create the `--object-map` file, if one is asked for.
+///
+/// It's created before the rewrite, so a path that can't be written
+/// stops the migration before any history changes. Like upstream, a file
+/// that's already there is an error.
+pub(super) fn create_object_map(
+    path: Option<&Path>,
+) -> Result<Option<std::fs::File>, MigrateError> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map(Some)
+        .map_err(|e| MigrateError::Other(format!("could not create object map file: {e}")))
+}
+
 /// Write the `--object-map` file: an `old,new` line per rewritten
 /// commit, in stream order.
-pub(super) fn write_object_map_from(
-    out_path: &Path,
+pub(super) fn write_object_map(
+    out: &mut std::fs::File,
     oid_map: &HashMap<String, String>,
     commit_marks: &[(u32, String)],
 ) -> std::io::Result<()> {
-    let mut out = std::fs::File::create(out_path)?;
     for (_, old_oid) in commit_marks {
         if let Some(new_oid) = oid_map.get(old_oid) {
             writeln!(out, "{old_oid},{new_oid}")?;
@@ -289,7 +317,7 @@ pub(super) fn write_object_map_from(
 /// Move each branch and lightweight tag whose tip was rewritten to the
 /// new commit.
 ///
-/// Errors from `git update-ref` are ignored.
+/// Every ref is tried. If any can't be moved, the error names them.
 pub(super) fn update_local_refs(
     cwd: &Path,
     oid_map: &HashMap<String, String>,
@@ -306,9 +334,13 @@ pub(super) fn update_local_refs(
         .output()
         .map_err(MigrateError::Io)?;
     if !out.status.success() {
-        return Ok(());
+        return Err(MigrateError::Other(format!(
+            "git for-each-ref failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
     }
     let raw = String::from_utf8_lossy(&out.stdout);
+    let mut failed: Vec<String> = Vec::new();
     for line in raw.lines() {
         let Some((sha, refname)) = line.split_once(' ') else {
             continue;
@@ -316,11 +348,24 @@ pub(super) fn update_local_refs(
         let Some(new_sha) = oid_map.get(sha) else {
             continue;
         };
-        let _ = std::process::Command::new("git")
+        let moved = std::process::Command::new("git")
             .arg("-C")
             .arg(cwd)
             .args(["update-ref", refname, new_sha, sha])
-            .output();
+            .output()
+            .map_err(MigrateError::Io)?;
+        if !moved.status.success() {
+            failed.push(format!(
+                "{refname}: {}",
+                String::from_utf8_lossy(&moved.stderr).trim()
+            ));
+        }
+    }
+    if !failed.is_empty() {
+        return Err(MigrateError::Other(format!(
+            "could not move every ref to its rewritten commit:\n{}",
+            failed.join("\n")
+        )));
     }
     Ok(())
 }

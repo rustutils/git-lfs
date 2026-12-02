@@ -158,6 +158,8 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
 
     let skip_path_derived_attrs = !opts.include.is_empty();
 
+    let mut object_map = super::export::create_object_map(opts.object_map.as_deref())?;
+
     let stats = super::pipeline::run_pipeline_with_export_marks(
         cwd,
         &include_refs,
@@ -176,13 +178,13 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
         Some(marks_tmp.path()),
     )?;
 
-    let oid_map =
-        super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks).unwrap_or_default();
+    let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
+        .map_err(super::export::marks_error)?;
     if !oid_map.is_empty() {
         super::export::update_local_refs(cwd, &oid_map)?;
     }
-    if let Some(out_path) = &opts.object_map {
-        super::export::write_object_map_from(out_path, &oid_map, &stats.commit_marks)
+    if let Some(out) = &mut object_map {
+        super::export::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
