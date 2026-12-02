@@ -150,11 +150,12 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
         write_object_map_from(out_path, &oid_map, &stats.commit_marks).map_err(MigrateError::Io)?;
     }
 
-    // Upstream prunes here too, and t-migrate-export checks that the
-    // exported objects are gone.
-    prune_unreferenced(cwd, &store)?;
-
     refresh_working_tree(cwd)?;
+
+    // Upstream prunes here too, and t-migrate-export checks that the
+    // exported objects are gone. It comes after the checkout, so the
+    // index no longer has the exported pointers.
+    prune_unreferenced(cwd, &store)?;
 
     println!(
         "Expanded {} pointer(s) ({}). Untracked {} pattern(s).",
@@ -165,27 +166,17 @@ pub fn export(cwd: &Path, opts: &ExportOptions) -> Result<Stats, MigrateError> {
     Ok(stats)
 }
 
-/// Delete local objects that no unpushed commit references.
-///
-/// Keeps the objects of pointers reachable from a local ref but not
-/// from a remote-tracking one. Errors deleting a file are ignored.
+/// Delete the local objects that `git lfs prune` would, with no days of
+/// recent refs, like upstream. Errors deleting a file are ignored.
 fn prune_unreferenced(cwd: &Path, store: &Store) -> Result<(), MigrateError> {
     let local = store.each_object().map_err(MigrateError::Io)?;
     if local.is_empty() {
         return Ok(());
     }
-    let refs = super::all_local_refs(cwd)?;
-    if refs.is_empty() {
-        return Ok(());
-    }
-    let ref_args: Vec<&str> = refs.iter().map(String::as_str).collect();
-    let remote_refs = super::list_remote_tracking_refs(cwd);
-    let exclude_args: Vec<&str> = remote_refs.iter().map(String::as_str).collect();
-    let entries = git_lfs_git::scanner::scan_pointers(cwd, &ref_args, &exclude_args)?;
-    let retained: std::collections::HashSet<git_lfs_pointer::Oid> =
-        entries.into_iter().map(|e| e.oid).collect();
+    let retained =
+        crate::prune::retained_after_export(cwd).map_err(|e| MigrateError::Other(e.to_string()))?;
     for (oid, _) in local {
-        if !retained.contains(&oid) {
+        if !retained.contains(&oid) && oid != git_lfs_pointer::Oid::EMPTY {
             let _ = std::fs::remove_file(store.object_path(oid));
         }
     }

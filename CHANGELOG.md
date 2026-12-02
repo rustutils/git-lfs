@@ -36,6 +36,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs checkout` leaves a pointer file alone when its object isn't local,
   like upstream. Before, it rewrote the file without its extension lines, and
   stopped with `Permission denied` when the file was read-only.
+- `git lfs migrate export` deletes only the local objects that `git lfs prune`
+  would, like upstream. Before, it also deleted the objects of stashed changes
+  and of other worktrees.
 
 ## [0.13.0] - 2026-12-02
 

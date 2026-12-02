@@ -113,7 +113,7 @@ pub fn run(cwd: &Path, opts: &Options) -> Result<(), PruneError> {
         return Ok(());
     }
 
-    let retained = build_retain_set(cwd, opts)?;
+    let retained = build_retain_set(cwd, opts, FetchPruneConfig::from_repo(cwd))?;
 
     let mut prunable: Vec<(Oid, u64)> = Vec::new();
     for (oid, size) in &local_objects {
@@ -290,10 +290,35 @@ fn scan_reachable_pointers(cwd: &Path) -> Result<HashSet<Oid>, PruneError> {
     Ok(entries.into_iter().map(|e| e.oid).collect())
 }
 
+/// The objects `git lfs migrate export` keeps when it prunes afterwards.
+///
+/// What a plain `git lfs prune` keeps, but without the recent refs, as
+/// in upstream: the commits just rewritten aren't pushed yet, so the
+/// remote-tracking refs still have the exported objects.
+pub(crate) fn retained_after_export(cwd: &Path) -> Result<HashSet<Oid>, PruneError> {
+    let opts = Options {
+        dry_run: false,
+        verbose: false,
+        recent: false,
+        force: false,
+        verify_remote: false,
+        no_verify_remote: true,
+        verify_unreachable: false,
+        no_verify_unreachable: true,
+        continue_when_unverified: false,
+    };
+    let mut cfg = FetchPruneConfig::from_repo(cwd);
+    cfg.fetch_recent_refs_days = 0;
+    build_retain_set(cwd, &opts, cfg)
+}
+
 /// Collect the objects to keep, from the sources listed in the module
 /// docs.
-fn build_retain_set(cwd: &Path, opts: &Options) -> Result<HashSet<Oid>, PruneError> {
-    let cfg = FetchPruneConfig::from_repo(cwd);
+fn build_retain_set(
+    cwd: &Path,
+    opts: &Options,
+    cfg: FetchPruneConfig,
+) -> Result<HashSet<Oid>, PruneError> {
     // Only `lfs.fetchexclude`, as in upstream. Applying `lfs.fetchinclude`
     // would delete objects that HEAD needs but fetch doesn't download.
     let exclude_set = fetch_filter_set(cwd, "lfs.fetchexclude")?;

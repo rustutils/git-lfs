@@ -526,3 +526,22 @@ fn migrate_export_escapes_patterns() {
         .stdout();
     assert_eq!(run, "a b#c.txt: filter: unspecified\n");
 }
+
+/// Not from the shell suite. The prune after an export keeps what `git
+/// lfs prune` keeps, such as the objects of stashed changes.
+#[test]
+fn migrate_export_keeps_the_objects_of_stashed_changes() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let md = repo.read("a.md");
+    let stashed = sized("stashed.txt", 90);
+    repo.write("a.txt", &stashed);
+    repo.git(["stash"]).ok();
+    repo.assert_local_object(&oid(&stashed), stashed.len());
+
+    export(&repo, &["--include=*.md"]).ok();
+
+    repo.refute_pointer("refs/heads/main", "a.md");
+    repo.refute_local_object(&oid(&md));
+    repo.assert_local_object(&oid(&stashed), stashed.len());
+}
