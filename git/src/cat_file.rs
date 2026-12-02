@@ -153,6 +153,42 @@ impl CatFileBatch {
         Ok(Self { process })
     }
 
+    /// Read the object named `oid` if it's smaller than `limit` bytes.
+    ///
+    /// `None` if it's missing or isn't that small. A larger object is
+    /// skipped without being held in memory, which is what a search for
+    /// pointers wants.
+    pub fn read_below(&mut self, oid: &str, limit: u64) -> Result<Option<BlobContent>, Error> {
+        let header = self.process.request(oid)?;
+        let stdout = &mut self.process.stdout;
+        match header {
+            CatFileHeader::Missing { .. } => Ok(None),
+            CatFileHeader::Found { size, .. } if size >= limit => {
+                // The content and its newline.
+                let skipped =
+                    std::io::copy(&mut stdout.by_ref().take(size + 1), &mut std::io::sink())?;
+                if skipped != size + 1 {
+                    return Err(Error::Failed(
+                        "cat-file --batch: output ended inside an object".into(),
+                    ));
+                }
+                Ok(None)
+            }
+            CatFileHeader::Found { oid, kind, size } => {
+                let mut content = vec![0u8; size as usize];
+                stdout.read_exact(&mut content)?;
+                let mut nl = [0u8; 1];
+                stdout.read_exact(&mut nl)?;
+                Ok(Some(BlobContent {
+                    oid,
+                    kind,
+                    size,
+                    content,
+                }))
+            }
+        }
+    }
+
     /// Read the object named `oid`, or `None` if it's missing.
     pub fn read(&mut self, oid: &str) -> Result<Option<BlobContent>, Error> {
         let header = self.process.request(oid)?;
@@ -213,6 +249,21 @@ fn parse_header(line: &str) -> Result<CatFileHeader, Error> {
 mod tests {
     use super::*;
     use crate::tests::commit_helper::*;
+
+    #[test]
+    fn read_below_skips_a_large_blob_and_stays_in_step() {
+        let repo = init_repo();
+        commit_file(&repo, "big.txt", &[b'x'; 5000]);
+        commit_file(&repo, "small.txt", b"small");
+        let mut batch = CatFileBatch::spawn(repo.path()).unwrap();
+
+        assert!(batch.read_below("HEAD:big.txt", 1024).unwrap().is_none());
+        // The next answer is the next object's, not the rest of the last.
+        let small = batch.read_below("HEAD:small.txt", 1024).unwrap().unwrap();
+        assert_eq!(small.content, b"small");
+        let big = batch.read("HEAD:big.txt").unwrap().unwrap();
+        assert_eq!(big.size, 5000);
+    }
 
     #[test]
     fn parse_header_found() {

@@ -136,6 +136,11 @@ fn checkout(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), Pu
                 }
                 Ok(meta) if meta.is_file() => {
                     preserved_perms = Some(meta.permissions());
+                    // A file this large is content, so there's no need to
+                    // read it.
+                    if meta.len() >= git_lfs_pointer::MAX_POINTER_SIZE as u64 {
+                        continue;
+                    }
                     let bytes = std::fs::read(&dst)?;
                     match Pointer::parse(&bytes) {
                         Ok(existing) if existing.oid == p.oid => {}

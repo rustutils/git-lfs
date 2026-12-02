@@ -83,16 +83,22 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
                 &std::env::temp_dir(),
             )?
         } else {
-            let bytes = match std::fs::read(path) {
-                Ok(b) => b,
+            // Hashed as it's read, so a large file isn't held in memory.
+            let hashed = std::fs::File::open(path).and_then(|mut file| {
+                let mut hasher = Sha256::new();
+                let size = std::io::copy(&mut file, &mut hasher)?;
+                Ok((hasher, size))
+            });
+            let (hasher, size) = match hashed {
+                Ok(hashed) => hashed,
                 Err(e) => {
                     // The format of Go's `os.Open` errors.
                     eprintln!("open {}: {}", path.display(), e);
                     return Ok(1);
                 }
             };
-            let oid_bytes: [u8; 32] = Sha256::digest(&bytes).into();
-            Pointer::new(Oid::from_bytes(oid_bytes), bytes.len() as u64)
+            let oid_bytes: [u8; 32] = hasher.finalize().into();
+            Pointer::new(Oid::from_bytes(oid_bytes), size)
         };
         let encoded = pointer.encode();
 

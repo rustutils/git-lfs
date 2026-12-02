@@ -203,7 +203,9 @@ pub fn scan_index_lfs(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
     let mut by_oid: std::collections::HashMap<Oid, usize> = std::collections::HashMap::new();
     let mut out: Vec<PointerEntry> = Vec::new();
     for (oid, path) in candidates {
-        let Some(blob) = batch.read(&oid)? else {
+        // A blob too large to be a pointer is skipped unread: it's a
+        // file that was added without being cleaned.
+        let Some(blob) = batch.read_below(&oid, MAX_POINTER_SIZE as u64)? else {
             continue;
         };
         let Ok(pointer) = Pointer::parse(&blob.content) else {

@@ -493,10 +493,14 @@ fn blob_info(
 
     // An all-zero ID means the working-tree file.
     let path = repo_root.join(name);
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            let mut hasher = Sha256::new();
-            hasher.update(&bytes);
+    // Hashed as it's read, so a large file isn't held in memory.
+    let hashed = std::fs::File::open(&path).and_then(|mut file| {
+        let mut hasher = Sha256::new();
+        std::io::copy(&mut file, &mut hasher)?;
+        Ok(hasher)
+    });
+    match hashed {
+        Ok(hasher) => {
             let sha = hex32(hasher.finalize().into());
             Ok(BlobInfo {
                 kind: BlobKind::File,
