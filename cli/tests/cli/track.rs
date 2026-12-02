@@ -783,3 +783,25 @@ fn track_writes_through_a_symbolic_link() {
         "*.txt text\n*.dat filter=lfs diff=lfs merge=lfs -text\n"
     );
 }
+
+/// Not from the shell suite. A directory that can't be read is skipped
+/// when looking for `.gitattributes` files.
+#[cfg(unix)]
+#[test]
+fn track_with_a_directory_that_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("track-unreadable-dir");
+    repo.lfs(["track", "*.dat"]).ok();
+    let dir = repo.path().join("private");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let run = repo.lfs(["track"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    run.ok().has("*.dat (.gitattributes)");
+}

@@ -92,6 +92,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - When the post-checkout, post-commit or post-merge hook can't set the mode
   of lockable files, it prints a warning. Before, it failed, and so did the
   `git checkout` or `git merge` that ran it.
+- A directory that can't be read is skipped when looking for
+  `.gitattributes` files. Before, commands such as `git lfs track` failed
+  with "Permission denied".
 
 ## [0.13.0] - 2026-12-02
 

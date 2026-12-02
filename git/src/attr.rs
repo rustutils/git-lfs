@@ -551,6 +551,9 @@ fn patterns_parse(bytes: &[u8], path: impl std::fmt::Display) -> bool {
     true
 }
 
+/// Collect the `.gitattributes` files under `dir`.
+///
+/// A directory below `dir` that can't be read is skipped, as Git does.
 fn walk_for_gitattributes(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -561,7 +564,10 @@ fn walk_for_gitattributes(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> 
         }
         let path = entry.path();
         if ft.is_dir() {
-            walk_for_gitattributes(&path, out)?;
+            match walk_for_gitattributes(&path, out) {
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
+                other => other?,
+            }
         } else if ft.is_file() && name == OsStr::new(".gitattributes") {
             out.push(path);
         }
