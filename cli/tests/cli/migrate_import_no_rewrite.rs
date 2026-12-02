@@ -207,3 +207,23 @@ fn migrate_import_no_rewrite_leaves_other_staged_changes() {
     assert_eq!(status.trim_end(), "A  staged.bin");
     assert_eq!(repo.read("staged.bin"), "staged\n");
 }
+
+/// Not from the shell suite. A path that can't be converted stops the
+/// import before any file is touched.
+#[test]
+fn migrate_import_no_rewrite_with_a_bad_path_converts_nothing() {
+    let t = Test::new();
+    let repo = fixtures::local_branch_with_gitattrs(&t, Attrs::Plain);
+    repo.write("b.md", "not tracked");
+    repo.git(["add", "b.md"]).ok();
+    repo.git(["commit", "-m", "add b.md"]).ok();
+    let prev = repo.rev_parse("HEAD");
+    let before = repo.read("a.txt");
+
+    import(&repo, &["a.txt", "b.md"])
+        .fails()
+        .has("b.md did not match any Git LFS filters in '.gitattributes'");
+
+    assert_eq!(repo.read("a.txt"), before);
+    assert_eq!(repo.rev_parse("HEAD"), prev);
+}

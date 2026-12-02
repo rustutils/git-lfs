@@ -48,6 +48,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate import --fixup` decides for each path, like upstream. Before,
   two files with the same content were both converted or both left alone,
   whichever the first one's attributes said.
+- `git lfs migrate import --no-rewrite` checks every path before it converts
+  any, like upstream. Before, a path that couldn't be converted left the files
+  named before it as pointers in the working tree, uncommitted.
 
 ## [0.13.0] - 2026-12-02
 

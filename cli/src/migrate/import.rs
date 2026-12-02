@@ -300,9 +300,9 @@ fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateE
         ));
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
-    let mut stats = Stats::default();
-
+    // Check every path before converting any, so a bad one doesn't
+    // leave the earlier files converted and uncommitted.
+    let mut files: Vec<PathBuf> = Vec::new();
     for raw in &opts.paths {
         let abs = if Path::new(raw).is_absolute() {
             PathBuf::from(raw)
@@ -327,8 +327,14 @@ fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateE
                 "{raw} did not match any Git LFS filters in '.gitattributes'"
             )));
         }
+        files.push(abs);
+    }
 
-        let bytes = std::fs::read(&abs)?;
+    let store = Store::new(git_lfs_git::lfs_dir(cwd)?);
+    let mut stats = Stats::default();
+
+    for abs in &files {
+        let bytes = std::fs::read(abs)?;
         if Pointer::parse(&bytes).is_ok() {
             continue;
         }
@@ -339,7 +345,7 @@ fn import_no_rewrite(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateE
             .insert_verified(oid, &mut bytes.as_slice())
             .map_err(|e| MigrateError::Other(format!("storing object: {e}")))?;
         let pointer_text = Pointer::new(oid, size).encode();
-        std::fs::write(&abs, pointer_text.as_bytes())?;
+        std::fs::write(abs, pointer_text.as_bytes())?;
         stats.blobs_converted += 1;
         stats.bytes_converted += size;
     }
