@@ -82,7 +82,7 @@ pub fn scan_pointers_with_args(
     let entries = crate::rev_list::rev_list_with_args(cwd, include, exclude, extra_cmdline_args)?;
 
     let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
-    let mut candidates: Vec<(String, Option<String>)> = Vec::new();
+    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     for entry in entries {
         match bcheck.check(&entry.oid)? {
             CatFileHeader::Found { kind, size, .. }
@@ -105,7 +105,7 @@ pub fn scan_pointers_with_args(
         let Ok(pointer) = Pointer::parse(&blob.content) else {
             continue;
         };
-        let path_buf = name.map(PathBuf::from);
+        let path_buf = name;
         if let Some(&idx) = by_oid.get(&pointer.oid) {
             if let Some(p) = path_buf
                 && !out[idx].paths.contains(&p)
@@ -168,14 +168,14 @@ pub fn scan_index_lfs(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
 
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let s = match std::str::from_utf8(record) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
         // `<mode> SP <oid> SP <stage>\t<path>`
-        let Some((meta, path)) = s.split_once('\t') else {
+        let Some(tab) = record.iter().position(|b| *b == b'\t') else {
             continue;
         };
+        let Ok(meta) = std::str::from_utf8(&record[..tab]) else {
+            continue;
+        };
+        let path = &record[tab + 1..];
         let parts: Vec<&str> = meta.split_whitespace().collect();
         if parts.len() < 3 {
             continue;
@@ -185,7 +185,7 @@ pub fn scan_index_lfs(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
         if mode == "120000" {
             continue;
         }
-        let path = PathBuf::from(path);
+        let path = crate::path_from_bytes(path);
         if filter_by_parent_dir
             && let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -281,11 +281,16 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
     let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
     let mut blobs = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let s = std::str::from_utf8(record)
-            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
-        let (header, path) = s
-            .split_once('\t')
+        // `<mode> SP <type> SP <oid>\t<path>`, and the path needn't be
+        // UTF-8.
+        let s = String::from_utf8_lossy(record);
+        let tab = record
+            .iter()
+            .position(|b| *b == b'\t')
             .ok_or_else(|| Error::Failed(format!("ls-tree: malformed record {s:?}")))?;
+        let header = std::str::from_utf8(&record[..tab])
+            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
+        let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let mode = parts
             .next()
@@ -301,7 +306,7 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
             && kind == "blob"
         {
             blobs.push(TreeBlob {
-                path: PathBuf::from(path),
+                path: crate::path_from_bytes(path),
                 blob_oid: oid.to_owned(),
                 size,
                 mode: mode.to_owned(),
@@ -361,13 +366,17 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
 
     // Records are `<mode> <type> <oid>\t<path>`.
     let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
-    let mut candidates: Vec<(String, String)> = Vec::new();
+    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        let s = std::str::from_utf8(record)
-            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
-        let (header, path) = s
-            .split_once('\t')
+        // The path needn't be UTF-8.
+        let s = String::from_utf8_lossy(record);
+        let tab = record
+            .iter()
+            .position(|b| *b == b'\t')
             .ok_or_else(|| Error::Failed(format!("ls-tree: malformed record {s:?}")))?;
+        let header = std::str::from_utf8(&record[..tab])
+            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
+        let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let _mode = parts.next();
         let kind = parts.next();
@@ -381,7 +390,7 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
             && kind == "blob"
             && (size as usize) < MAX_POINTER_SIZE
         {
-            candidates.push((oid.to_owned(), path.to_owned()));
+            candidates.push((oid.to_owned(), crate::path_from_bytes(path)));
         }
     }
     drop(bcheck);
@@ -395,7 +404,7 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         let Ok(pointer) = Pointer::parse(&blob.content) else {
             continue;
         };
-        let path_buf = PathBuf::from(path);
+        let path_buf = path;
         entries.push(PointerEntry {
             oid: pointer.oid,
             size: pointer.size,
@@ -511,7 +520,7 @@ pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEnt
                     .map(|p| i + p)
                     .unwrap_or(bytes.len());
                 if n + 1 == path_count {
-                    path = PathBuf::from(String::from_utf8_lossy(&bytes[i..end]).into_owned());
+                    path = crate::path_from_bytes(&bytes[i..end]);
                 }
                 i = end + 1;
             }

@@ -115,9 +115,9 @@ fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
         let src = tokens
             .next()
             .ok_or_else(|| Error::Failed(format!("diff-index: missing src name for {meta_s:?}")))?;
-        let src_name = std::str::from_utf8(src)
-            .map_err(|e| Error::Failed(format!("diff-index: non-utf8 src name: {e}")))?
-            .to_owned();
+        // Names are for display, so one that isn't UTF-8 is shown with
+        // its other bytes replaced.
+        let src_name = String::from_utf8_lossy(src).into_owned();
 
         let dst_name = if matches!(status, 'R' | 'C') {
             let dst = tokens.next().ok_or_else(|| {
@@ -125,11 +125,7 @@ fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
                     "diff-index: missing dst name for {status} record {meta_s:?}"
                 ))
             })?;
-            Some(
-                std::str::from_utf8(dst)
-                    .map_err(|e| Error::Failed(format!("diff-index: non-utf8 dst name: {e}")))?
-                    .to_owned(),
-            )
+            Some(String::from_utf8_lossy(dst).into_owned())
         } else {
             None
         };

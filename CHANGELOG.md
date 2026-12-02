@@ -56,6 +56,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   a commit that is rewritten no longer verifies. Before, every signature in the
   rewritten history was dropped, which changed every commit after the first
   signed one. This needs a Git whose `git fast-export` has `--signed-commits`.
+- A file whose name isn't UTF-8 no longer stops the commands that look through
+  the repository, such as `git lfs ls-files`, `status`, `fsck`, `push`,
+  `fetch`, `pull`, and `prune`. Before, one such name anywhere in the history
+  made them fail.
 
 ## [0.13.0] - 2026-12-02
 

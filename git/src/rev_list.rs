@@ -5,7 +5,7 @@
 //! the blobs that might be LFS pointers.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::Error;
@@ -17,8 +17,8 @@ pub struct RevListEntry {
     pub oid: String,
     /// Path of a tree or blob, `None` for a commit.
     ///
-    /// A root tree has an empty name, `Some("")`.
-    pub name: Option<String>,
+    /// A root tree has an empty name. The path needn't be UTF-8.
+    pub name: Option<PathBuf>,
 }
 
 /// List the objects reachable from `include` but not from `exclude`.
@@ -72,7 +72,7 @@ pub fn rev_list_with_args(
 
     let stdout = child.stdout.take().expect("piped");
     let mut entries = Vec::new();
-    for line in BufReader::new(stdout).lines() {
+    for line in BufReader::new(stdout).split(b'\n') {
         let line = line?;
         if line.is_empty() {
             continue;
@@ -87,16 +87,14 @@ pub fn rev_list_with_args(
     Ok(entries)
 }
 
-fn parse_line(line: &str) -> RevListEntry {
-    match line.split_once(' ') {
-        Some((oid, name)) => RevListEntry {
-            oid: oid.to_owned(),
-            name: Some(name.to_owned()),
-        },
-        None => RevListEntry {
-            oid: line.to_owned(),
-            name: None,
-        },
+fn parse_line(line: &[u8]) -> RevListEntry {
+    let (oid, name) = match line.iter().position(|b| *b == b' ') {
+        Some(space) => (&line[..space], Some(&line[space + 1..])),
+        None => (line, None),
+    };
+    RevListEntry {
+        oid: String::from_utf8_lossy(oid).into_owned(),
+        name: name.map(crate::path_from_bytes),
     }
 }
 
@@ -107,16 +105,16 @@ mod tests {
 
     #[test]
     fn parse_line_commit_only() {
-        let e = parse_line("1234567");
+        let e = parse_line(b"1234567");
         assert_eq!(e.oid, "1234567");
         assert!(e.name.is_none());
     }
 
     #[test]
     fn parse_line_blob_with_path() {
-        let e = parse_line("1234567 path/to/file.bin");
+        let e = parse_line(b"1234567 path/to/file.bin");
         assert_eq!(e.oid, "1234567");
-        assert_eq!(e.name.as_deref(), Some("path/to/file.bin"));
+        assert_eq!(e.name.as_deref(), Some(Path::new("path/to/file.bin")));
     }
 
     #[test]
@@ -137,7 +135,9 @@ mod tests {
         // git-defined but: commit comes first, then the tree, then blobs.
         assert_eq!(entries.len(), 3, "{entries:?}");
         assert!(entries[0].name.is_none(), "commit has no name");
-        let blob = entries.iter().find(|e| e.name.as_deref() == Some("a.txt"));
+        let blob = entries
+            .iter()
+            .find(|e| e.name.as_deref() == Some(Path::new("a.txt")));
         assert!(blob.is_some(), "no blob with path 'a.txt' in {entries:?}");
     }
 
@@ -152,8 +152,8 @@ mod tests {
         // and the new blob (a.txt is unchanged so not re-emitted).
         let entries = rev_list(repo.path(), &["HEAD"], &[&first]).unwrap();
         let blobs: Vec<_> = entries.iter().filter_map(|e| e.name.as_deref()).collect();
-        assert!(blobs.contains(&"b.txt"), "{entries:?}");
-        assert!(!blobs.contains(&"a.txt"), "{entries:?}");
+        assert!(blobs.contains(&Path::new("b.txt")), "{entries:?}");
+        assert!(!blobs.contains(&Path::new("a.txt")), "{entries:?}");
     }
 
     #[test]

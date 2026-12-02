@@ -56,6 +56,22 @@ pub enum Error {
     Failed(String),
 }
 
+/// A path as Git printed it, which needn't be UTF-8.
+///
+/// The bytes are kept on Unix. Elsewhere paths are Unicode, so bytes that
+/// aren't UTF-8 are replaced.
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(bytes).into()
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8_lossy(bytes).into_owned().into()
+    }
+}
+
 /// Run `git -C <cwd> <args>` and return its trimmed stdout on success.
 pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
     let out = Command::new("git").arg("-C").arg(cwd).args(args).output()?;

@@ -135,7 +135,11 @@ pub fn info(cwd: &Path, opts: &InfoOptions) -> Result<(), MigrateError> {
     let mut pointer_candidates: Vec<(String, String, u64)> = Vec::new();
 
     for e in entries {
-        let Some(name) = &e.name else { continue };
+        // Names are matched and shown as text.
+        let Some(name) = e.name.as_ref().map(|n| n.to_string_lossy().into_owned()) else {
+            continue;
+        };
+        let name = &name;
         let header = bcheck.check(&e.oid)?;
         let CatFileHeader::Found { kind, size, .. } = header else {
             continue;
