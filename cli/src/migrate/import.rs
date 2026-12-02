@@ -44,7 +44,6 @@ pub struct ImportOptions {
     pub skip_fetch: bool,
     pub object_map: Option<std::path::PathBuf>,
     pub verbose: bool,
-    pub remote: Option<String>,
     /// Rewrite even if the working tree is dirty.
     ///
     /// Upstream asks for confirmation instead of refusing, and `--yes`
@@ -83,14 +82,6 @@ pub fn import(cwd: &Path, opts: &ImportOptions) -> Result<Stats, MigrateError> {
 
     if opts.fixup {
         return import_fixup(cwd, opts);
-    }
-
-    if let Some(remote) = opts.remote.as_deref()
-        && !super::export::remote_exists(cwd, remote)
-    {
-        return Err(MigrateError::Other(format!(
-            "Invalid remote {remote} provided"
-        )));
     }
 
     if super::export::any_attrs_symlink(cwd, &["HEAD".to_owned()]) {

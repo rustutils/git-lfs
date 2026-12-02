@@ -1577,3 +1577,15 @@ fn migrate_import_keeps_the_bytes_of_gitattributes() {
     assert_eq!(attrs.stdout_bytes(), want);
     repo.assert_pointer("refs/heads/main", "a.bin", &oid("binary\n"), 7);
 }
+
+/// Not from the shell suite. Only `migrate export` downloads objects, so
+/// only it has `--remote`.
+#[test]
+fn migrate_import_and_info_have_no_remote_option() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_untracked(&t, "a.md");
+    for command in ["import", "info"] {
+        let run = repo.lfs(["migrate", command, "--remote=origin", "--everything"]);
+        assert_eq!(run.code(), Some(127), "{run}");
+    }
+}

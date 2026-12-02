@@ -70,9 +70,6 @@ Existing Git LFS pointers are followed by default (the size of the referenced ob
 - `--skip-fetch`
     Don't refresh the known set of remote references before the scan
 
-- `--remote` `<REMOTE>`
-    Remote to consult (currently a no-op; reserved for the auto-fetch path)
-
 ## Examples
 
 List the file types taking up the most space in unpushed commits:

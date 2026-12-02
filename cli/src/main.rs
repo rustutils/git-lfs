@@ -896,7 +896,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 skip_fetch,
                 object_map,
                 verbose,
-                remote,
             }) => {
                 let above_bytes = match humanize::parse_bytes(&above) {
                     Ok(bytes) => bytes,
@@ -925,7 +924,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     skip_fetch,
                     object_map,
                     verbose,
-                    remote,
                     yes,
                 };
                 let _ = install::try_install_hooks(&cwd);
@@ -945,7 +943,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 pointers,
                 unit,
                 skip_fetch,
-                remote: _,
                 fixup,
             }) => {
                 let pointer_mode = match pointers.as_deref() {

@@ -179,6 +179,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   stderr.
 - `git lfs lock` without a path prints its usage and exits 127, like other
   command lines that can't be parsed. Before, it exited 1.
+- `git lfs migrate import` and `git lfs migrate info` no longer accept
+  `--remote`, which did nothing there. Only `git lfs migrate export` has it.
 
 ## [0.13.0] - 2026-12-02
 

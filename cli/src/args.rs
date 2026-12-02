@@ -984,11 +984,6 @@ pub struct MigrateImportArgs {
     #[arg(long)]
     pub verbose: bool,
 
-    /// Remote to consult when fetching missing LFS objects (default
-    /// `origin`).
-    #[arg(long)]
-    pub remote: Option<String>,
-
     /// Don't refresh the known set of remote references before
     /// determining the set of "un-pushed" commits to migrate.
     ///
@@ -1194,11 +1189,6 @@ pub struct MigrateInfoArgs {
     /// scan.
     #[arg(long)]
     pub skip_fetch: bool,
-
-    /// Remote to consult (currently a no-op; reserved for the
-    /// auto-fetch path).
-    #[arg(long)]
-    pub remote: Option<String>,
 }
 
 /// Parses a whole number and clamps a negative one to zero, as upstream

@@ -72,9 +72,6 @@ With `--no-rewrite`, migrate objects to pointers in a single new commit on top o
 - `--verbose`
     Print the commit OID and filename of migrated files to standard output
 
-- `--remote` `<REMOTE>`
-    Remote to consult when fetching missing LFS objects (default `origin`)
-
 - `--skip-fetch`
     Don't refresh the known set of remote references before determining the set of "un-pushed" commits to migrate.
 
