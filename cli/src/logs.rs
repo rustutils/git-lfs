@@ -84,7 +84,7 @@ pub fn boomtown(cwd: &Path, argv: &[String]) -> Result<u8, LogsError> {
     let git_version = git_version().unwrap_or_else(|| "git: <unknown>".to_owned());
     // Upstream logs the program's base name, and tests grep for
     // `$ git-lfs ...`.
-    let prog = std::env::args()
+    let prog = std::env::args_os()
         .next()
         .and_then(|arg0| {
             Path::new(&arg0)

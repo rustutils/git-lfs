@@ -91,7 +91,11 @@ fn main() -> ExitCode {
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the
     // words being completed aren't parsed as our own arguments.
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // `args_os`, since `args` panics on an argument that isn't UTF-8.
+    let argv: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
     if let Some((first, rest)) = argv.split_first() {
         let descriptions = match first.as_str() {
             "__complete" => Some(true),
@@ -1234,7 +1238,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(code);
             }
             // The command line recorded in the boomtown log.
-            let argv: Vec<String> = std::env::args().skip(1).collect();
+            let argv: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
             return match sub {
                 None => Ok(logs::list(&cwd)?),
                 Some(LogsSub::Last) => Ok(logs::last(&cwd)?),

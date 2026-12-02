@@ -84,7 +84,14 @@ pub fn run(cwd: &Path) -> Result<(), EnvError> {
     // Every `GIT_` environment variable, like upstream. Path variables
     // like `GIT_DIR` were made absolute at startup, so print the values
     // the user set instead.
-    let mut vars: Vec<(String, String)> = std::env::vars()
+    // `vars_os`, since `vars` panics on a value that isn't UTF-8.
+    let mut vars: Vec<(String, String)> = std::env::vars_os()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.to_string_lossy().into_owned(),
+            )
+        })
         .filter(|(k, _)| k.starts_with("GIT_"))
         .map(|(k, v)| {
             let restored = crate::original_path_env(&k)

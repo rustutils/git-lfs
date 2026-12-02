@@ -822,3 +822,31 @@ fn env_shows_reference_dirs() {
     let line = format!("LocalReferenceDirs={}", objects.display());
     assert_eq!(run.count(&line), 1, "{run}");
 }
+
+/// Not from the shell suite. An environment variable or an argument that
+/// isn't UTF-8 doesn't crash the program.
+#[cfg(target_os = "linux")]
+#[test]
+fn env_with_values_that_are_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("env-latin1");
+    let latin1 = OsStr::from_bytes(b"caf\xe9");
+
+    repo.lfs_command()
+        .args(["env"])
+        .env("GIT_LATIN1", latin1)
+        .run()
+        .ok()
+        .has("GIT_LATIN1=caf");
+
+    // The file doesn't exist, which is an ordinary error.
+    let run = repo
+        .lfs_command()
+        .args([OsStr::new("pointer"), OsStr::new("--file"), latin1])
+        .run();
+    assert_ne!(run.code(), Some(101), "{run}");
+    run.lacks("panicked");
+}

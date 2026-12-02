@@ -60,6 +60,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   the repository, such as `git lfs ls-files`, `status`, `fsck`, `push`,
   `fetch`, `pull`, and `prune`. Before, one such name anywhere in the history
   made them fail.
+- An argument or an environment variable that isn't UTF-8 no longer crashes
+  `git lfs`. Before, any command with such an argument panicked, and so did
+  `git lfs env` with such a `GIT_` variable.
 
 ## [0.13.0] - 2026-12-02
 
