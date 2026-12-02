@@ -79,6 +79,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A setting for a URL that is set twice, such as `lfs.<url>.access` or
   `http.<url>.sslCAInfo`, takes its last value, as in Git. Before, it took
   the first.
+- `lfs.<url>.access` in `.lfsconfig` applies to every URL under `<url>`, and
+  to requests as well as to `git lfs env`. Before, only `git lfs env` read it,
+  and only for the exact URL.
 
 ## [0.13.0] - 2026-12-02
 

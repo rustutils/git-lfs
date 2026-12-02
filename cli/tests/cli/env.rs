@@ -866,3 +866,31 @@ fn env_with_a_url_setting_set_twice() {
         .ok()
         .has(&format!("Endpoint={url} (auth=basic)"));
 }
+
+/// Not from the shell suite. `.lfsconfig` can set the access mode for
+/// every URL under a prefix.
+#[test]
+fn env_with_access_for_a_url_prefix_in_lfsconfig() {
+    let t = Test::new();
+    let repo = t.init("env-lfsconfig-prefix");
+    let url = "https://lfs.test/repo.git/info/lfs";
+    repo.git(["config", "lfs.url", url]).ok();
+    repo.git([
+        "config",
+        "-f",
+        ".lfsconfig",
+        "lfs.https://lfs.test.access",
+        "basic",
+    ])
+    .ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!("Endpoint={url} (auth=basic)"));
+
+    // For the same URL, git's config wins.
+    repo.git(["config", "lfs.https://lfs.test.access", "negotiate"])
+        .ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!("Endpoint={url} (auth=negotiate)"));
+}

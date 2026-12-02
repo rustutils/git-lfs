@@ -252,6 +252,18 @@ fn fold_key(key: &str) -> String {
     )
 }
 
+/// Every entry `.lfsconfig` may set, as `(key, value)` with the key as
+/// `git config --list` prints it.
+///
+/// Keys come in no particular order. The values of one key keep theirs.
+pub(crate) fn lfsconfig_entries(cwd: &Path) -> Vec<(String, String)> {
+    load_lfsconfig(cwd)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|(key, values)| values.into_iter().map(move |v| (key.clone(), v)))
+        .collect()
+}
+
 type LfsConfigEntries = HashMap<String, Vec<String>>;
 
 /// Config entries as `(key, value)`, in the order git lists them.

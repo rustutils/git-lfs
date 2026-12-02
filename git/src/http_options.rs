@@ -334,6 +334,9 @@ fn lfs_scoped_keys(cwd: &Path, url: &str) -> Result<Scoped, Error> {
 
 /// Read the `<section>.<url>.<key>` entries that match `url`. `section`
 /// may itself have a dot, as `lfs.transfer` does.
+///
+/// The entries `.lfsconfig` may set, such as `lfs.<url>.access`, are read
+/// too. For the same URL, git's config wins.
 fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error> {
     let out = Command::new("git")
         .arg("-C")
@@ -346,16 +349,25 @@ fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error>
             &format!(r"^{}\..+\..+$", section.replace('.', r"\.")),
         ])
         .output()?;
-    if !out.status.success() {
-        return Ok(Scoped(Vec::new()));
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
+    // Exit 1 means nothing matched. Other failures are treated the same.
+    let raw = if out.status.success() {
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        String::new()
+    };
+    let from_git = raw.split('\0').filter(|s| !s.is_empty()).map(|record| {
+        record
+            .split_once('\n')
+            .map_or((record.to_owned(), String::new()), |(k, v)| {
+                (k.to_owned(), v.to_owned())
+            })
+    });
     let mut entries: Vec<(String, String, String)> = Vec::new();
-    for record in raw.split('\0').filter(|s| !s.is_empty()) {
-        let (key_full, value) = match record.split_once('\n') {
-            Some((k, v)) => (k, v),
-            None => (record, ""),
-        };
+    // `.lfsconfig` first, so that git's config is the later of the two.
+    for (key_full, value) in crate::config::lfsconfig_entries(cwd)
+        .into_iter()
+        .chain(from_git)
+    {
         let Some(rest) = key_full
             .strip_prefix(section)
             .and_then(|r| r.strip_prefix('.'))
@@ -368,7 +380,7 @@ fn scoped_keys_in(cwd: &Path, section: &str, url: &str) -> Result<Scoped, Error>
         let prefix = &rest[..last_dot];
         let subkey = &rest[last_dot + 1..];
         if url_matches(prefix, url) {
-            entries.push((prefix.to_owned(), subkey.to_owned(), value.to_owned()));
+            entries.push((prefix.to_owned(), subkey.to_owned(), value));
         }
     }
     // Latest first, so a key set twice for a URL gives its last value, as

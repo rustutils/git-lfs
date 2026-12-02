@@ -377,11 +377,7 @@ fn access_for(cwd: &Path, url: &str) -> String {
         }
         _ => url.to_owned(),
     };
-    // `.lfsconfig` may set it too, under the exact URL.
-    let value = git_lfs_git::lfs_url_value(cwd, &access_url, "access").or_else(|| {
-        let key = format!("lfs.{access_url}.access");
-        git_lfs_git::config::get_effective(cwd, &key).ok().flatten()
-    });
+    let value = git_lfs_git::lfs_url_value(cwd, &access_url, "access");
     match value {
         Some(value) if !value.is_empty() => match value.to_lowercase().as_str() {
             "private" => "basic".to_owned(),
