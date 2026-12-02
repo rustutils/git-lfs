@@ -223,11 +223,24 @@ fn fetch_with_remote_and_branches() {
     clone.refute_local_object(&a);
     clone.refute_local_object(&b);
 
-    stdin_fetch(&[]);
+    stdin_fetch(&[]).lacks("Further command line arguments");
     clone.assert_local_object(&a, 1);
     clone.assert_local_object(&b, 1);
     assert_fsck_ok(&clone);
     dry_run().lacks("=> a.dat").lacks("=> b.dat");
+
+    // Beyond the shell test: an argument after the remote stops the
+    // fetch, with exit code 2.
+    clone.remove_local_objects();
+    let run = clone
+        .lfs_command()
+        .args(["fetch", "origin", "--stdin", "main"])
+        .stdin("main\n")
+        .run()
+        .fails()
+        .has("Further command line arguments are ignored with --stdin");
+    assert_eq!(run.code(), Some(2), "{run}");
+    clone.refute_local_object(&a);
 }
 
 #[test]

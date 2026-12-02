@@ -84,15 +84,19 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
         return Err(FetchCommandError::Usage("Not in a Git repository.".into()));
     }
 
-    // With `--stdin`, the refs come from stdin.
-    let (effective_args, stdin_overrode_args) = if opts.stdin {
-        (opts.stdin_lines, !opts.args.is_empty())
-    } else {
-        (opts.args, false)
-    };
-    if stdin_overrode_args {
-        eprintln!("Further command line arguments are ignored with --stdin.");
+    // With `--stdin`, the refs come from stdin, and the only argument
+    // allowed is the remote. Upstream stops here too, whatever its
+    // message says.
+    if opts.stdin && opts.args.len() > 1 {
+        return Err(FetchCommandError::Usage(
+            "Further command line arguments are ignored with --stdin".into(),
+        ));
     }
+    let effective_args = if opts.stdin {
+        opts.stdin_lines
+    } else {
+        opts.args
+    };
 
     // A lone argument that is neither a remote nor a ref is reported as
     // an invalid remote, which t-fetch.sh checks.

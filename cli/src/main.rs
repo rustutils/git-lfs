@@ -730,7 +730,15 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 stdin,
                 object_id,
             };
-            let outcome = push::push(&cwd, &remote, &opts)?;
+            let outcome = match push::push(&cwd, &remote, &opts) {
+                Ok(outcome) => outcome,
+                Err(push::PushCommandError::Usage(msg)) => {
+                    // Like upstream's `Exit`.
+                    eprintln!("{msg}");
+                    return Ok(2);
+                }
+                Err(e) => return Err(e.into()),
+            };
             if outcome.aborted {
                 return Ok(2);
             }

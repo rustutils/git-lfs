@@ -76,11 +76,16 @@ fn push_with_given_remote_configured_push_remote() {
 fn push_via_stdin_with_extra_arguments() {
     let t = Test::new();
     let repo = push_repo_setup(&t, "push-stdin-extra-args");
-    repo.lfs_command()
+    // Beyond the shell test: it stops there, with exit code 2.
+    let run = repo
+        .lfs_command()
         .args(["push", "origin", "--stdin", "--dry-run", "another-ref"])
         .stdin("main\n")
         .run()
-        .has("Further command line arguments are ignored with --stdin");
+        .fails()
+        .has("Further command line arguments are ignored with --stdin")
+        .lacks("push ");
+    assert_eq!(run.code(), Some(2), "{run}");
 }
 
 #[test]

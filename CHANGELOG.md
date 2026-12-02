@@ -151,6 +151,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   URL.
 - Settings for a URL, such as `lfs.<url>.locksverify` and `http.<url>.*`, now
   apply when the LFS URL has a username and the key has none, as in Git.
+- `git lfs fetch --stdin` and `git lfs push --stdin` stop with exit code 2
+  when given arguments after the remote. Before, they printed that the
+  arguments were ignored and went on. Other mistakes on the `git lfs push`
+  command line, such as a remote that doesn't exist, now exit 2 as well.
 
 ## [0.13.0] - 2026-12-02
 

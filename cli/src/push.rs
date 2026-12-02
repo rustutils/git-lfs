@@ -71,14 +71,18 @@ pub fn push(
         )));
     }
 
-    let (effective_args, stdin_overrode_args) = if opts.stdin {
-        (opts.stdin_lines, !opts.args.is_empty())
-    } else {
-        (opts.args, false)
-    };
-    if stdin_overrode_args {
-        eprintln!("Further command line arguments are ignored with --stdin.");
+    // With `--stdin`, nothing may follow the remote. Upstream stops
+    // here too, whatever its message says.
+    if opts.stdin && !opts.args.is_empty() {
+        return Err(PushCommandError::Usage(
+            "Further command line arguments are ignored with --stdin".into(),
+        ));
     }
+    let effective_args = if opts.stdin {
+        opts.stdin_lines
+    } else {
+        opts.args
+    };
 
     if opts.object_id {
         return push_by_oid(cwd, remote, effective_args, opts);
