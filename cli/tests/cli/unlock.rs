@@ -462,3 +462,20 @@ fn unlock_with_git_lfs_transfer() {
     repo.lfs(["unlock", "--id", &id]).ok();
     t.refute_server_lock_ssh(name, &id);
 }
+
+/// Not from the shell suite. Unlocking by path looks the lock up first,
+/// and the `unlock` still goes over an upload connection.
+#[test]
+fn unlock_by_path_with_git_lfs_transfer() {
+    let t = Test::new();
+    t.pure_ssh();
+    let name = "unlock-path-git-lfs-transfer";
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    repo.git(["config", "lfs.url", &t.ssh_remote(name)]).ok();
+
+    let run = repo.lfs(["lock", "--json", "f.dat"]).ok();
+    let id = t.assert_lock_ssh(name, &run, "f.dat");
+    repo.lfs(["unlock", "f.dat"]).ok();
+    t.refute_server_lock_ssh(name, &id);
+}

@@ -95,6 +95,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A directory that can't be read is skipped when looking for
   `.gitattributes` files. Before, commands such as `git lfs track` failed
   with "Permission denied".
+- `git lfs unlock <path>` works over pure SSH. Before, it failed with
+  "unknown command", and only `git lfs unlock --id` worked.
 
 ## [0.13.0] - 2026-12-02
 

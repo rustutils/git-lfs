@@ -7,9 +7,8 @@
 //! negotiate variant tries pure SSH and falls back to HTTP if the pool
 //! can't start, then keeps that choice.
 //!
-//! The SSH pool starts on the first request and is never shut down. Unlike
-//! upstream, which keeps one SSH connection per operation, the first
-//! request's operation is used for every later request.
+//! An SSH pool starts on the first request for its operation and is never
+//! shut down. Like upstream, there is one for each operation.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -245,40 +244,44 @@ impl HttpLockClient {
 
 /// Pure-SSH lock client.
 ///
-/// Starts its pool on the first request and keeps it for the client's
-/// lifetime.
+/// Starts a pool on the first request for each operation and keeps it for
+/// the client's lifetime.
 pub struct SshLockClient {
     spawner: SshLockPoolSpawner,
-    state: Mutex<SshState>,
+    state: Mutex<SshPoolsStarted>,
 }
 
-/// Whether the SSH pool has started. A failed start isn't remembered, so
+/// The SSH pools that have started. A failed start isn't remembered, so
 /// the next request tries again.
-enum SshState {
-    Untried,
-    Pool(Arc<Pool>),
+#[derive(Default)]
+struct SshPoolsStarted {
+    download: Option<Arc<Pool>>,
+    upload: Option<Arc<Pool>>,
 }
 
 impl SshLockClient {
     fn new(spawner: SshLockPoolSpawner) -> Self {
         Self {
             spawner,
-            state: Mutex::new(SshState::Untried),
+            state: Mutex::new(SshPoolsStarted::default()),
         }
     }
 
-    /// Return the pool, starting it for `op` if it hasn't started.
+    /// Return the pool for `op`, starting it if it hasn't started.
     ///
-    /// Once started, the pool is returned whatever `op` is, so a
-    /// `list_locks` followed by a `delete_lock` (as path-based unlock does)
-    /// sends `unlock` on a download connection.
+    /// Unlocking by path lists the locks and then deletes one, and the
+    /// `unlock` must go over an upload connection.
     fn pool(&self, op: SshOperation) -> Result<Arc<Pool>, LockClientError> {
         let mut state = self.state.lock().unwrap();
-        if let SshState::Pool(p) = &*state {
-            return Ok(p.clone());
+        let slot = match op {
+            SshOperation::Download => &mut state.download,
+            SshOperation::Upload => &mut state.upload,
+        };
+        if let Some(pool) = slot {
+            return Ok(pool.clone());
         }
         let pool = (self.spawner)(op)?;
-        *state = SshState::Pool(pool.clone());
+        *slot = Some(pool.clone());
         Ok(pool)
     }
 
