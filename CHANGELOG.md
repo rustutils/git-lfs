@@ -117,6 +117,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs install` and `git lfs update` treat an existing hook that isn't
   UTF-8 like any other hook of yours: they report it, and `--force` replaces
   it. Before, they failed with "stream did not contain valid UTF-8".
+- In a linked worktree or a submodule, `git lfs track` run in a subdirectory
+  finds a pattern that the root `.gitattributes` already has for it. Before,
+  it added the pattern again in the subdirectory.
 
 ## [0.13.0] - 2026-12-02
 

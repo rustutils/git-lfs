@@ -93,9 +93,10 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // `a/x` in the root file. With `--lockable` or `--not-lockable`, the
     // entry must also have the requested state.
     let cwd_prefix = git_rev_parse_show_prefix(args.cwd).unwrap_or_default();
-    let known_full: Vec<(String, bool)> = match git_lfs_git::path::git_dir(args.cwd)
+    // The work tree's root isn't always next to the Git directory: not in
+    // a linked worktree or a submodule.
+    let known_full: Vec<(String, bool)> = match git_lfs_git::path::work_tree_root(args.cwd)
         .ok()
-        .and_then(|gd| gd.parent().map(Path::to_path_buf))
         .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root).ok())
     {
         Some(listing) => listing

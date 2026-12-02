@@ -805,3 +805,30 @@ fn track_with_a_directory_that_cannot_be_read() {
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     run.ok().has("*.dat (.gitattributes)");
 }
+
+/// Not from the shell suite. In a linked worktree, a pattern that the
+/// root `.gitattributes` has for a directory is found from inside it.
+#[test]
+fn track_in_a_linked_worktree() {
+    let t = Test::new();
+    let repo = t.init("track-worktree");
+    repo.lfs(["track", "a/*.dat"]).ok();
+    repo.write("a/keep", "");
+    repo.git(["add", ".gitattributes", "a/keep"]).ok();
+    repo.git(["commit", "-m", "track"]).ok();
+    let dir = t.dir().join("track-worktree-linked");
+    repo.command("git")
+        .args(["worktree", "add"])
+        .args([&dir])
+        .run()
+        .ok();
+
+    t.command(&dir.join("a"), "git")
+        .args(["lfs", "track", "*.dat"])
+        .run()
+        .ok()
+        .has("\"*.dat\" already supported");
+    // Upstream leaves an empty file here.
+    let added = std::fs::read_to_string(dir.join("a/.gitattributes")).unwrap_or_default();
+    assert_eq!(added, "");
+}
