@@ -1,8 +1,8 @@
 //! `t-track.sh`.
 //!
 //! "track escapes backslash and hash", "track with a forbidden pattern
-//! tracks the others", and "track touches read-only files" aren't from the
-//! shell suite.
+//! tracks the others", "track touches read-only files", and the tests
+//! after it aren't from the shell suite.
 
 use crate::harness::{Repo, Run, Test, git_lfs, oid};
 
@@ -705,4 +705,81 @@ fn track_touches_read_only_files() {
     assert!(after > before, "{before:?} to {after:?}");
     // Git now sees that the file should be a pointer.
     repo.git(["status", "--porcelain"]).ok().has(" M a.dat");
+}
+
+/// The permission bits of `path` in `repo`.
+#[cfg(unix)]
+fn mode(repo: &Repo, path: &str) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(repo.path().join(path)).unwrap();
+    meta.permissions().mode() & 0o777
+}
+
+/// A new `.gitattributes` gets the mode of any other new file. Upstream
+/// asks for 0660, so with a umask of 022 its file isn't readable by
+/// others.
+#[cfg(unix)]
+#[test]
+fn track_creates_gitattributes_with_the_usual_mode() {
+    let t = Test::new();
+    let repo = t.init("track-new-mode");
+    repo.write("other", "");
+
+    repo.lfs(["track", "*.dat"]).ok();
+    assert_eq!(mode(&repo, ".gitattributes"), mode(&repo, "other"));
+}
+
+/// An existing `.gitattributes` keeps its mode, with track and untrack.
+#[cfg(unix)]
+#[test]
+fn track_and_untrack_keep_the_mode_of_gitattributes() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    let repo = t.init("track-keep-mode");
+    repo.write(".gitattributes", "*.txt text\n");
+    let path = repo.path().join(".gitattributes");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+
+    repo.lfs(["track", "*.dat"]).ok();
+    assert_eq!(mode(&repo, ".gitattributes"), 0o664);
+    repo.lfs(["untrack", "*.dat"]).ok();
+    assert_eq!(mode(&repo, ".gitattributes"), 0o664);
+}
+
+/// Lines that aren't UTF-8 are written back as they were, with track and
+/// untrack.
+#[test]
+fn track_and_untrack_keep_lines_that_are_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("track-latin1");
+    // `caf\xe9.txt`, in Latin-1.
+    let line = b"caf\xe9.txt text\n";
+    repo.write(".gitattributes", line);
+    let read = || std::fs::read(repo.path().join(".gitattributes")).unwrap();
+
+    repo.lfs(["track", "*.dat"]).ok();
+    let mut expected = line.to_vec();
+    expected.extend_from_slice(b"*.dat filter=lfs diff=lfs merge=lfs -text\n");
+    assert_eq!(read(), expected);
+
+    repo.lfs(["untrack", "*.dat"]).ok();
+    assert_eq!(read(), line);
+}
+
+/// A `.gitattributes` that is a symbolic link is written through.
+#[cfg(unix)]
+#[test]
+fn track_writes_through_a_symbolic_link() {
+    let t = Test::new();
+    let repo = t.init("track-symlink");
+    repo.write("real-attributes", "*.txt text\n");
+    std::os::unix::fs::symlink("real-attributes", repo.path().join(".gitattributes")).unwrap();
+
+    repo.lfs(["track", "*.dat"]).ok();
+    let link = std::fs::symlink_metadata(repo.path().join(".gitattributes")).unwrap();
+    assert!(link.file_type().is_symlink());
+    assert_eq!(
+        repo.read("real-attributes"),
+        "*.txt text\n*.dat filter=lfs diff=lfs merge=lfs -text\n"
+    );
 }

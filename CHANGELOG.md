@@ -21,6 +21,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An object that the server leaves out of its answer to a batch request counts
   as failed, with `The server did not answer for this object.` Before, it was
   taken as done, so a push could succeed without the object on the server.
+- `git lfs track` and `untrack` keep the mode of `.gitattributes`, and create
+  it with the mode of any new file. Before, the file ended up readable by its
+  owner only. A `.gitattributes` that is a symbolic link is written through,
+  like upstream, not replaced by a file.
+- `git lfs track` and `untrack` write back lines of `.gitattributes` that
+  aren't UTF-8 as they were. Before, the bytes that aren't UTF-8 were
+  replaced.
 
 ## [0.13.0] - 2026-12-02
 

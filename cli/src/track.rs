@@ -91,12 +91,52 @@ impl Default for TrackOptions {
     }
 }
 
+/// One line of a `.gitattributes` file, without its line ending.
+///
+/// Reads as text, with any bytes that aren't UTF-8 replaced. Such a line
+/// keeps its bytes, to be written back as they were.
+struct Line {
+    text: String,
+    /// The line's bytes, if they aren't UTF-8.
+    raw: Option<Vec<u8>>,
+}
+
+impl Line {
+    fn from_bytes(bytes: &[u8]) -> Self {
+        match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_owned().into(),
+            Err(_) => Self {
+                text: String::from_utf8_lossy(bytes).into_owned(),
+                raw: Some(bytes.to_vec()),
+            },
+        }
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.raw.as_deref().unwrap_or(self.text.as_bytes())
+    }
+}
+
+impl From<String> for Line {
+    fn from(text: String) -> Self {
+        Self { text, raw: None }
+    }
+}
+
+impl std::ops::Deref for Line {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
 /// The lines of a `.gitattributes` file.
 ///
 /// Lines that aren't changed are written back as they were, apart from
 /// line endings.
 pub struct Attributes {
-    lines: Vec<String>,
+    lines: Vec<Line>,
     /// The file's line ending, if any line sets `filter` or `lockable`.
     eol: Option<Eol>,
 }
@@ -107,7 +147,14 @@ impl Attributes {
         match fs::read(&path) {
             Ok(bytes) => {
                 let s = String::from_utf8_lossy(&bytes).into_owned();
-                let lines: Vec<String> = s.lines().map(String::from).collect();
+                // Split as `str::lines` does.
+                let mut lines: Vec<Line> = bytes
+                    .split(|b| *b == b'\n')
+                    .map(|l| Line::from_bytes(l.strip_suffix(b"\r").unwrap_or(l)))
+                    .collect();
+                if bytes.is_empty() || bytes.ends_with(b"\n") {
+                    lines.pop();
+                }
                 let eol = lines
                     .iter()
                     .any(|l| sets_filter_or_lockable(l))
@@ -161,17 +208,17 @@ impl Attributes {
         let existing = self.find_lfs_line(pattern);
         match (existing, lockable) {
             (Some(idx), LockableMode::Yes) if !self.line_is_lockable(idx) => {
-                self.lines[idx] = Self::build_line(pattern, true);
+                self.lines[idx] = Self::build_line(pattern, true).into();
                 TrackResult::Replaced
             }
             (Some(idx), LockableMode::No) if self.line_is_lockable(idx) => {
-                self.lines[idx] = Self::build_line(pattern, false);
+                self.lines[idx] = Self::build_line(pattern, false).into();
                 TrackResult::Replaced
             }
             (Some(_), _) => TrackResult::AlreadyTracked,
             (None, mode) => {
                 let lockable = matches!(mode, LockableMode::Yes);
-                self.lines.push(Self::build_line(pattern, lockable));
+                self.lines.push(Self::build_line(pattern, lockable).into());
                 TrackResult::Added
             }
         }
@@ -200,14 +247,24 @@ impl Attributes {
 
     pub fn write(&self, cwd: &Path, eol: Eol) -> Result<(), TrackError> {
         let term = eol.as_str();
-        let mut content = String::new();
+        let mut content = Vec::new();
         for line in &self.lines {
-            content.push_str(line);
-            content.push_str(term);
+            content.extend_from_slice(line.as_bytes());
+            content.extend_from_slice(term.as_bytes());
         }
-        let tmp = NamedTempFile::new_in(cwd)?;
-        fs::write(tmp.path(), content)?;
         let target = cwd.join(ATTRIBUTES_FILE);
+        // A new file gets the mode the umask gives it. An existing one is
+        // replaced through a temporary file that takes over its mode, and
+        // a symbolic link is written through, not replaced.
+        let Ok(target) = fs::canonicalize(&target) else {
+            fs::write(&target, content)?;
+            return Ok(());
+        };
+        let permissions = fs::metadata(&target)?.permissions();
+        let dir = target.parent().unwrap_or(cwd);
+        let tmp = NamedTempFile::new_in(dir)?;
+        fs::write(tmp.path(), content)?;
+        fs::set_permissions(tmp.path(), permissions)?;
         tmp.persist(target)
             .map_err(|e| TrackError::Persist(e.to_string()))?;
         Ok(())

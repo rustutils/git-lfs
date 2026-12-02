@@ -124,6 +124,9 @@ come from reading the code.
   without a port: `machine ::1` for `http://[::1]/` and
   `http://[::1]:8080/`. Upstream only removes the brackets when the URL
   has a port.
+- **`git lfs track` creates `.gitattributes` with the mode of any new
+  file**, 0644 with the usual umask. Upstream asks for 0660, which gives
+  0640.
 - **`git lfs prune` stops when it can't read an index**, of the main
   worktree or a linked one. Upstream carries on as if nothing were staged
   and deletes the objects of staged files.
