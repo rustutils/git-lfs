@@ -182,8 +182,10 @@ fn format_rfc822(time: SystemTime) -> String {
 impl TransferError {
     /// Whether the failed attempt is worth repeating.
     ///
-    /// True for transport errors, local I/O errors, action statuses 408,
-    /// 429, and 5xx, and batch errors the [`ApiError`] calls retryable.
+    /// True for transport errors, action statuses 408, 429, and 5xx, and
+    /// batch errors the [`ApiError`] calls retryable. An I/O error is
+    /// retried unless its kind says the next attempt would fail the same
+    /// way, such as a missing file, a full disk, or no permission.
     pub fn is_retryable(&self) -> bool {
         match self {
             TransferError::Http(e) => {
@@ -194,7 +196,8 @@ impl TransferError {
             TransferError::ActionStatus { status, .. } => {
                 matches!(status, 408 | 429 | 500..=599)
             }
-            TransferError::Io(_) | TransferError::ActionExpired { .. } => true,
+            TransferError::Io(e) => !is_permanent(e.kind()),
+            TransferError::ActionExpired { .. } => true,
             TransferError::ServerObject(_)
             | TransferError::NoDownloadAction
             | TransferError::Store(_)
@@ -224,6 +227,27 @@ impl TransferError {
             _ => None,
         }
     }
+}
+
+/// Whether an I/O error of this kind would happen again on a retry.
+fn is_permanent(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        kind,
+        NotFound
+            | PermissionDenied
+            | AlreadyExists
+            | NotADirectory
+            | IsADirectory
+            | DirectoryNotEmpty
+            | ReadOnlyFilesystem
+            | StorageFull
+            | QuotaExceeded
+            | FileTooLarge
+            | InvalidInput
+            | InvalidFilename
+            | Unsupported
+    )
 }
 
 impl From<ApiError> for TransferError {
@@ -258,6 +282,29 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_errors_are_retried_unless_permanent() {
+        use std::io::ErrorKind;
+        let io = |kind: ErrorKind| TransferError::Io(std::io::Error::from(kind));
+        for kind in [
+            ErrorKind::NotFound,
+            ErrorKind::PermissionDenied,
+            ErrorKind::StorageFull,
+            ErrorKind::ReadOnlyFilesystem,
+        ] {
+            assert!(!io(kind).is_retryable(), "{kind:?}");
+        }
+        for kind in [
+            ErrorKind::ConnectionReset,
+            ErrorKind::BrokenPipe,
+            ErrorKind::TimedOut,
+            ErrorKind::UnexpectedEof,
+            ErrorKind::Other,
+        ] {
+            assert!(io(kind).is_retryable(), "{kind:?}");
+        }
+    }
 
     #[test]
     fn rfc822_formats_utc() {

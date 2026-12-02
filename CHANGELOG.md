@@ -108,6 +108,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An object the server lists twice in one batch response is transferred
   once. Before, two transfers of it ran at the same time and wrote to the same
   partial file.
+- A transfer that fails for a local reason that won't change, such as a
+  missing file, a full disk or no permission, fails at once. Before, it was
+  retried with a growing delay like a network error.
 
 ## [0.13.0] - 2026-12-02
 
