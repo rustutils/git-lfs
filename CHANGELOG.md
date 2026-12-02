@@ -129,6 +129,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - In a SHA-256 repository, `git lfs status` and `git lfs ls-files` work
   before the first commit. Before, `status` failed and `ls-files` listed
   nothing.
+- When the server refuses an `Authorization` header set with
+  `http.extraHeader`, the request fails with that 401. Before, the credential
+  helpers were asked, and the retry carried two `Authorization` headers.
 
 ## [0.13.0] - 2026-12-02
 

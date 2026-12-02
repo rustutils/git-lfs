@@ -559,6 +559,12 @@ impl Client {
             let Some(helper) = self.credentials.clone() else {
                 return Ok(resp);
             };
+            // The request's own `Authorization`, from `http.extraHeader`,
+            // was refused. Like upstream, return the 401: credentials
+            // from a helper would go out next to that header.
+            if matches!(*self.auth.lock().unwrap(), Auth::None) && has_auth_header() {
+                return Ok(resp);
+            }
 
             // Pass on every challenge and let the helper pick a scheme it
             // supports. `LFS-Authenticate` comes before `WWW-Authenticate`,

@@ -695,6 +695,41 @@ async fn batch_unauthorized_triggers_helper_fill_and_retry() {
     assert_eq!(helper.reject_count(), 0);
 }
 
+/// A 401 for a request with its own `Authorization`, from
+/// `http.extraHeader`, is the answer: the helpers aren't asked.
+#[tokio::test]
+async fn batch_unauthorized_with_its_own_authorization_is_not_retried() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let helper = StubHelper::with(Credentials::new("alice", "hunter2"));
+    let endpoint = Url::parse(&server.uri()).unwrap();
+    let client = Client::new(endpoint, Auth::None)
+        .with_credential_helper(helper.clone())
+        .with_extra_headers(std::sync::Arc::new(|_| {
+            vec![("Authorization".to_owned(), "Bearer mine".to_owned())]
+        }));
+
+    let req = BatchRequest::new(
+        Operation::Download,
+        vec![ObjectSpec {
+            oid: "abc".into(),
+            size: 10,
+        }],
+    );
+    let err = client.batch(&req).await.unwrap_err();
+    assert!(
+        matches!(err, ApiError::Status { status: 401, .. }),
+        "{err:?}"
+    );
+    assert_eq!(helper.reject_count(), 0);
+}
+
 #[tokio::test]
 async fn batch_unauthorized_with_no_creds_returns_credentials_not_found() {
     let server = MockServer::start().await;
