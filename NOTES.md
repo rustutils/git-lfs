@@ -103,6 +103,10 @@ come from reading the code.
 - **`git lfs migrate import --no-rewrite` keeps other staged changes
   staged.** Upstream leaves them out of the new commit too, but then
   discards them, along with new files that were staged.
+- **`git lfs migrate` keeps the bytes of the `.gitattributes` lines that
+  stay**, and ends the lines it adds the way the file's lines end.
+  Upstream rewrites the file with LF endings and a final newline, and
+  drops a line that repeats an earlier one.
 - **Objects in a Git alternate are pushed**, with a branch and with `git
   lfs push --object-id`. Upstream reports them as missing, although it
   reads them from there for a checkout.

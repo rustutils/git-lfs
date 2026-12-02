@@ -142,6 +142,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate import` and `export` move an annotated tag to the rewritten
   commit when the tag isn't among the refs being migrated, such as with a
   branch argument. Before, the tag kept pointing at the old commit.
+- `git lfs migrate` leaves the existing lines of `.gitattributes` as they are.
+  Before, it wrote the file with LF line endings and a final newline, and
+  replaced bytes that aren't UTF-8. Lines it adds now end the way the file's
+  own lines do.
 
 ## [0.13.0] - 2026-12-02
 

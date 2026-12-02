@@ -529,7 +529,7 @@ impl<'a> Transform<'a> {
             writer.write(&Command::Blob(Blob {
                 mark: Some(attrs_mark),
                 original_oid: None,
-                data: new_attrs.into_bytes(),
+                data: new_attrs,
             }))?;
             replace_or_insert_attrs(&mut c.file_changes, attrs_mark);
         }
@@ -650,7 +650,7 @@ impl<'a> Transform<'a> {
 
     /// The content of the top-level `.gitattributes` that `c` writes, or
     /// nothing if it doesn't write one.
-    fn read_existing_attrs(&mut self, c: &Commit) -> io::Result<String> {
+    fn read_existing_attrs(&mut self, c: &Commit) -> io::Result<Vec<u8>> {
         for ch in &c.file_changes {
             let content = match ch {
                 FileChange::Modify { dataref, path, .. } if path == ATTRS_PATH => {
@@ -662,10 +662,10 @@ impl<'a> Transform<'a> {
                 _ => None,
             };
             if let Some(content) = content {
-                return Ok(String::from_utf8_lossy(&content).into_owned());
+                return Ok(content);
             }
         }
-        Ok(String::new())
+        Ok(Vec::new())
     }
 
     fn add_pattern_for_path(&mut self, path: &str) {
@@ -778,36 +778,43 @@ pub(super) fn dir_depth(dir: &str) -> usize {
 /// Drops the existing lines that are in `remove` (ignoring surrounding
 /// whitespace), then appends `add` and then `add_initial`, skipping
 /// lines already present.
+///
+/// The lines that stay keep their bytes, so a file with nothing to add
+/// or drop comes out as it went in. New lines end the way the file's
+/// lines do.
 fn build_attrs(
-    existing: &str,
+    existing: &[u8],
     add: &BTreeSet<String>,
     add_initial: &[String],
     remove: &BTreeSet<String>,
-) -> String {
+) -> Vec<u8> {
     let mut have: HashSet<String> = HashSet::new();
-    let mut out = String::with_capacity(existing.len() + add.len() * 64);
-    for line in existing.lines() {
-        let trimmed = line.trim();
+    let mut out = Vec::with_capacity(existing.len() + add.len() * 64);
+    for line in existing.split_inclusive(|b| *b == b'\n') {
+        let text = String::from_utf8_lossy(line);
+        let trimmed = text.trim();
         if remove.contains(trimmed) {
             continue;
         }
-        out.push_str(line);
-        out.push('\n');
+        out.extend_from_slice(line);
         have.insert(trimmed.to_owned());
     }
-    for p in add {
-        if have.insert(p.clone()) {
-            out.push_str(p);
-            out.push('\n');
-        }
-    }
+    let eol: &[u8] = if existing.windows(2).any(|w| w == b"\r\n") {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
     // The user's patterns go last, after the per-extension lines, as in
     // upstream. t-migrate-import compares the whole file.
-    for p in add_initial {
-        if have.insert(p.clone()) {
-            out.push_str(p);
-            out.push('\n');
+    for p in add.iter().chain(add_initial) {
+        if !have.insert(p.clone()) {
+            continue;
         }
+        if !out.is_empty() && !out.ends_with(b"\n") {
+            out.extend_from_slice(eol);
+        }
+        out.extend_from_slice(p.as_bytes());
+        out.extend_from_slice(eol);
     }
     out
 }
@@ -1129,7 +1136,7 @@ mod tests {
         add.insert("*.bin filter=lfs diff=lfs merge=lfs -text".to_string());
         add.insert("*.png filter=lfs diff=lfs merge=lfs -text".to_string());
         let remove = BTreeSet::new();
-        let out = build_attrs(existing, &add, &[], &remove);
+        let out = String::from_utf8(build_attrs(existing.as_bytes(), &add, &[], &remove)).unwrap();
         let bin_count = out
             .lines()
             .filter(|l| *l == "*.bin filter=lfs diff=lfs merge=lfs -text")
@@ -1139,12 +1146,27 @@ mod tests {
     }
 
     #[test]
+    fn build_attrs_keeps_the_bytes_of_the_lines_that_stay() {
+        // CRLF, a byte that isn't UTF-8, and no final newline.
+        let existing = b"# caf\xe9\r\n*.txt  text\r\n*.old lfs\r\n*.md text";
+        let none = BTreeSet::new();
+        assert_eq!(build_attrs(existing, &none, &[], &none), existing);
+
+        let add = BTreeSet::from(["*.bin lfs".to_string()]);
+        let remove = BTreeSet::from(["*.old lfs".to_string()]);
+        assert_eq!(
+            build_attrs(existing, &add, &["*.png lfs".into()], &remove),
+            b"# caf\xe9\r\n*.txt  text\r\n*.md text\r\n*.bin lfs\r\n*.png lfs\r\n"
+        );
+    }
+
+    #[test]
     fn build_attrs_drops_removed_patterns() {
         let existing = "*.bin filter=lfs diff=lfs merge=lfs -text\n*.txt diff=text\n";
         let add = BTreeSet::new();
         let mut remove = BTreeSet::new();
         remove.insert("*.bin filter=lfs diff=lfs merge=lfs -text".to_string());
-        let out = build_attrs(existing, &add, &[], &remove);
+        let out = String::from_utf8(build_attrs(existing.as_bytes(), &add, &[], &remove)).unwrap();
         assert!(
             !out.contains("*.bin filter=lfs"),
             "removed line still present: {out}"

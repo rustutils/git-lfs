@@ -1551,3 +1551,29 @@ fn migrate_import_everything_with_a_tag_of_a_tree() {
     repo.assert_pointer("HEAD", "b.bin", &oid("two\n"), 4);
     assert_ref_unmoved(&repo, "refs/tags/a-tree", &tree);
 }
+
+/// Not from the shell suite. The lines already in `.gitattributes` keep
+/// their bytes: CRLF line endings, text that isn't UTF-8, and a last line
+/// without a newline. Upstream rewrites the file with LF endings.
+#[test]
+fn migrate_import_keeps_the_bytes_of_gitattributes() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    let existing = b"# caf\xe9\r\n*.txt text\r\n*.md text";
+    std::fs::write(repo.path().join(".gitattributes"), existing).unwrap();
+    repo.write("a.bin", "binary\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "one"]).ok();
+
+    import(&repo, &["--include=*.bin", "--everything"]).ok();
+
+    let attrs = repo
+        .command("git")
+        .args(["cat-file", "blob", "main:.gitattributes"])
+        .run()
+        .ok();
+    let mut want = existing.to_vec();
+    want.extend_from_slice(b"\r\n*.bin filter=lfs diff=lfs merge=lfs -text\r\n");
+    assert_eq!(attrs.stdout_bytes(), want);
+    repo.assert_pointer("refs/heads/main", "a.bin", &oid("binary\n"), 7);
+}
