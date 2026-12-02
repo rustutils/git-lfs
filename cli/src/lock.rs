@@ -76,11 +76,6 @@ pub struct UnlockOptions {
 // --------------------------------------------------------------------------
 
 pub fn lock(cwd: &Path, paths: &[String], opts: &LockOptions) -> Result<bool, LockCommandError> {
-    if paths.is_empty() {
-        return Err(LockCommandError::Build(
-            "git lfs lock requires at least one path".into(),
-        ));
-    }
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(cwd, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;

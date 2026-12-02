@@ -177,6 +177,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   bare repository or inside the Git directory, on stdout, like the other
   commands. Before, both cases printed `fatal: not in a git repository` on
   stderr.
+- `git lfs lock` without a path prints its usage and exits 127, like other
+  command lines that can't be parsed. Before, it exited 1.
 
 ## [0.13.0] - 2026-12-02
 

@@ -7,7 +7,7 @@
 ## Synopsis
 
 ```
-git-lfs-lock [OPTIONS] [PATHS]...
+git-lfs-lock [OPTIONS] <PATHS>...
 ```
 
 ## Description

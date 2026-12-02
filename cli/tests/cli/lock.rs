@@ -39,6 +39,18 @@ fn add_bad_remote(repo: &Repo) {
         .ok();
 }
 
+/// Not from the shell suite. Without a path there's nothing to lock,
+/// which is a mistake on the command line. Upstream exits 0.
+#[test]
+fn lock_without_a_path() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    let run = repo.lfs(["lock"]);
+    assert_eq!(run.code(), Some(127), "{run}");
+    let run = repo.lfs(["lock", "--json"]);
+    assert_eq!(run.code(), Some(127), "{run}");
+}
+
 #[test]
 fn lock_with_good_ref() {
     let t = Test::new();
