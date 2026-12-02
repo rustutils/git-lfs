@@ -560,6 +560,51 @@ fn fetch_does_not_crash_on_empty_key_files() {
         .has("Error decoding PEM block");
 }
 
+/// Not from the shell suite. A key path under `~` is found.
+#[test]
+fn fetch_with_key_files_in_the_home_directory() {
+    let t = Test::new();
+    let clone = clone_with_newbranch(&t);
+    std::fs::write(t.home().join("client.crt"), t.server().client_cert_pem()).unwrap();
+    std::fs::write(t.home().join("client.key"), t.server().client_key_pem()).unwrap();
+    clone
+        .git(["config", "--local", "http.sslKey", "~/client.key"])
+        .ok();
+    clone
+        .git(["config", "--local", "http.sslCert", "~/client.crt"])
+        .ok();
+    clone.lfs(["fetch", "origin", "main"]).ok();
+    clone.assert_local_object(&oid("a"), 1);
+}
+
+/// Not from the shell suite. The key that is checked is the one set for
+/// the server's URL.
+#[test]
+fn fetch_with_empty_key_files_for_the_url() {
+    let t = Test::new();
+    let clone = clone_with_newbranch(&t);
+    let base = t.server().url();
+    clone
+        .git([
+            "config",
+            "--local",
+            &format!("http.{base}/.sslKey"),
+            "/dev/null",
+        ])
+        .ok();
+    clone
+        .git([
+            "config",
+            "--local",
+            &format!("http.{base}/.sslCert"),
+            "/dev/null",
+        ])
+        .ok();
+    clone
+        .lfs(["fetch", "origin", "main"])
+        .has("Error decoding PEM block");
+}
+
 #[test]
 fn fetch_all() {
     let t = Test::new();

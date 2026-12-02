@@ -327,10 +327,17 @@ pub fn fetch(cwd: &Path, opts: &FetchOptions<'_>) -> Result<FetchOutcome, FetchC
     }
 
     // t-fetch.sh sets `http.sslKey` to `/dev/null` and expects this
-    // message, like upstream's `getClientCertForHost`.
-    if let Ok(Some(path)) = git_lfs_git::config::get_effective(cwd, "http.sslkey")
-        && !path.is_empty()
-    {
+    // message, like upstream's `getClientCertForHost`. The key is the one
+    // requests to the endpoint use, when a certificate is set as well.
+    let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
+        cwd,
+        remote.as_deref(),
+        git_lfs_git::endpoint::Operation::Download,
+    )
+    .map(|info| info.url)
+    .unwrap_or_default();
+    let http = git_lfs_git::HttpOptions::for_url(cwd, &endpoint).unwrap_or_default();
+    if let (Some(path), Some(_)) = (http.ssl_key.filter(|p| !p.is_empty()), http.ssl_cert) {
         match std::fs::read(&path) {
             Ok(bytes) if bytes.windows(11).any(|w| w == b"-----BEGIN ") => {}
             _ => {
