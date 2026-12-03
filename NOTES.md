@@ -83,11 +83,9 @@ come from reading the code.
 
 ### Minor differences from upstream
 
-- Exit codes: an error without a case of its own prints with a `git-lfs:`
-  prefix and exits 1, where upstream mostly exits 2. A command line that
-  can't be parsed exits 127 like upstream, but also where upstream accepts
-  it, as in `git lfs migrate` without a command and `git lfs lock` without
-  a path, which exit 0 there.
+- Exit codes: a command line that can't be parsed exits 127 like upstream,
+  but also where upstream accepts it, as in `git lfs migrate` without a
+  command and `git lfs lock` without a path, which exit 0 there.
 - URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
   key's URL is a plain prefix of the request's, with or without the
   request's username. Upstream also matches `*` in host names and default

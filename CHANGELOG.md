@@ -16,6 +16,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- An error exits 2 and prints its message alone, like upstream. Before, an
+  error without a case of its own exited 1, with a `git-lfs:` prefix. This
+  includes errors from `git lfs migrate`, whose message for a ref that can't
+  be resolved now starts with `Git`, as upstream's does.
 - Pure SSH transfers retry failures as upstream does: a failed `get-object`,
   and a `put-object` answered with 403 or 429. Other errors, such as a failed
   `verify-object`, a reply that can't be parsed, or a broken SSH protocol

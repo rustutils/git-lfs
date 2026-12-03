@@ -87,6 +87,9 @@ fn strip_backticks_in_arg(arg: Arg) -> Arg {
 /// The exit code for a command line that can't be parsed.
 const USAGE_ERROR: u8 = 127;
 
+/// The exit code for an error, like upstream's `Exit` and `ExitWithError`.
+const ERROR: u8 = 2;
+
 fn main() -> ExitCode {
     trace_log::install();
     let cmd = strip_backticks_in_help(Cli::command());
@@ -131,8 +134,8 @@ fn main() -> ExitCode {
     match dispatch(command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("git-lfs: {e}");
-            ExitCode::FAILURE
+            eprintln!("{e}");
+            ExitCode::from(ERROR)
         }
     }
 }
@@ -250,20 +253,9 @@ fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
 }
 
 /// Print a migrate error and return the exit code.
-///
-/// Usage errors print as they are, since tests compare them exactly, and
-/// exit 2 like upstream's `Exit`. Other errors exit 1.
 fn handle_migrate_error(e: migrate::MigrateError) -> u8 {
-    match e {
-        migrate::MigrateError::Usage(msg) => {
-            eprintln!("{msg}");
-            2
-        }
-        other => {
-            eprintln!("git-lfs: {other}");
-            1
-        }
-    }
+    eprintln!("{e}");
+    ERROR
 }
 
 /// Split each of `values` on commas, trimming whitespace and dropping

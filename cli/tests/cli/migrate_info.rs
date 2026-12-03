@@ -219,6 +219,19 @@ fn migrate_info_invalid_ref() {
         .has("can't resolve ref");
 }
 
+/// Not in t-migrate-info: the error is upstream's, and exits 2 like
+/// upstream's `ExitWithError`.
+#[test]
+fn migrate_info_invalid_ref_exits_2() {
+    let t = Test::new();
+    let repo = t.init("migrate-info-invalid-ref-exit");
+    repo.git(["commit", "--allow-empty", "-m", "initial commit"])
+        .ok();
+    let run = repo.lfs(["migrate", "info", "jibberish"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stderr(), "Git can't resolve ref: \"jibberish\"\n");
+}
+
 #[test]
 fn migrate_info_nested_sub_trees_no_filter() {
     let t = Test::new();

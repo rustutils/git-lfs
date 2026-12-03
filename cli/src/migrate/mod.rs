@@ -164,8 +164,7 @@ fn full_ref_name(cwd: &Path, name: &str) -> String {
 
 /// Fail if any ref doesn't resolve to a commit.
 ///
-/// The shell tests grep the error for "can't resolve ref", which is the
-/// end of upstream's message.
+/// The message is upstream's, which the shell tests grep.
 fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), MigrateError> {
     for r in include.iter().chain(exclude.iter()) {
         let out = Command::new("git")
@@ -180,7 +179,7 @@ fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(
             .output();
         let ok = matches!(out, Ok(o) if o.status.success());
         if !ok {
-            return Err(MigrateError::Other(format!("can't resolve ref: {r:?}")));
+            return Err(MigrateError::Other(format!("Git can't resolve ref: {r:?}")));
         }
     }
     Ok(())

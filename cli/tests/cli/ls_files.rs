@@ -610,3 +610,15 @@ fn ls_files_not_affected_by_lfs_fetchexclude() {
     repo.git(["config", "lfs.fetchexclude", "*"]).ok();
     assert_output(&repo.lfs(["ls-files"]).ok(), "6bbd052ab0 * missing.dat");
 }
+
+/// Not in t-ls-files: an error exits 2 and prints the message alone, like
+/// upstream's `ExitWithError`.
+#[test]
+fn ls_files_with_an_unknown_ref_exits_2() {
+    let t = Test::new();
+    let repo = tracked(&t, "repo-unknown-ref");
+    let run = repo.lfs(["ls-files", "bogusref"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(!run.stderr().starts_with("git-lfs:"), "{run}");
+    run.has("bogusref");
+}
