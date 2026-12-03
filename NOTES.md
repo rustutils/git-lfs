@@ -94,8 +94,10 @@ come from reading the code.
   ports.
 - `git lfs migrate` leaves out what the remote-tracking refs have, after
   fetching them. Upstream asks each remote for its branches and tags, so
-  it also leaves out what only a tag on the remote has. The `migrate:`
-  progress lines aren't printed.
+  it also leaves out what only a tag on the remote has.
+- `git lfs migrate import` doesn't print upstream's progress lines, such as
+  `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
+  It prints the old ref values and a summary instead.
 - `git lfs track` doesn't print `Tracking "<pattern>"` for a pattern it
   then refuses as forbidden. Upstream prints it first.
 
@@ -175,6 +177,3 @@ come from reading the code.
   dropping it.
 - **Non-UTF-8 paths in credential queries.** `Query.path` is a `String`, so
   invalid UTF-8 is replaced. Upstream passes the bytes through.
-- **Testing.** Port the shell tests to `cargo test`, so they don't need Go
-  or `make`. Add an end-to-end test that runs a real `git push` through the
-  pre-push hook.
