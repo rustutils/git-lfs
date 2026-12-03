@@ -190,7 +190,7 @@ impl Client {
         // Serialize once, since the auth retry loop may build the request
         // several times.
         let body_bytes = serde_json::to_vec(req)
-            .map_err(|e| CreateLockError::Api(ApiError::Decode(e.to_string())))?;
+            .map_err(|e| CreateLockError::Api(ApiError::Encode(e.to_string())))?;
         let resp = self
             .send_with_auth_retry_response(ssh.has_authorization(), || {
                 self.request_with_headers(reqwest::Method::POST, url.clone(), &ssh)
@@ -267,7 +267,7 @@ impl Client {
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
         let (base, ssh) = self.resolve_ssh(crate::ssh::SshOperation::Upload).await?;
         let url = Client::join(&base, &path)?;
-        let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Decode(e.to_string()))?;
+        let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Encode(e.to_string()))?;
         let resp = self
             .send_with_auth_retry_response(ssh.has_authorization(), || {
                 self.request_with_headers(reqwest::Method::POST, url.clone(), &ssh)

@@ -39,6 +39,7 @@ pub fn with_causes(error: &dyn std::error::Error) -> String {
 
 /// Errors returned by the API client.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ApiError {
     /// Network, TLS, or connection failure.
     #[error("transport error: {}", with_causes(.0))]
@@ -67,12 +68,31 @@ pub enum ApiError {
         retry_after: Option<Duration>,
     },
 
-    /// A response body didn't match the expected schema.
-    ///
-    /// Also used when a request body fails to serialize, an SSH-resolved
-    /// URL doesn't parse, or a credential helper task fails to run.
+    /// A response body couldn't be read, or didn't match the expected
+    /// schema.
     #[error("malformed response body: {0}")]
     Decode(String),
+
+    /// A request body or query couldn't be serialized.
+    #[error("serializing request: {0}")]
+    Encode(String),
+
+    /// The `href` from `git-lfs-authenticate` isn't a URL.
+    #[error("ssh href {href:?}: {message}")]
+    InvalidHref {
+        href: String,
+        /// Why it couldn't be parsed.
+        message: String,
+    },
+
+    /// A credential helper failed to store or erase credentials.
+    #[error("{0}")]
+    CredentialHelper(String),
+
+    /// A task running a credential helper or `git-lfs-authenticate`
+    /// panicked or was cancelled.
+    #[error("{0}")]
+    Task(String),
 
     /// A successful response's body wasn't the expected JSON.
     ///
