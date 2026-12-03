@@ -32,7 +32,7 @@ impl ProgressLog {
         match opened {
             Ok(log) => Some(log),
             Err(e) => {
-                eprintln!("Error creating progress logger: {e}");
+                log::error!("Error creating progress logger: {e}");
                 None
             }
         }

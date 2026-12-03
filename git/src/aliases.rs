@@ -95,14 +95,14 @@ struct InsteadOf {
 /// Build the alias map from entries in config order.
 ///
 /// When an alias appears again with a different base, the first base is
-/// kept and a warning is printed once for that alias, as in upstream.
+/// kept and a warning is logged once for that alias, as in upstream.
 fn build_aliases(entries: &[InsteadOf]) -> Aliases {
     let mut map = Aliases::new();
     let mut warned: std::collections::HashSet<String> = Default::default();
     for entry in entries {
         if let Some(existing) = map.get(&entry.alias) {
             if existing != &entry.base && warned.insert(entry.alias.clone()) {
-                eprintln!(
+                log::warn!(
                     "warning: Multiple 'url.*.insteadof' keys with the same alias: {:?}",
                     entry.alias
                 );

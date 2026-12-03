@@ -734,6 +734,7 @@ dependencies = [
  "git-lfs-git",
  "git-lfs-pointer",
  "git-lfs-store",
+ "log",
  "sha2",
  "tempfile",
  "thiserror",

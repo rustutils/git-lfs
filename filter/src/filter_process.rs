@@ -351,8 +351,8 @@ fn process_clean<R: Read, W: Write>(
     let result = run_through_sink(writer, |sink| match &cleaned {
         Ok(_) => sink.write_all(&pointer),
         Err(e) => {
-            // Git only learns success or error, so say why on stderr.
-            eprintln!("git-lfs: can't clean {pathname}: {e}");
+            // Git only learns success or error, so say why.
+            log::error!("git-lfs: can't clean {pathname}: {e}");
             Err(io::Error::other(e.to_string()))
         }
     });
@@ -403,8 +403,8 @@ where
             Err(e) => {
                 let line = e.download_error_line();
                 match &line {
-                    Some(line) => eprintln!("{line}"),
-                    None => eprintln!("git-lfs: can't smudge {}: {e}", request.pathname),
+                    Some(line) => log::error!("{line}"),
+                    None => log::error!("git-lfs: can't smudge {}: {e}", request.pathname),
                 }
                 // Only a failed download is skipped, and nothing has been
                 // written yet, so the pointer goes out in its place.
