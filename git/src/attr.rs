@@ -178,13 +178,13 @@ impl AttrSet {
         };
         let mut out = Vec::with_capacity(bytes.len());
         for line in s.split('\n') {
-            let trimmed = line.trim_start();
-            if let Some(rest) = trimmed.strip_prefix("[attr]") {
-                // Record the macro, and pass the line through so
-                // gix-attributes knows it too.
-                let mut tokens = rest.split_whitespace();
-                if let Some(name) = tokens.next() {
-                    let attrs: Vec<String> = tokens
+            match AttrLine::parse(line) {
+                // A line that says nothing, or a macro, which is passed
+                // through so gix-attributes knows it too.
+                None => out.extend_from_slice(line.as_bytes()),
+                Some(AttrLine::Macro { name, attrs }) => {
+                    let attrs: Vec<String> = attrs
+                        .split_whitespace()
                         .map(|t| {
                             // Negation only needs the bare key.
                             let key = t.trim_start_matches(['-', '!']);
@@ -195,42 +195,32 @@ impl AttrSet {
                         })
                         .filter(|k| !k.is_empty())
                         .collect();
-                    if !attrs.is_empty() {
+                    if !name.is_empty() && !attrs.is_empty() {
                         self.macros.insert(name.to_string(), attrs);
                     }
+                    out.extend_from_slice(line.as_bytes());
                 }
-                out.extend_from_slice(line.as_bytes());
-                out.push(b'\n');
-                continue;
-            }
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                out.extend_from_slice(line.as_bytes());
-                out.push(b'\n');
-                continue;
-            }
-            // The literal `!<macro>` token is dropped after expansion. If
-            // it were kept, gix-attributes would expand the macro again at
-            // lookup time and undo the expanded `!filter`. The cost is
-            // that the macro's own name stays set on the negated path,
-            // which nothing here queries.
-            let leading_ws_len = line.len() - trimmed.len();
-            out.extend_from_slice(&line.as_bytes()[..leading_ws_len]);
-            let mut tokens = trimmed.split_whitespace();
-            if let Some(pattern) = tokens.next() {
-                out.extend_from_slice(pattern.as_bytes());
-                for tok in tokens {
-                    if let Some(name) = tok.strip_prefix('!')
-                        && let Some(macro_attrs) = self.macros.get(name)
-                    {
-                        for k in macro_attrs {
-                            out.push(b' ');
-                            out.push(b'!');
-                            out.extend_from_slice(k.as_bytes());
+                // The literal `!<macro>` token is dropped after expansion.
+                // If it were kept, gix-attributes would expand the macro
+                // again at lookup time and undo the expanded `!filter`.
+                // The cost is that the macro's own name stays set on the
+                // negated path, which nothing here queries.
+                Some(AttrLine::Pattern { raw, attrs, .. }) => {
+                    out.extend_from_slice(raw.as_bytes());
+                    for tok in attrs.split_whitespace() {
+                        if let Some(name) = tok.strip_prefix('!')
+                            && let Some(macro_attrs) = self.macros.get(name)
+                        {
+                            for k in macro_attrs {
+                                out.push(b' ');
+                                out.push(b'!');
+                                out.extend_from_slice(k.as_bytes());
+                            }
+                            continue;
                         }
-                        continue;
+                        out.push(b' ');
+                        out.extend_from_slice(tok.as_bytes());
                     }
-                    out.push(b' ');
-                    out.extend_from_slice(tok.as_bytes());
                 }
             }
             out.push(b'\n');
@@ -319,6 +309,105 @@ impl PatternListing {
     }
 }
 
+/// One line of an attributes file that says something.
+enum AttrLine<'a> {
+    /// `[attr]<name> <attributes>`.
+    Macro { name: &'a str, attrs: &'a str },
+    /// `<pattern> <attributes>`.
+    Pattern {
+        /// The pattern as written, with its quotes if it has them.
+        raw: &'a str,
+        /// The pattern itself, unquoted.
+        pattern: std::borrow::Cow<'a, str>,
+        attrs: &'a str,
+    },
+}
+
+impl<'a> AttrLine<'a> {
+    /// Split a line into its pattern or macro name and its attributes.
+    ///
+    /// `None` for a blank line or a comment. `#` starts a comment only as
+    /// the first non-blank character, so a pattern like `\#` is kept. A
+    /// pattern that starts with `"` is quoted as in C and can hold
+    /// whitespace, as in Git.
+    fn parse(line: &'a str) -> Option<Self> {
+        let body = line.trim();
+        if body.is_empty() || body.starts_with('#') {
+            return None;
+        }
+        if let Some(rest) = body.strip_prefix("[attr]") {
+            let (name, attrs) = split_word(rest);
+            return Some(Self::Macro { name, attrs });
+        }
+        if body.starts_with('"')
+            && let Some((pattern, len)) = unquote(body)
+        {
+            let (raw, attrs) = body.split_at(len);
+            return Some(Self::Pattern {
+                raw,
+                pattern: pattern.into(),
+                attrs,
+            });
+        }
+        let (raw, attrs) = split_word(body);
+        Some(Self::Pattern {
+            raw,
+            pattern: raw.into(),
+            attrs,
+        })
+    }
+}
+
+/// Split `s` at its first whitespace.
+fn split_word(s: &str) -> (&str, &str) {
+    let end = s.find(char::is_whitespace).unwrap_or(s.len());
+    s.split_at(end)
+}
+
+/// Decode the C-style quoted string that `s` starts with.
+///
+/// Returns it with the length of the quoted form, or `None` if the quote
+/// isn't closed or an escape isn't one Git writes.
+fn unquote(s: &str) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 1;
+    loop {
+        match *bytes.get(i)? {
+            b'"' => {
+                let text = String::from_utf8(out).ok()?;
+                return Some((text, i + 1));
+            }
+            b'\\' => {
+                i += 1;
+                let c = *bytes.get(i)?;
+                match c {
+                    b'a' => out.push(0x07),
+                    b'b' => out.push(0x08),
+                    b'f' => out.push(0x0c),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    b'v' => out.push(0x0b),
+                    b'"' | b'\\' => out.push(c),
+                    b'0'..=b'3' => {
+                        let digits = bytes.get(i..i + 3)?;
+                        let value = std::str::from_utf8(digits).ok()?;
+                        out.push(u8::from_str_radix(value, 8).ok()?);
+                        i += 2;
+                    }
+                    _ => return None,
+                }
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+}
+
 /// Macros seen so far while listing patterns, across files.
 #[derive(Default)]
 struct MacroState {
@@ -328,18 +417,13 @@ struct MacroState {
 }
 
 impl MacroState {
-    /// Record whether the macro declared by `line` sets `filter=lfs`.
-    ///
-    /// Does nothing unless `line` is an `[attr]<name>` declaration.
-    fn ingest(&mut self, line: &str) {
-        let trimmed = line.trim_start();
-        let Some(rest) = trimmed.strip_prefix("[attr]") else {
+    /// Record whether the macro `name`, declared with `attrs`, sets
+    /// `filter=lfs`.
+    fn ingest(&mut self, name: &str, attrs: &str) {
+        if name.is_empty() {
             return;
-        };
-        let mut tokens = rest.split_whitespace();
-        let Some(name) = tokens.next() else {
-            return;
-        };
+        }
+        let tokens = attrs.split_whitespace();
         // The last token that affects the filter wins.
         let mut enables = false;
         for tok in tokens {
@@ -473,25 +557,19 @@ fn scan_attr_lines(
 ) {
     for raw in bytes.split(|&b| b == b'\n') {
         let line = String::from_utf8_lossy(raw);
-        // `#` starts a comment only as the first non-blank character, so
-        // a pattern like `\#` is kept.
-        let body = line.trim();
-        if body.is_empty() || body.starts_with('#') {
-            continue;
-        }
-        if body.starts_with("[attr]") {
-            if allow_macros {
-                macros.ingest(body);
+        let (pattern, attrs) = match AttrLine::parse(&line) {
+            None => continue,
+            Some(AttrLine::Macro { name, attrs }) => {
+                if allow_macros {
+                    macros.ingest(name, attrs);
+                }
+                continue;
             }
-            continue;
-        }
-        let mut tokens = body.split_whitespace();
-        let Some(pattern) = tokens.next() else {
-            continue;
+            Some(AttrLine::Pattern { pattern, attrs, .. }) => (pattern, attrs),
         };
         let mut filter: Option<bool> = None;
         let mut lockable = false;
-        for tok in tokens {
+        for tok in attrs.split_whitespace() {
             match macros.classify(tok) {
                 FilterEffect::SetLfs => filter = Some(true),
                 FilterEffect::Clear => filter = Some(false),
@@ -503,7 +581,7 @@ fn scan_attr_lines(
         }
         if let Some(tracked) = filter {
             listing.patterns.push(PatternEntry {
-                pattern: pattern.to_owned(),
+                pattern: pattern.into_owned(),
                 source: source.to_owned(),
                 tracked,
                 lockable,
@@ -533,13 +611,10 @@ fn info_attributes_path(repo_root: &Path) -> PathBuf {
 fn patterns_parse(bytes: &[u8], path: impl std::fmt::Display) -> bool {
     let text = String::from_utf8_lossy(bytes);
     for line in text.lines() {
-        let body = line.trim();
-        if body.is_empty() || body.starts_with('#') || body.starts_with("[attr]") {
-            continue;
-        }
-        let Some(pattern) = body.split_whitespace().next() else {
+        let Some(AttrLine::Pattern { pattern, .. }) = AttrLine::parse(line) else {
             continue;
         };
+        let pattern = pattern.as_ref();
         if let Some(err) = crate::wildmatch::pattern_error(pattern) {
             log::trace!(
                 "Error parsing attributes from {path}: invalid attribute pattern {pattern:?}: {err}"
@@ -624,6 +699,62 @@ impl PathPatterns {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    fn pattern_of(line: &str) -> Option<(String, String, String)> {
+        match AttrLine::parse(line)? {
+            AttrLine::Pattern {
+                raw,
+                pattern,
+                attrs,
+            } => Some((
+                raw.to_owned(),
+                pattern.into_owned(),
+                attrs.trim().to_owned(),
+            )),
+            AttrLine::Macro { .. } => None,
+        }
+    }
+
+    #[test]
+    fn a_line_splits_into_pattern_and_attributes() {
+        let plain = pattern_of("  *.dat\tfilter=lfs -text ").unwrap();
+        assert_eq!(
+            plain,
+            ("*.dat".into(), "*.dat".into(), "filter=lfs -text".into())
+        );
+        // `#` is a comment only at the start.
+        assert!(AttrLine::parse("  # *.dat filter=lfs").is_none());
+        assert!(AttrLine::parse("   ").is_none());
+        assert_eq!(pattern_of("\\#x lfs").unwrap().1, "\\#x");
+    }
+
+    #[test]
+    fn a_quoted_pattern_keeps_its_whitespace() {
+        let (raw, pattern, attrs) = pattern_of(r#""a  b\t\"\303\251.dat" filter=lfs"#).unwrap();
+        assert_eq!(raw, r#""a  b\t\"\303\251.dat""#);
+        assert_eq!(pattern, "a  b\t\"é.dat");
+        assert_eq!(attrs, "filter=lfs");
+        // An unclosed quote is an ordinary word, as in Git.
+        assert_eq!(pattern_of(r#""a b.dat lfs"#).unwrap().1, r#""a"#);
+    }
+
+    #[test]
+    fn a_macro_line_gives_its_name() {
+        let Some(AttrLine::Macro { name, attrs }) = AttrLine::parse("[attr]big filter=lfs -text")
+        else {
+            panic!("not a macro");
+        };
+        assert_eq!((name, attrs.trim()), ("big", "filter=lfs -text"));
+    }
+
+    #[test]
+    fn negating_a_macro_on_a_quoted_pattern_keeps_the_pattern() {
+        let set = AttrSet::from_buffer(
+            b"[attr]big filter=lfs\n\"a  b.dat\" big\n\"c  d.dat\" big\n\"c  d.dat\" !big\n",
+        );
+        assert!(set.is_lfs_tracked("a  b.dat"));
+        assert!(!set.is_lfs_tracked("c  d.dat"));
+    }
 
     #[test]
     fn path_patterns_match_like_gitattributes() {

@@ -39,6 +39,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs push --stdin` and `git lfs fetch --stdin` report a line that isn't
   UTF-8 as an invalid ref. They used to ignore that line and every line
   after it.
+- `git lfs track` lists a quoted pattern in `.gitattributes`, such as
+  `"a b.dat"`, as the pattern it is. It was cut at the first space.
 
 ## [0.14.0] - 2026-12-03
 

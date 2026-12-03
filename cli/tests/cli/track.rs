@@ -100,6 +100,29 @@ fn track() {
     }
 }
 
+/// Not from the shell suite. A quoted pattern is listed as the pattern
+/// it is, also when it gets the filter from a macro. It used to be cut
+/// at its first space, quote included.
+#[test]
+fn track_lists_quoted_patterns() {
+    let t = Test::new();
+    let repo = t.init("track-quoted");
+    repo.write(
+        ".gitattributes",
+        "\"a b.dat\" filter=lfs diff=lfs merge=lfs -text\n\
+         [attr]big filter=lfs diff=lfs merge=lfs -text\n\
+         \"c d.bin\" big\n\
+         \"e f.bin\" !big\n",
+    );
+    let run = repo
+        .lfs(["track"])
+        .ok()
+        .has("    a b.dat (.gitattributes)")
+        .has("    c d.bin (.gitattributes)")
+        .has("    e f.bin (.gitattributes)");
+    assert!(!run.output().contains("\"a"), "{run}");
+}
+
 #[test]
 fn track_no_excluded() {
     let t = Test::new();
