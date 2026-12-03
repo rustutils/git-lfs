@@ -38,7 +38,7 @@ pub use netrc::NetrcCredentialHelper;
 pub use query::Query;
 #[doc(hidden)]
 pub use ssh::days_from_civil;
-pub use ssh::{
-    Operation, SshAuth, SshAuthClient, SshAuthError, SshProgram, SshVariant, exec_trace,
-    parse_rfc3339, shell_quote,
-};
+pub use ssh::{Operation, SshAuth, SshAuthClient, SshAuthError, SshProgram, SshVariant};
+// Shared with our other crates, not API.
+#[doc(hidden)]
+pub use ssh::{exec_trace, parse_rfc3339, shell_quote};

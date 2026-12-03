@@ -77,19 +77,26 @@ mod models;
 mod redirect;
 mod ssh;
 
-pub use auth::{Auth, verbose_header_line};
+pub use auth::Auth;
+// Shared with git-lfs-transfer and the CLI, not API.
+#[doc(hidden)]
+pub use auth::verbose_header_line;
 pub use batch::{
     Action, Actions, BatchRequest, BatchResponse, ObjectError, ObjectResult, ObjectSpec, Operation,
 };
 pub use client::{Client, HeaderSource};
-pub use error::{ApiError, ServerError, parse_retry_after, with_causes};
+pub use error::{ApiError, ServerError};
+#[doc(hidden)]
+pub use error::{parse_retry_after, with_causes};
 pub use locks::{
     CreateLockError, CreateLockRequest, DeleteLockRequest, ListLocksFilter, LockList,
     VerifyLocksRequest, VerifyLocksResponse,
 };
 pub use models::{Lock, Owner, Ref};
+pub use redirect::{http_client, user_agent};
+#[doc(hidden)]
 pub use redirect::{
-    http_client, is_credential_header, redirect_keeps_credentials, send_with_redirects,
-    trace_request, trace_response, user_agent,
+    is_credential_header, redirect_keeps_credentials, send_with_redirects, trace_request,
+    trace_response,
 };
 pub use ssh::{SharedSshResolver, SshAuth, SshResolver};

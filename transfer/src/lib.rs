@@ -16,8 +16,7 @@
 //! renewed the same way. Interrupted downloads resume from the partial file
 //! with a `Range` request.
 //!
-//! The [`backend::Backend`] picks how bytes move. [`Transfer::new`] uses
-//! HTTPS: batch requests go through the [`git_lfs_api`] client and objects
+//! The constructor picks how bytes move. [`Transfer::new`] uses HTTPS: batch requests go through the [`git_lfs_api`] client and objects
 //! go to the action URLs the server returns. [`Transfer::new_ssh`] uses the
 //! pure-SSH protocol in [`sshtransfer`] (see the [SSH transfer
 //! spec][ssh-spec]), which runs batch requests and transfers over a pool of
@@ -34,7 +33,8 @@
 //! and finish. The returned [`Report`] lists every object as succeeded or
 //! failed with its [`TransferError`], so one bad object doesn't stop the
 //! rest. The call itself returns an error only when the batch as a whole
-//! fails, such as a failed batch request.
+//! fails, such as a failed batch request. If objects were done before that,
+//! the error is a [`TransferError::Partial`] that lists them.
 //!
 //! [custom-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/custom-transfers.md
 //! [ssh-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/proposals/ssh_adapter.md

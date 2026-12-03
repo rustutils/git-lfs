@@ -26,11 +26,11 @@ use crate::sshtransfer::connection::{
 
 /// How to spawn the connections of a [`Pool`].
 ///
-/// The pool fills in the rest of [`Config`]: the slot index as the
-/// connection number, and the multiplexing role.
+/// The pool fills in the rest of each connection's settings: the slot
+/// index as the connection number, and the multiplexing role.
 #[derive(Debug, Clone)]
 pub struct PoolConfig {
-    /// SSH command, as in [`Config::program`].
+    /// The SSH program.
     pub program: SshProgram,
     /// SSH client variant.
     pub variant: SshVariant,

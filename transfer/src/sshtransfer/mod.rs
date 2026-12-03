@@ -14,10 +14,11 @@
 //! A [`connection::Connection`] is one SSH subprocess. A [`pool::Pool`]
 //! holds several for one endpoint and operation. With OpenSSH they share
 //! one TCP connection through a control socket, so only the first pays
-//! for the SSH handshake. [`adapter`] runs transfers over a pool, and
-//! [`lock`] runs the lock commands over a single connection.
+//! for the SSH handshake. [`Transfer::new_ssh`](crate::Transfer::new_ssh)
+//! runs transfers over a pool, and [`lock`] runs the lock commands over a
+//! single connection.
 
-pub mod adapter;
+pub(crate) mod adapter;
 pub mod connection;
 pub mod lock;
 pub mod pool;

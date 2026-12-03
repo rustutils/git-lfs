@@ -18,7 +18,7 @@ use crate::sshtransfer::pool::Pool;
 ///
 /// The HTTP variant boxes the API client to keep the enum small.
 #[derive(Clone)]
-pub enum Backend {
+pub(crate) enum Backend {
     /// Batch requests through `api`, object transfers through `http`.
     Http {
         /// LFS batch API client.
@@ -84,7 +84,7 @@ impl SshBackend {
     ///
     /// The first call for a direction starts `ssh`, so it runs on a
     /// blocking thread and doesn't hold up the runtime's.
-    pub async fn dispatch_async(self: &Arc<Self>, op: Operation) -> Transport {
+    pub(crate) async fn dispatch_async(self: &Arc<Self>, op: Operation) -> Transport {
         let backend = self.clone();
         match tokio::task::spawn_blocking(move || backend.dispatch(op)).await {
             Ok(transport) => transport,
@@ -96,7 +96,7 @@ impl SshBackend {
     ///
     /// The choice is cached for later calls. The direction's lock is held
     /// during the spawn, so concurrent first calls spawn only one pool.
-    pub fn dispatch(&self, op: Operation) -> Transport {
+    pub(crate) fn dispatch(&self, op: Operation) -> Transport {
         let slot = match op {
             Operation::Download => &self.download,
             Operation::Upload => &self.upload,
@@ -150,7 +150,7 @@ impl Drop for SshBackend {
 }
 
 /// One concrete transport choice made by [`SshBackend::dispatch`].
-pub enum Transport {
+pub(crate) enum Transport {
     /// Use the SSH connection pool.
     Pool(Arc<Pool>),
     /// Use HTTP: the backend is HTTP, or the SSH pool failed to spawn and

@@ -2,13 +2,13 @@
 //!
 //! A [`Connection`] runs `ssh [options] <user@host> "git-lfs-transfer
 //! <path> <operation>"` and speaks pkt-line over its stdin and stdout.
-//! [`Connection::spawn`] does the version handshake, and
-//! [`Connection::end`] sends `quit`.
+//! Starting one does the version handshake, and [`Connection::end`] sends
+//! `quit`.
 //!
 //! With OpenSSH, connections can share one TCP connection. The first one
 //! is started with `-oControlMaster=yes -oControlPath=<socket>` and later
 //! ones with `-oControlMaster=no` and the same path, so they skip the SSH
-//! handshake. The caller picks the role with [`Multiplex`].
+//! handshake. A [`Pool`](super::pool::Pool) picks each connection's role.
 //!
 //! When `GIT_TRACE` is set, these lines go to stderr. The upstream shell
 //! tests match on them:
@@ -93,7 +93,7 @@ impl Clone for ConnectionError {
 
 /// How to spawn one [`Connection`].
 #[derive(Debug, Clone)]
-pub struct Config {
+pub(crate) struct Config {
     /// Connection number shown in trace lines as `#N`.
     pub id: u32,
     /// The SSH program.
@@ -113,7 +113,7 @@ pub struct Config {
 
 /// Role this connection plays in SSH multiplexing.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Multiplex {
+pub(crate) enum Multiplex {
     /// A plain SSH connection.
     Disabled,
     /// Create the control socket at `path` for later connections.
@@ -142,7 +142,7 @@ impl Config {
 ///
 /// [`Connection`] runs it over the SSH subprocess's stdout and stdin.
 /// Each `send_*` method writes one whole request and flushes the writer.
-pub struct ProtoStream<R: Read, W: Write> {
+pub(crate) struct ProtoStream<R: Read, W: Write> {
     reader: Reader<R>,
     writer: Writer<W>,
 }
@@ -443,7 +443,7 @@ impl Connection {
     /// Spawn the SSH subprocess and complete the version handshake.
     ///
     /// On failure the subprocess is killed.
-    pub fn spawn(config: &Config) -> Result<Self, ConnectionError> {
+    pub(crate) fn spawn(config: &Config) -> Result<Self, ConnectionError> {
         let (prog, args) = config.program.command_line(build_argv(config));
 
         trace(format_args!(
@@ -494,13 +494,13 @@ impl Connection {
         }
     }
 
-    /// The connection number from [`Config::id`].
+    /// The connection number, shown in trace lines as `#N`.
     pub fn id(&self) -> u32 {
         self.id
     }
 
     /// Borrow the protocol stream to send commands and read responses.
-    pub fn stream(&mut self) -> &mut ProtoStream<ChildStdout, ChildStdin> {
+    pub(crate) fn stream(&mut self) -> &mut ProtoStream<ChildStdout, ChildStdin> {
         &mut self.stream
     }
 
