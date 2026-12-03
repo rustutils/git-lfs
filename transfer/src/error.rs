@@ -31,6 +31,11 @@ pub enum TransferError {
         retry_after: Option<Duration>,
     },
 
+    /// There's no HTTP client for the request's URL, as when a client
+    /// certificate set for it can't be read. Holds the reason.
+    #[error("{0}")]
+    HttpClient(String),
+
     /// HTTP transport failure, such as a reset connection or a TLS error.
     #[error("http error: {}", git_lfs_api::with_causes(.0))]
     Http(#[from] reqwest::Error),
@@ -211,6 +216,7 @@ impl TransferError {
             | TransferError::VerifyExhausted(_)
             | TransferError::Custom(_)
             | TransferError::UnsupportedEncoding(_)
+            | TransferError::HttpClient(_)
             | TransferError::BatchRequest(_) => false,
             TransferError::BatchResponse(e) => e.is_retryable(),
         }

@@ -120,9 +120,10 @@ come from reading the code.
   `Checking out` and `Uploading LFS objects` lines of `fetch`, `pull`,
   `checkout`, `prune` and `push`. Upstream writes them to stdout. That
   keeps stdout for output a script reads.
-- **A certificate or key file that can't be loaded gets a warning**, and
-  the request goes on without it. Upstream fails the request when it's
-  the client certificate, and says nothing when it's `http.sslCAInfo`.
+- **An `http.sslCAInfo` file that can't be read fails the request**, as
+  in Git. Upstream ignores the setting then, and checks the server
+  against the system's CAs. A client certificate or key that can't be
+  used fails the request in both.
 - **`git lfs fsck` skips the objects that `lfs.fetchinclude` leaves out**,
   as well as those that `lfs.fetchexclude` names. Upstream only applies
   `lfs.fetchexclude`, so with `lfs.fetchinclude` set it reports every

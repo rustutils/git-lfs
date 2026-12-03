@@ -14,6 +14,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   directories, current branch and remotes are looked up once per command. A
   `git lfs locks` that started about 20 now starts 6.
 
+### Fixed
+
+- A file named by `http.sslCert`, `http.sslKey` or `http.sslCAInfo` that
+  can't be read, or has no certificate or key in it, fails the request, with
+  a message such as `Error decoding PEM block from "<path>"`. This is what Git
+  does, and what upstream does for the client certificate. Before, only `git
+  lfs fetch` failed, and the other commands warned and went on without the
+  client certificate, or checked the server against the system's CAs. Only
+  requests to a URL that the setting applies to are affected, and
+  `http.sslVerify=false` still turns the CA file off.
+
 ## [0.14.0] - 2026-12-03
 
 Fixes a number of ways to lose work: `git lfs prune` deleting the objects of

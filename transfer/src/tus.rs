@@ -55,7 +55,7 @@ pub(crate) async fn upload(
         )))
     })?;
     let href = &action.href;
-    let http = &clients.for_url(href);
+    let http = &clients.for_url(href)?;
     let extra = extra_for(extra_headers, href);
     let auth = auth_for(auth, &action.header, &extra);
     let base = |method: Method| {

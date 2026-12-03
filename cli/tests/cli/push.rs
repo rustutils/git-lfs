@@ -748,13 +748,77 @@ fn push_sends_the_ref_that_push_default_picks() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// Not from the shell suite. A certificate file that can't be read is
-/// left out, with one warning for each file. Upstream says nothing for
-/// the CA file, and fails the request for the client certificate.
+/// Not from the shell suite. A client certificate or key file that can't
+/// be used fails the push with upstream's message, and nothing is
+/// uploaded.
 #[test]
-fn push_warns_about_certificate_files_it_cannot_read() {
+fn push_fails_on_a_client_certificate_it_cannot_use() {
     let t = Test::new();
-    let name = "push-missing-certs";
+    let name = "push-broken-client-cert";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    let missing = t.dir().join("missing.pem");
+    let missing = missing.to_str().unwrap();
+    let cert = t.dir().join("client.crt");
+    std::fs::write(&cert, t.server().client_cert_pem()).unwrap();
+    let cert = cert.to_str().unwrap();
+
+    let cases = [
+        (
+            missing,
+            missing,
+            format!("Error reading client cert file {missing:?}: "),
+        ),
+        (
+            cert,
+            missing,
+            format!("Error reading client key file {missing:?}: "),
+        ),
+        (
+            cert,
+            "/dev/null",
+            "Error decoding PEM block from \"/dev/null\"".to_owned(),
+        ),
+        (
+            "/dev/null",
+            "/dev/null",
+            "Error decoding PEM block from \"/dev/null\"".to_owned(),
+        ),
+        (cert, cert, "Error reading client cert/key: ".to_owned()),
+    ];
+    for (cert, key, message) in cases {
+        repo.git(["config", "http.sslCert", cert]).ok();
+        repo.git(["config", "http.sslKey", key]).ok();
+        repo.lfs(["push", "origin", "main"]).fails().has(&message);
+        t.assert_server_objects(name, &[], &[&oid("a\n")]);
+    }
+
+    repo.git(["config", "--unset", "http.sslKey"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}
+
+/// Not from the shell suite. The locking commands fail the same way.
+#[test]
+fn locks_fails_on_a_client_key_it_cannot_use() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("locks-broken-client-key");
+    repo.git(["config", "http.sslCert", "/dev/null"]).ok();
+    repo.git(["config", "http.sslKey", "/dev/null"]).ok();
+    repo.lfs(["locks"])
+        .fails()
+        .has("Error decoding PEM block from \"/dev/null\"");
+}
+
+/// Not from the shell suite. An `http.sslCAInfo` file that can't be read
+/// fails the push, as it does in Git. Upstream ignores the setting then,
+/// and checks the server against the system's CAs.
+#[test]
+fn push_fails_on_a_ca_file_it_cannot_read() {
+    let t = Test::new();
+    let name = "push-missing-ca-file";
     let repo = t.remote_and_clone(name);
     repo.lfs(["track", "*.dat"]).ok();
     repo.write("a.dat", "a\n");
@@ -763,17 +827,19 @@ fn push_warns_about_certificate_files_it_cannot_read() {
     let missing = missing.to_str().unwrap();
 
     repo.git(["config", "http.sslCAInfo", missing]).ok();
-    let run = repo.lfs(["push", "origin", "main"]).ok();
-    let warning = format!("warning: can't read http.sslCAInfo file {missing:?}: ");
-    assert_eq!(run.count(&warning), 1, "{run}");
-    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+    let message = format!("Error reading http.sslCAInfo file {missing:?}: ");
+    repo.lfs(["push", "origin", "main"]).fails().has(&message);
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
 
-    repo.git(["config", "--unset", "http.sslCAInfo"]).ok();
-    repo.git(["config", "http.sslCert", missing]).ok();
-    repo.git(["config", "http.sslKey", missing]).ok();
-    let run = repo.lfs(["push", "origin", "main"]).ok();
-    let warning = format!("warning: can't read http.sslCert file {missing:?}: ");
-    assert_eq!(run.count(&warning), 1, "{run}");
+    repo.git(["config", "http.sslCAInfo", "/dev/null"]).ok();
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has("No certificate in http.sslCAInfo file \"/dev/null\"");
+
+    // With verification off the file isn't needed.
+    repo.git(["config", "http.sslVerify", "false"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
 /// Not from the shell suite. The ref sent is the pushed branch's, not the

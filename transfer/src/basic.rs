@@ -81,7 +81,7 @@ pub(crate) async fn download(
         .map(|m| m.len())
         .filter(|&n| n > 0 && n < size);
 
-    let http = &clients.for_url(&action.href);
+    let http = &clients.for_url(&action.href)?;
     let mut req = http.request(Method::GET, &action.href);
     let extra = extra_for(extra_headers, &action.href);
     for (k, v) in action
@@ -573,7 +573,7 @@ pub(crate) async fn upload(
         let body = Body::wrap_stream(stream);
 
         // A redirect to another host uses that host's settings.
-        let http = clients.for_url(&href);
+        let http = clients.for_url(&href)?;
         let mut req = http.request(Method::PUT, &href);
         if !chunked {
             req = req.header(CONTENT_LENGTH, size);
@@ -752,7 +752,7 @@ pub(crate) async fn verify(
     auth: Option<&Arc<dyn ActionAuth>>,
 ) -> Result<(), TransferError> {
     let short = oid.get(..7).unwrap_or(oid);
-    let http = &clients.for_url(&action.href);
+    let http = &clients.for_url(&action.href)?;
     let extra = extra_for(extra_headers, &action.href);
     let mut request_auth =
         RequestAuth::start(auth_for(auth, &action.header, &extra), &action.href, oid).await;

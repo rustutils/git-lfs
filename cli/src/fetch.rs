@@ -328,28 +328,6 @@ pub fn fetch(
         return Ok(outcome);
     }
 
-    // t-fetch.sh sets `http.sslKey` to `/dev/null` and expects this
-    // message, like upstream's `getClientCertForHost`. The key is the one
-    // requests to the endpoint use, when a certificate is set as well.
-    let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
-        repo,
-        remote.as_deref(),
-        git_lfs_git::endpoint::Operation::Download,
-    )
-    .map(|info| info.url)
-    .unwrap_or_default();
-    let http = git_lfs_git::HttpConfig::from_config(repo.config()).options_for(&endpoint);
-    if let (Some(path), Some(_)) = (http.ssl_key.filter(|p| !p.is_empty()), http.ssl_cert) {
-        match std::fs::read(&path) {
-            Ok(bytes) if bytes.windows(11).any(|w| w == b"-----BEGIN ") => {}
-            _ => {
-                return Err(FetchCommandError::Usage(format!(
-                    "Error decoding PEM block from {path:?}"
-                )));
-            }
-        }
-    }
-
     // Create an object directory before contacting the server, so a
     // read-only `.git/lfs/objects` gives this message, which t-fetch.sh
     // checks, instead of a later transfer error.

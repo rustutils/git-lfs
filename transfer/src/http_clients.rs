@@ -3,6 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use crate::TransferError;
+
 /// Picks the `reqwest::Client` for each action URL.
 ///
 /// Upstream looks up the `http.<url>.*` TLS settings for each request's
@@ -15,10 +17,13 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct HttpClients(Source);
 
+/// Gives the client for a URL, or the reason there is none.
+type Pick = dyn Fn(&str) -> Result<reqwest::Client, String> + Send + Sync;
+
 #[derive(Clone)]
 enum Source {
     Single(reqwest::Client),
-    PerUrl(Arc<dyn Fn(&str) -> reqwest::Client + Send + Sync>),
+    PerUrl(Arc<Pick>),
 }
 
 impl HttpClients {
@@ -30,16 +35,20 @@ impl HttpClients {
     /// Call `pick` with each request's URL to get its client.
     ///
     /// It's called for every request, so it should be cheap, for example
-    /// by caching clients.
-    pub fn per_url(pick: impl Fn(&str) -> reqwest::Client + Send + Sync + 'static) -> Self {
+    /// by caching clients. An error from it, such as a client certificate
+    /// that can't be read, fails the request with
+    /// [`TransferError::HttpClient`].
+    pub fn per_url(
+        pick: impl Fn(&str) -> Result<reqwest::Client, String> + Send + Sync + 'static,
+    ) -> Self {
         Self(Source::PerUrl(Arc::new(pick)))
     }
 
     /// The client for a request to `url`.
-    pub fn for_url(&self, url: &str) -> reqwest::Client {
+    pub fn for_url(&self, url: &str) -> Result<reqwest::Client, TransferError> {
         match &self.0 {
-            Source::Single(client) => client.clone(),
-            Source::PerUrl(pick) => pick(url),
+            Source::Single(client) => Ok(client.clone()),
+            Source::PerUrl(pick) => pick(url).map_err(TransferError::HttpClient),
         }
     }
 }

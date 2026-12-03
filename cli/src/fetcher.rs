@@ -96,9 +96,9 @@ impl LfsFetcher {
         let http = endpoint_url
             .as_deref()
             .map(|u| clients.for_url(u))
-            .unwrap_or_default();
+            .unwrap_or_else(|| Ok(reqwest::Client::default()));
         let action_clients = HttpClients::per_url(move |url| clients.for_url(url));
-        let api = build_api_client_with(repo, remote, operation, http.clone());
+        let api = build_api_client_with(repo, remote, operation, http);
         let mut transfer_config = transfer_config_for(repo.config(), endpoint_url.as_deref());
         transfer_config.remote = match remote {
             Some(remote) => remote.to_owned(),
@@ -462,10 +462,11 @@ fn build_api_client_with(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     operation: EndpointOperation,
-    http: reqwest::Client,
+    http: Result<reqwest::Client, String>,
 ) -> Result<ApiClient, String> {
     let info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation)
         .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
+    let http = http?;
     // An SSH endpoint gets its HTTPS form as the base URL. The href from
     // git-lfs-authenticate replaces it on each request.
     let endpoint =
