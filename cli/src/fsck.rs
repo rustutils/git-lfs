@@ -68,7 +68,7 @@ pub fn run(
         println!("Not in a Git repository.");
         return Ok(128);
     }
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let r = refspec.unwrap_or("HEAD");
 
     // Check the ref first so a typo gets upstream's message rather than a

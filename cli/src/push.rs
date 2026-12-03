@@ -16,7 +16,6 @@ use std::process::Command;
 
 use git_lfs_api::ObjectSpec;
 use git_lfs_pointer::Oid;
-use git_lfs_store::Store;
 use git_lfs_transfer::Report;
 
 use crate::LfsFetcher;
@@ -180,8 +179,7 @@ fn push_by_oid(
         ));
     }
 
-    let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
+    let store = crate::open_store_with_alternates(repo)?;
     let mut to_upload: Vec<ObjectSpec> = Vec::with_capacity(oids.len());
     for raw in oids {
         let oid = parse_oid(raw)?;
@@ -348,8 +346,7 @@ pub(crate) fn upload_in_range_with_args(
     refspec: Option<String>,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
-    let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
+    let store = crate::open_store_with_alternates(repo)?;
     let pointers = git_lfs_git::scanner::scan_pointers_with_args(
         repo.cwd(),
         includes,

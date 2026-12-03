@@ -135,3 +135,26 @@ fn honors_core_sharedrepository_for_directories() {
         assert_dir_modes(&repo, mode);
     }
 }
+
+/// Not from the shell suite. `git lfs migrate import` writes its objects
+/// with the mode `core.sharedRepository` asks for. It used to leave the
+/// setting out, as did `fsck`, `prune`, `push`, `ls-files`, `dedup` and
+/// the merge driver.
+#[test]
+fn migrate_import_honors_core_sharedrepository() {
+    let t = Test::new();
+    let repo = t.init("shared-repo-migrate");
+    repo.write("a.dat", "whatever\n");
+    repo.commit_all("add a.dat");
+    repo.git(["config", "core.sharedRepository", "0660"]).ok();
+
+    under_umask(
+        &repo,
+        "027",
+        &git_lfs().to_string_lossy(),
+        &["migrate", "import", "--everything", "--include=*.dat"],
+        "",
+    );
+    assert_eq!(object_mode(&repo, WHATEVER), 0o660);
+    assert_dir_modes(&repo, 0o770);
+}

@@ -174,11 +174,7 @@ pub fn fetch(
         }
     }
 
-    let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(repo.config()) {
-        store = store.with_shared_repository(&v);
-    }
+    let store = crate::open_store_with_alternates(repo)?;
 
     let walk_refs: Vec<String> = if !ref_args.is_empty() {
         ref_args

@@ -19,7 +19,6 @@ use std::process::{Command, Stdio};
 use git_lfs_filter::{SmudgeError, smudge_object_to};
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
-use git_lfs_store::Store;
 use globset::{Glob, GlobSetBuilder};
 
 use crate::collect_smudge_extensions;
@@ -86,11 +85,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         return Ok(());
     }
 
-    let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(repo.config()) {
-        store = store.with_shared_repository(&v);
-    }
+    let store = crate::open_store_with_alternates(repo)?;
     let repo_root = crate::work_tree(repo).map_err(CheckoutError::Other)?;
     let smudge_extensions = collect_smudge_extensions(repo.config());
 
@@ -487,11 +482,7 @@ fn run_to_conflict(
         }
     };
 
-    let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(repo.config()) {
-        store = store.with_shared_repository(&v);
-    }
+    let store = crate::open_store_with_alternates(repo)?;
     if !store.contains_with_size(pointer.oid, pointer.size) {
         let fetcher = LfsFetcher::from_repo(repo, &store)?;
         fetcher.fetch(&pointer).map_err(|e| {

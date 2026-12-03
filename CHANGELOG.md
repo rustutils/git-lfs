@@ -27,6 +27,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `GIT_TRACE`, `GIT_CURL_VERBOSE` and `GIT_TRANSFER_TRACE` set to `false`,
   `no` or `off` print nothing, like when set to `0`. Before, `GIT_TRACE=false`
   silenced some trace lines and not others.
+- `git lfs migrate import`, `push`, `fsck`, `prune`, `ls-files`, `dedup` and
+  the merge driver give the objects and directories they create the mode that
+  `core.sharedRepository` asks for. Before, only the filters, `fetch`, `pull`
+  and `checkout` did.
 
 ## [0.14.0] - 2026-12-03
 

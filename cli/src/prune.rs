@@ -36,7 +36,6 @@ use git_lfs_git::scanner::{
     scan_stashed, scan_tree,
 };
 use git_lfs_pointer::Oid;
-use git_lfs_store::Store;
 
 use crate::fetch::{fetch_filter_set, paths_pass_filter};
 use crate::fetcher::LfsFetcher;
@@ -106,7 +105,7 @@ pub struct Options {
 }
 
 pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), PruneError> {
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let local_objects = store.each_object()?;
     if local_objects.is_empty() {
         println!("No local LFS objects to prune.");
@@ -239,7 +238,7 @@ fn verify_prunable(
 ) -> Result<VerifyOutcome, PruneError> {
     use git_lfs_api::ObjectSpec;
 
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let fetcher = LfsFetcher::from_repo_with_remote(
         repo,
         &store,

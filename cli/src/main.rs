@@ -316,12 +316,27 @@ fn split_csv(values: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// `core.sharedRepository`, for [`Store::with_shared_repository`].
+/// Open the repository's object store, which every command should do
+/// here so that they all honor `core.sharedRepository`.
 ///
-/// `None` if it's unset or can't be read, in which case the store uses
-/// the umask.
-pub fn shared_repo_config(config: &git_lfs_git::Config) -> Option<String> {
-    config.get("core.sharedRepository").map(str::to_owned)
+/// Objects in Git alternates aren't looked for: see
+/// [`open_store_with_alternates`]. Errors outside a repository.
+pub(crate) fn open_store(repo: &git_lfs_git::Repo) -> Result<Store, git_lfs_git::Error> {
+    let store = Store::new(repo.lfs_dir()?);
+    Ok(match repo.config().get("core.sharedRepository") {
+        Some(shared) => store.with_shared_repository(shared),
+        None => store,
+    })
+}
+
+/// [`open_store`] for a command that reads objects: one that is missing
+/// is taken from a Git alternate's LFS objects if it's there, as after
+/// `git clone --shared` or `--reference`.
+pub(crate) fn open_store_with_alternates(
+    repo: &git_lfs_git::Repo,
+) -> Result<Store, git_lfs_git::Error> {
+    let alternates = git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default();
+    Ok(open_store(repo)?.with_references(alternates))
 }
 
 /// The configured pointer extensions that have a clean command.
@@ -406,8 +421,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
 
     // Delete leftover temporary objects. Upstream does this when a
     // command exits instead.
-    if let Ok(lfs_root) = repo.lfs_dir() {
-        Store::new(lfs_root).cleanup_tmp_objects();
+    if let Ok(store) = open_store(repo) {
+        store.cleanup_tmp_objects();
     }
 
     match cmd {
@@ -416,10 +431,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(1);
             }
             let _ = install::try_install_hooks(repo);
-            let mut store = Store::new(repo.lfs_dir()?);
-            if let Some(v) = shared_repo_config(config) {
-                store = store.with_shared_repository(&v);
-            }
+            let store = crate::open_store(repo)?;
             // No `with_references`: clean only writes to the store.
             let stdin = io::stdin().lock();
             let mut input: Box<dyn Read> = Box::new(stdin);
@@ -437,11 +449,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(1);
             }
             let _ = install::try_install_hooks(repo);
-            let mut store = Store::new(repo.lfs_dir()?)
-                .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-            if let Some(v) = shared_repo_config(config) {
-                store = store.with_shared_repository(&v);
-            }
+            let store = crate::open_store_with_alternates(repo)?;
             let stdin = io::stdin().lock();
             let mut input: Box<dyn Read> = Box::new(stdin);
             let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
@@ -629,11 +637,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(1);
             }
             let _ = install::try_install_hooks(repo);
-            let mut store = Store::new(repo.lfs_dir()?)
-                .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-            if let Some(v) = shared_repo_config(config) {
-                store = store.with_shared_repository(&v);
-            }
+            let store = crate::open_store_with_alternates(repo)?;
             let mut fetcher = smudge_fetcher::SmudgeFetcher::new(repo, &store);
             let stdin = io::stdin().lock();
             let stdout = io::stdout().lock();

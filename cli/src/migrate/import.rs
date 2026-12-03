@@ -17,7 +17,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git_lfs_pointer::{Oid, Pointer};
-use git_lfs_store::Store;
 use sha2::{Digest, Sha256};
 
 use super::pipeline::{ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree};
@@ -92,7 +91,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
 
     print_pre_migrate_refs(repo.cwd(), &include_refs);
 
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
 
@@ -240,7 +239,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
         ));
     }
 
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
     let stats = super::pipeline::run_pipeline(
         repo.cwd(),
@@ -340,7 +339,7 @@ fn import_no_rewrite(
         files.push(abs);
     }
 
-    let store = Store::new(repo.lfs_dir()?);
+    let store = crate::open_store(repo)?;
     let mut stats = Stats::default();
 
     for abs in &files {

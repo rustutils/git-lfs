@@ -77,8 +77,7 @@ struct JsonFile {
 /// List the pointers for `refs`, which has at most two refs.
 pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<(), LsFilesError> {
     let refspec = refs.first().map(String::as_str);
-    let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
+    let store = crate::open_store_with_alternates(repo)?;
 
     let pointers = if opts.all {
         // `scan_pointers` passes refs on stdin, where `--all` doesn't

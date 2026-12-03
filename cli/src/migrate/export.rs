@@ -99,8 +99,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 
     print_pre_migrate_refs(repo.cwd(), &include_refs);
 
-    let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
+    let store = crate::open_store_with_alternates(repo)?;
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
     download_missing(

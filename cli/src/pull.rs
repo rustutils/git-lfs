@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 use git_lfs_filter::{SmudgeError, smudge_object_to};
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
-use git_lfs_store::Store;
 
 use crate::collect_smudge_extensions;
 use crate::fetch::{self, FetchCommandError};
@@ -94,11 +93,7 @@ fn checkout(
     let include_set = fetch::build_pattern_set(repo.config(), include, "lfs.fetchinclude")?;
     let exclude_set = fetch::build_pattern_set(repo.config(), exclude, "lfs.fetchexclude")?;
 
-    let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(repo.config()) {
-        store = store.with_shared_repository(&v);
-    }
+    let store = crate::open_store_with_alternates(repo)?;
     let repo_root = crate::work_tree(repo).map_err(PullCommandError::LsFiles)?;
     let smudge_extensions = collect_smudge_extensions(repo.config());
     // The index rather than HEAD's tree, so files outside a sparse

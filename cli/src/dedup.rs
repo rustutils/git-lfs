@@ -13,7 +13,7 @@ use git_lfs_store::Store;
 /// match them. Refusals exit 2.
 pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
     let lfs_dir = repo.lfs_dir()?;
-    let store = Store::new(&lfs_dir);
+    let store = crate::open_store(repo)?;
 
     if test {
         let tmp = lfs_dir.join("tmp");
