@@ -21,24 +21,19 @@ use sha2::{Digest, Sha256};
 
 use super::pipeline::{ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree};
 use super::transform::{Mode, Stats};
-use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern, resolve_refs};
+use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern};
 
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
-    pub branches: Vec<String>,
-    pub everything: bool,
+    /// The refs to walk.
+    pub refs: RefSelection,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
-    pub include_ref: Vec<String>,
-    pub exclude_ref: Vec<String>,
     pub above: u64,
     pub no_rewrite: bool,
     pub message: Option<String>,
     pub paths: Vec<String>,
     pub fixup: bool,
-    /// Ignored: remote-tracking refs are never fetched before the walk.
-    #[allow(dead_code)]
-    pub skip_fetch: bool,
     pub object_map: Option<std::path::PathBuf>,
     pub verbose: bool,
     /// Rewrite even if the working tree is dirty.
@@ -64,7 +59,9 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
             "Cannot use --above with --include, --exclude, --fixup".into(),
         ));
     }
-    if opts.everything && (!opts.include_ref.is_empty() || !opts.exclude_ref.is_empty()) {
+    if opts.refs.everything
+        && (!opts.refs.include_ref.is_empty() || !opts.refs.exclude_ref.is_empty())
+    {
         return Err(MigrateError::Usage(
             "Cannot use --everything with --include-ref or --exclude-ref".into(),
         ));
@@ -81,7 +78,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         return import_fixup(repo, opts);
     }
 
-    if super::export::any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
+    if super::any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
@@ -119,7 +116,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
 
     let skip_path_derived_attrs = !opts.include.is_empty();
 
-    let mut object_map = super::export::create_object_map(opts.object_map.as_deref())?;
+    let mut object_map = super::rewritten::create_object_map(opts.object_map.as_deref())?;
 
     let stats = super::pipeline::run_pipeline(
         repo.cwd(),
@@ -139,13 +136,13 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         Some(marks_tmp.path()),
     )?;
 
-    let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
-        .map_err(super::export::marks_error)?;
+    let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
+        .map_err(super::rewritten::marks_error)?;
     if !oid_map.is_empty() {
-        super::export::update_local_refs(repo.cwd(), &oid_map)?;
+        super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
     }
     if let Some(out) = &mut object_map {
-        super::export::write_object_map(out, &oid_map, &stats.commit_marks)
+        super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
@@ -189,29 +186,7 @@ fn selected_refs(
     repo: &git_lfs_git::Repo,
     opts: &ImportOptions,
 ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
-    let sel = RefSelection {
-        branches: opts.branches.clone(),
-        everything: opts.everything,
-    };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(repo, &sel)?;
-    for r in &opts.include_ref {
-        if !include_refs.iter().any(|x| x == r) {
-            include_refs.push(r.clone());
-        }
-    }
-    for r in &opts.exclude_ref {
-        if !exclude_refs.iter().any(|x| x == r) {
-            exclude_refs.push(r.clone());
-        }
-    }
-    super::validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
-    super::exclude_remote_refs(
-        repo,
-        opts.everything,
-        (&opts.include_ref, &opts.exclude_ref),
-        opts.skip_fetch,
-        &mut exclude_refs,
-    )?;
+    let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(
             "no resolvable refs to migrate (empty repo?)".into(),
@@ -233,7 +208,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
 
     // Only the tips are checked for a symlinked `.gitattributes`.
-    if super::export::any_attrs_symlink(repo.cwd(), &include_refs) {
+    if super::any_attrs_symlink(repo.cwd(), &include_refs) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
@@ -262,10 +237,10 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     }
 
     // The other branches and tags on the rewritten commits follow.
-    let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
-        .map_err(super::export::marks_error)?;
+    let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
+        .map_err(super::rewritten::marks_error)?;
     if !oid_map.is_empty() {
-        super::export::update_local_refs(repo.cwd(), &oid_map)?;
+        super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
     }
 
     refresh_working_tree(repo.cwd())?;

@@ -742,13 +742,15 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 yes,
             }) => {
                 let opts = migrate::ExportOptions {
-                    branches,
-                    everything,
+                    refs: migrate::RefSelection {
+                        branches,
+                        everything,
+                        include_ref,
+                        exclude_ref,
+                        skip_fetch,
+                    },
                     include: split_csv(&include),
                     exclude: split_csv(&exclude),
-                    include_ref,
-                    exclude_ref,
-                    skip_fetch,
                     object_map,
                     verbose,
                     remote,
@@ -787,18 +789,20 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     (args, Vec::new())
                 };
                 let opts = migrate::ImportOptions {
-                    branches,
-                    everything,
+                    refs: migrate::RefSelection {
+                        branches,
+                        everything,
+                        include_ref,
+                        exclude_ref,
+                        skip_fetch,
+                    },
                     include: split_csv(&include),
                     exclude: split_csv(&exclude),
-                    include_ref,
-                    exclude_ref,
                     above: above_bytes,
                     no_rewrite,
                     message,
                     paths,
                     fixup,
-                    skip_fetch,
                     object_map,
                     verbose,
                     yes,
@@ -849,13 +853,15 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     Some(Err(e)) => return usage(format!("cannot parse --unit=<unit>: {e}")),
                 };
                 let opts = migrate::InfoOptions {
-                    branches,
-                    everything,
+                    refs: migrate::RefSelection {
+                        branches,
+                        everything,
+                        include_ref,
+                        exclude_ref,
+                        skip_fetch,
+                    },
                     include: split_csv(&include),
                     exclude: split_csv(&exclude),
-                    include_ref,
-                    exclude_ref,
-                    skip_fetch,
                     above: above_bytes,
                     top,
                     pointers: pointer_mode,

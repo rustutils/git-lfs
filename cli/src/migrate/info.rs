@@ -16,7 +16,7 @@ use git_lfs_git::scanner::scan_tree_blobs;
 use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 
 use super::transform::{dir_depth, dir_of, is_attrs_path};
-use super::{MigrateError, RefSelection, build_patterns, ext_group, path_matches, resolve_refs};
+use super::{MigrateError, RefSelection, build_patterns, ext_group, path_matches};
 
 /// How `migrate info` treats blobs that look like LFS pointers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,15 +32,10 @@ pub enum PointerMode {
 
 #[derive(Debug, Clone)]
 pub struct InfoOptions {
-    pub branches: Vec<String>,
-    pub everything: bool,
+    /// The refs to walk.
+    pub refs: RefSelection,
     pub include: Vec<String>,
     pub exclude: Vec<String>,
-    pub include_ref: Vec<String>,
-    pub exclude_ref: Vec<String>,
-    /// `--skip-fetch`: don't fetch the remotes before leaving out what
-    /// they have.
-    pub skip_fetch: bool,
     pub above: u64,
     pub top: usize,
     pub pointers: PointerMode,
@@ -61,7 +56,9 @@ struct Entry {
 const LFS_GROUP: &str = "LFS Objects";
 
 pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateError> {
-    if opts.everything && (!opts.include_ref.is_empty() || !opts.exclude_ref.is_empty()) {
+    if opts.refs.everything
+        && (!opts.refs.include_ref.is_empty() || !opts.refs.exclude_ref.is_empty())
+    {
         return Err(MigrateError::Usage(
             "Cannot use --everything with --include-ref or --exclude-ref".into(),
         ));
@@ -86,33 +83,11 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
             ));
         }
     }
-    let sel = RefSelection {
-        branches: opts.branches.clone(),
-        everything: opts.everything,
-    };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(repo, &sel)?;
-    for r in &opts.include_ref {
-        if !include_refs.iter().any(|x| x == r) {
-            include_refs.push(r.clone());
-        }
-    }
-    for r in &opts.exclude_ref {
-        if !exclude_refs.iter().any(|x| x == r) {
-            exclude_refs.push(r.clone());
-        }
-    }
-    super::validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
-    super::exclude_remote_refs(
-        repo,
-        opts.everything,
-        (&opts.include_ref, &opts.exclude_ref),
-        opts.skip_fetch,
-        &mut exclude_refs,
-    )?;
+    let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
         return Ok(());
     }
-    if super::export::any_attrs_symlink(repo.cwd(), &include_refs) {
+    if super::any_attrs_symlink(repo.cwd(), &include_refs) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));

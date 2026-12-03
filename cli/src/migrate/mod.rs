@@ -12,6 +12,7 @@ mod fast_import;
 mod import;
 mod info;
 mod pipeline;
+mod rewritten;
 mod transform;
 
 pub use export::{ExportOptions, export};
@@ -44,16 +45,51 @@ pub enum MigrateError {
 /// Explicit branches, the current branch by default, or every local ref
 /// with `--everything`.
 #[derive(Debug, Clone, Default)]
-pub(super) struct RefSelection {
+pub struct RefSelection {
     pub branches: Vec<String>,
     pub everything: bool,
+    /// `--include-ref`.
+    pub include_ref: Vec<String>,
+    /// `--exclude-ref`.
+    pub exclude_ref: Vec<String>,
+    /// `--skip-fetch`: don't fetch the remotes before leaving out what
+    /// they have.
+    pub skip_fetch: bool,
+}
+
+impl RefSelection {
+    /// The refs to include in the walk and those to exclude.
+    ///
+    /// Adds `--include-ref` and `--exclude-ref` to the refs from
+    /// [`resolve_refs`], checks that each is a commit, and leaves out
+    /// commits already on a remote as [`exclude_remote_refs`] says. The
+    /// included refs can be empty, as on an unborn branch.
+    pub(super) fn select(
+        &self,
+        repo: &git_lfs_git::Repo,
+    ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+        let (mut include_refs, mut exclude_refs) = resolve_refs(repo, self)?;
+        for r in &self.include_ref {
+            if !include_refs.contains(r) {
+                include_refs.push(r.clone());
+            }
+        }
+        for r in &self.exclude_ref {
+            if !exclude_refs.contains(r) {
+                exclude_refs.push(r.clone());
+            }
+        }
+        validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
+        exclude_remote_refs(repo, self, &mut exclude_refs)?;
+        Ok((include_refs, exclude_refs))
+    }
 }
 
 /// Resolve the refs to include and exclude in the walk.
 ///
 /// A `^name` argument is an exclude. With no arguments this is the
 /// current branch, or nothing on an unborn or detached HEAD.
-pub(super) fn resolve_refs(
+fn resolve_refs(
     repo: &git_lfs_git::Repo,
     sel: &RefSelection,
 ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
@@ -130,11 +166,7 @@ fn full_ref_name(cwd: &Path, name: &str) -> String {
 ///
 /// The shell tests grep the error for "can't resolve ref", which is the
 /// end of upstream's message.
-pub(super) fn validate_refs(
-    cwd: &Path,
-    include: &[String],
-    exclude: &[String],
-) -> Result<(), MigrateError> {
+fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), MigrateError> {
     for r in include.iter().chain(exclude.iter()) {
         let out = Command::new("git")
             .arg("-C")
@@ -162,18 +194,19 @@ pub(super) fn validate_refs(
 /// branch arguments, and not in a bare repository. Unless `skip_fetch`,
 /// every remote is fetched first, so that the refs are current, and a
 /// fetch that fails is an error.
-pub(super) fn exclude_remote_refs(
+fn exclude_remote_refs(
     repo: &git_lfs_git::Repo,
-    everything: bool,
-    ref_flags: (&[String], &[String]),
-    skip_fetch: bool,
+    sel: &RefSelection,
     exclude_refs: &mut Vec<String>,
 ) -> Result<(), MigrateError> {
-    let (include_ref, exclude_ref) = ref_flags;
-    if everything || !include_ref.is_empty() || !exclude_ref.is_empty() || repo.is_bare() {
+    if sel.everything
+        || !sel.include_ref.is_empty()
+        || !sel.exclude_ref.is_empty()
+        || repo.is_bare()
+    {
         return Ok(());
     }
-    if !skip_fetch {
+    if !sel.skip_fetch {
         fetch_remotes(repo)?;
     }
     for r in list_remote_tracking_refs(repo.cwd()) {
@@ -319,6 +352,30 @@ pub(super) fn ext_group(path: &str) -> String {
         return format!("*{}", &leaf[idx..]);
     }
     leaf.to_owned()
+}
+
+/// Whether the top-level `.gitattributes` is a symlink at the tip of
+/// any of `refs`.
+///
+/// Earlier commits aren't checked. A ref that `git ls-tree` fails on
+/// counts as no symlink.
+pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[String]) -> bool {
+    for r in refs {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(["ls-tree", r, "--", ".gitattributes"])
+            .output();
+        let Ok(out) = out else { continue };
+        if !out.status.success() {
+            continue;
+        }
+        let line = String::from_utf8_lossy(&out.stdout);
+        if line.starts_with("120000") {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
