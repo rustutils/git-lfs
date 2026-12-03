@@ -870,7 +870,7 @@ pub struct UpdateArgs {
 #[derive(Args)]
 pub struct MigrateArgs {
     #[command(subcommand)]
-    pub cmd: MigrateCmd,
+    pub cmd: Option<MigrateCmd>,
 }
 
 #[derive(Subcommand)]
@@ -1417,7 +1417,6 @@ pub struct LockArgs {
     /// Paths to lock. Repo-relative or absolute; must resolve inside
     /// the working tree. Upstream's CLI accepts a single path; ours
     /// accepts multiple (additive extension).
-    #[arg(required = true)]
     pub paths: Vec<String>,
 
     /// Specify the Git LFS server to use. Ignored if the `lfs.url`

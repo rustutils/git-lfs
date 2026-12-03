@@ -734,13 +734,21 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 Err(e) => return Err(Box::new(e)),
             }
         }
+        Command::Migrate(MigrateArgs { cmd: None }) => {
+            // Upstream prints its usage and exits 0.
+            let mut cli = strip_backticks_in_help(Cli::command());
+            if let Some(migrate) = cli.find_subcommand_mut("migrate") {
+                migrate.set_bin_name("git lfs migrate");
+                migrate.print_help()?;
+            }
+        }
         Command::Migrate(_) if !repo.exists() => {
             // Upstream fails here too, with whichever Git command it
             // runs first.
             let error = migrate::MigrateError::Usage("Not in a Git repository.".into());
             return Ok(handle_migrate_error(error));
         }
-        Command::Migrate(MigrateArgs { cmd }) => match cmd {
+        Command::Migrate(MigrateArgs { cmd: Some(cmd) }) => match cmd {
             MigrateCmd::Export(MigrateExportArgs {
                 branches,
                 everything,
@@ -1160,9 +1168,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
         }
         Command::Untrack(UntrackArgs { patterns }) => {
-            if patterns.is_empty() {
-                return Err("git lfs untrack <pattern> [pattern...]".into());
-            }
             // Like upstream, edit `.gitattributes` in the current
             // directory, or at the work tree root if `GIT_WORK_TREE`
             // points elsewhere. A bare repository fails like no
@@ -1177,6 +1182,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 work_tree
             };
             let _ = install::try_install_hooks(repo);
+            if patterns.is_empty() {
+                // Upstream's usage line, and exit 0.
+                println!("git lfs untrack <path> [path]*");
+                return Ok(0);
+            }
             let outcome = track::untrack(&attrs_dir, config, &patterns)?;
             for p in &outcome.removed {
                 println!("Untracking \"{p}\"");

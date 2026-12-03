@@ -7,7 +7,7 @@
 ## Synopsis
 
 ```
-git-lfs-migrate <COMMAND>
+git-lfs-migrate [COMMAND]
 ```
 
 ## Description

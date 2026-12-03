@@ -25,6 +25,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `post-checkout` and `post-merge` run with the wrong number of arguments,
   now with upstream's message. `git lfs pre-push` without a remote exited
   127 before. `git lfs post-commit` ignores arguments, as upstream does.
+- `git lfs lock` without a path, `git lfs untrack` without a pattern, and
+  `git lfs migrate` without a command exit 0, like upstream. `lock` does
+  nothing, `untrack` prints its usage line, and `migrate` its help. They
+  exited 127, or 1 for `untrack`, before.
 - Pure SSH transfers retry failures as upstream does: a failed `get-object`,
   and a `put-object` answered with 403 or 429. Other errors, such as a failed
   `verify-object`, a reply that can't be parsed, or a broken SSH protocol

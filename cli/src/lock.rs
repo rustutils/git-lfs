@@ -80,6 +80,14 @@ pub fn lock(
     paths: &[String],
     opts: &LockOptions,
 ) -> Result<bool, LockCommandError> {
+    // Without paths there's nothing to do, even outside a repository, as
+    // in upstream.
+    if paths.is_empty() {
+        if opts.json {
+            println!("[]");
+        }
+        return Ok(true);
+    }
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;

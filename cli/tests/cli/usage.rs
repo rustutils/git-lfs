@@ -43,3 +43,14 @@ fn usage_errors_exit_127() {
         assert!(!run.stderr().is_empty(), "{args:?}\n{run}");
     }
 }
+
+/// Not in t-usage: `untrack` and `migrate`, which upstream runs without
+/// arguments, exit 0, as there. `lock` is checked with its tests.
+#[test]
+fn usage_commands_without_arguments_exit_0() {
+    let t = Test::new();
+    let repo = t.init("usage-no-arguments");
+    let run = repo.lfs(["untrack"]).ok();
+    assert_eq!(run.stdout(), "git lfs untrack <path> [path]*\n");
+    repo.lfs(["migrate"]).ok();
+}
