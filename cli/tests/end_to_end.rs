@@ -660,12 +660,15 @@ fn untrack_unknown_pattern_reports_not_tracked() {
 }
 
 #[test]
-fn untrack_no_args_errors() {
+fn untrack_no_args_prints_usage() {
     let repo = fresh_repo();
     let out = run_in(repo.path(), &["untrack"], b"");
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("untrack"), "expected usage hint: {stderr}");
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("git lfs untrack <path> [path]*"),
+        "expected usage hint: {stdout}"
+    );
 }
 
 #[test]
@@ -2858,9 +2861,12 @@ fn post_checkout_accepts_three_args_and_exits_zero() {
 fn post_checkout_with_wrong_arg_count_fails() {
     let repo = fresh_repo();
     let out = run_in(repo.path(), &["post-checkout", "only-one-arg"], b"");
-    assert!(!out.status.success());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("expected 3 args"), "{stderr}");
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("This should be run through Git's post-checkout hook."),
+        "{stdout}"
+    );
 }
 
 #[test]
