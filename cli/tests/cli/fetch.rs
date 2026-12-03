@@ -902,6 +902,22 @@ fn fetch_raw_remote_url() {
     assert!(raw.read("a.dat").contains(&a));
 }
 
+/// Not from the shell suite. A line of `--stdin` that isn't UTF-8 is an
+/// invalid ref. It used to end the input, and the fetch went on with the
+/// refs before it or the current branch.
+#[test]
+fn fetch_via_stdin_with_a_line_that_is_not_utf8() {
+    let t = Test::new();
+    setup(&t);
+    t.repo("repo")
+        .lfs_command()
+        .args(["fetch", "origin", "--stdin"])
+        .stdin(b"b\xffd\nmain\n".to_vec())
+        .run()
+        .fails()
+        .has("Invalid ref argument");
+}
+
 #[test]
 fn fetch_with_invalid_ref() {
     let t = Test::new();

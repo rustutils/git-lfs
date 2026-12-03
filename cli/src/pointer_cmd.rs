@@ -156,7 +156,8 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
             return Ok(1);
         }
     } else if opts.stdin {
-        if !crate::require_stdin("The --stdin flag expects a pointer file from STDIN.") {
+        if !crate::filter_cmd::require_stdin("The --stdin flag expects a pointer file from STDIN.")
+        {
             return Ok(1);
         }
         something = true;

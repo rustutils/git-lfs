@@ -110,7 +110,7 @@ pub fn push(
     for r in effective_args {
         if !is_resolvable_ref(repo.cwd(), r) {
             return Err(PushCommandError::Usage(format!(
-                "Invalid ref argument: {r:?}"
+                "Invalid ref argument: {r}"
             )));
         }
     }

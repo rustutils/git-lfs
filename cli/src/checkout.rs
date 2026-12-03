@@ -21,8 +21,8 @@ use git_lfs_pointer::Pointer;
 use globset::{Glob, GlobSetBuilder};
 
 use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
-use crate::collect_smudge_extensions;
 use crate::fetcher::LfsFetcher;
+use crate::filter_cmd::collect_smudge_extensions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {

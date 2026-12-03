@@ -14,8 +14,8 @@ use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
 
 use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
-use crate::collect_smudge_extensions;
 use crate::fetch::{self, FetchCommandError};
+use crate::filter_cmd::collect_smudge_extensions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PullCommandError {

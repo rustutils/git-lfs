@@ -36,6 +36,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `filter.lfs.smudge` before.
 - After `git lfs checkout` or `git lfs pull` writes a file whose name has a
   newline or a quote in it, Git no longer shows the file as modified.
+- `git lfs push --stdin` and `git lfs fetch --stdin` report a line that isn't
+  UTF-8 as an invalid ref. They used to ignore that line and every line
+  after it.
 
 ## [0.14.0] - 2026-12-03
 

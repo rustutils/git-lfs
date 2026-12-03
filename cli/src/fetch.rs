@@ -129,7 +129,7 @@ pub fn fetch(
     for r in &ref_args {
         if !is_resolvable_ref(repo.cwd(), r) {
             return Err(FetchCommandError::Usage(format!(
-                "Invalid ref argument: {r:?}"
+                "Invalid ref argument: {r}"
             )));
         }
     }

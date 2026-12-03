@@ -1,10 +1,7 @@
-use std::io::{self, BufRead, BufWriter, Read, Write};
+use std::io::{self, Read};
 use std::process::ExitCode;
 
 use clap::{Arg, CommandFactory, FromArgMatches};
-use git_lfs_filter::{
-    CleanExtension, SmudgeError, SmudgeExtension, clean, filter_process, smudge_with_fetch,
-};
 use git_lfs_store::Store;
 
 mod action_auth;
@@ -18,6 +15,7 @@ mod env;
 mod ext;
 mod fetch;
 mod fetcher;
+mod filter_cmd;
 mod fsck;
 mod hooks;
 mod http_client;
@@ -251,41 +249,6 @@ fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
     None
 }
 
-/// Check that stdin isn't a character device, such as a terminal or
-/// `/dev/null`, which can't be what the command expects. If it is, print
-/// why, with `purpose`, like upstream's `requireStdin`, and return false.
-fn require_stdin(purpose: &str) -> bool {
-    if stdin_is_char_device() {
-        eprintln!("Cannot read from STDIN: {purpose}");
-        return false;
-    }
-    true
-}
-
-fn stdin_is_char_device() -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsFd;
-        use std::os::unix::fs::FileTypeExt;
-        let Ok(fd) = io::stdin().as_fd().try_clone_to_owned() else {
-            return false;
-        };
-        std::fs::File::from(fd)
-            .metadata()
-            .is_ok_and(|m| m.file_type().is_char_device())
-    }
-    #[cfg(not(unix))]
-    {
-        io::IsTerminal::is_terminal(&io::stdin())
-    }
-}
-
-/// Whether `GIT_LFS_SKIP_SMUDGE` is true, which makes smudge write
-/// pointers instead of content.
-fn skip_smudge_env() -> bool {
-    git_lfs_git::config::env_bool("GIT_LFS_SKIP_SMUDGE", false)
-}
-
 /// Print a migrate error and return the exit code.
 ///
 /// Usage errors print as they are, since tests compare them exactly, and
@@ -340,46 +303,19 @@ pub(crate) fn open_store_with_alternates(
     Ok(open_store(repo)?.with_references(alternates))
 }
 
-/// The configured pointer extensions that have a clean command.
+/// The lines of stdin for `--stdin`, trimmed and without the empty ones.
 ///
-/// Extensions with a priority outside 0 to 9 are skipped, since a pointer
-/// can't record them.
-fn collect_clean_extensions(config: &git_lfs_git::Config) -> Vec<CleanExtension> {
-    git_lfs_git::extension::list_extensions(config)
-        .into_iter()
-        .filter_map(|ext| {
-            if ext.clean.trim().is_empty() {
-                return None;
-            }
-            let priority = u8::try_from(ext.priority).ok().filter(|&p| p <= 9)?;
-            Some(CleanExtension {
-                name: ext.name,
-                priority,
-                command: ext.clean,
-            })
-        })
-        .collect()
-}
-
-/// The configured pointer extensions that have a smudge command.
-///
-/// Extensions with a priority outside 0 to 9 are skipped, as in
-/// [`collect_clean_extensions`].
-fn collect_smudge_extensions(config: &git_lfs_git::Config) -> Vec<SmudgeExtension> {
-    git_lfs_git::extension::list_extensions(config)
-        .into_iter()
-        .filter_map(|ext| {
-            if ext.smudge.trim().is_empty() {
-                return None;
-            }
-            let priority = u8::try_from(ext.priority).ok().filter(|&p| p <= 9)?;
-            Some(SmudgeExtension {
-                name: ext.name,
-                priority,
-                command: ext.smudge,
-            })
-        })
-        .collect()
+/// A line that isn't UTF-8 is kept, with the bad bytes replaced, so that
+/// it's reported as the invalid ref or object ID it is and the lines
+/// after it still count.
+fn read_stdin_lines() -> io::Result<Vec<String>> {
+    let mut input = Vec::new();
+    io::stdin().lock().read_to_end(&mut input)?;
+    Ok(input
+        .split(|&b| b == b'\n')
+        .map(|line| String::from_utf8_lossy(line).trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect())
 }
 
 /// Open the repository containing `cwd`, once for the command.
@@ -427,84 +363,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
     }
 
     match cmd {
-        Command::Clean(CleanArgs { path }) => {
-            if !require_stdin("This command should be run by the Git 'clean' filter") {
-                return Ok(1);
-            }
-            let _ = install::try_install_hooks(repo);
-            let store = crate::open_store(repo)?;
-            // No `with_references`: clean only writes to the store.
-            let stdin = io::stdin().lock();
-            let mut input: Box<dyn Read> = Box::new(stdin);
-            let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
-            let extensions = collect_clean_extensions(config);
-            let path_str = path
-                .as_deref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            clean(&store, &mut input, &mut output, &path_str, &extensions)?;
-            output.flush()?;
-        }
+        Command::Clean(CleanArgs { path }) => return filter_cmd::clean(repo, path.as_deref()),
         Command::Smudge(SmudgeArgs { path, skip }) => {
-            if !require_stdin("This command should be run by the Git 'smudge' filter") {
-                return Ok(1);
-            }
-            let _ = install::try_install_hooks(repo);
-            let store = crate::open_store_with_alternates(repo)?;
-            let stdin = io::stdin().lock();
-            let mut input: Box<dyn Read> = Box::new(stdin);
-            let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
-            if skip || skip_smudge_env() {
-                io::copy(&mut input, &mut output)?;
-            } else {
-                let mut fetcher = smudge_fetcher::SmudgeFetcher::new(repo, &store);
-                let smudge_extensions = collect_smudge_extensions(config);
-                let path_str = path
-                    .as_deref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                // A path that `lfs.fetchinclude` or `lfs.fetchexclude`
-                // filters out gets the pointer, as in filter-process.
-                let include_set = fetch::build_pattern_set(config, &[], "lfs.fetchinclude")?;
-                let exclude_set = fetch::build_pattern_set(config, &[], "lfs.fetchexclude")?;
-                let filter_passes = path
-                    .as_deref()
-                    .is_none_or(|p| fetch::path_passes_filter(Some(p), &include_set, &exclude_set));
-                // Keep the input, so the pointer can be written out if the
-                // download fails. Input that isn't a pointer can be a
-                // large file, which goes to a temporary file.
-                let mut input = git_lfs_filter::spool(&mut input, &store.tmp_dir())?;
-                if !filter_passes {
-                    io::copy(&mut input, &mut output)?;
-                } else {
-                    let result = smudge_with_fetch(
-                        &store,
-                        &mut input,
-                        &mut output,
-                        &path_str,
-                        &smudge_extensions,
-                        |p| fetcher.fetch_plain(p),
-                    );
-                    match result {
-                        Ok(_) => {}
-                        Err(e @ SmudgeError::FetchFailed { .. }) => {
-                            // Like upstream, write the pointer instead.
-                            io::Seek::rewind(&mut input)?;
-                            io::copy(&mut input, &mut output)?;
-                            output.flush()?;
-                            if let Some(line) = e.download_error_line() {
-                                eprintln!("{line}");
-                            }
-                            if !env::skip_download_errors(config) {
-                                return Ok(2);
-                            }
-                        }
-                        Err(e) => return Err(Box::new(e)),
-                    }
-                    fetcher.persist_access_mode();
-                }
-            }
-            output.flush()?;
+            return filter_cmd::smudge(repo, path.as_deref(), skip);
         }
         Command::Install(InstallArgs {
             local,
@@ -634,36 +495,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         Command::FilterProcess(FilterProcessArgs { skip }) => {
-            if !require_stdin("This command should be run by the Git filter process") {
-                return Ok(1);
-            }
-            let _ = install::try_install_hooks(repo);
-            let store = crate::open_store_with_alternates(repo)?;
-            let mut fetcher = smudge_fetcher::SmudgeFetcher::new(repo, &store);
-            let stdin = io::stdin().lock();
-            let stdout = io::stdout().lock();
-            let clean_extensions = collect_clean_extensions(config);
-            let smudge_extensions = collect_smudge_extensions(config);
-            // Paths that `lfs.fetchinclude` or `lfs.fetchexclude`
-            // filters out are smudged to the pointer, as upstream does.
-            let include_set = fetch::build_pattern_set(config, &[], "lfs.fetchinclude")?;
-            let exclude_set = fetch::build_pattern_set(config, &[], "lfs.fetchexclude")?;
-            let path_filter = move |path: &str| -> bool {
-                let p = std::path::Path::new(path);
-                fetch::path_passes_filter(Some(p), &include_set, &exclude_set)
-            };
-            filter_process(
-                &store,
-                stdin,
-                stdout,
-                |p, request| fetcher.fetch(p, request.treeish),
-                skip || skip_smudge_env(),
-                env::skip_download_errors(config),
-                &clean_extensions,
-                &smudge_extensions,
-                &path_filter,
-            )?;
-            fetcher.persist_access_mode();
+            return filter_cmd::filter_process(repo, skip);
         }
         Command::Fetch(FetchArgs {
             args,
@@ -677,14 +509,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             include,
             exclude,
         }) => {
-            let stdin_lines: Vec<String> = if stdin {
-                io::stdin()
-                    .lock()
-                    .lines()
-                    .map_while(Result::ok)
-                    .map(|l| l.trim().to_owned())
-                    .filter(|l| !l.is_empty())
-                    .collect()
+            let stdin_lines = if stdin {
+                read_stdin_lines()?
             } else {
                 Vec::new()
             };
@@ -760,14 +586,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             stdin,
             object_id,
         }) => {
-            let stdin_lines: Vec<String> = if stdin {
-                io::stdin()
-                    .lock()
-                    .lines()
-                    .map_while(Result::ok)
-                    .map(|l| l.trim().to_owned())
-                    .filter(|l| !l.is_empty())
-                    .collect()
+            let stdin_lines = if stdin {
+                read_stdin_lines()?
             } else {
                 Vec::new()
             };
@@ -877,7 +697,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 strict,
                 no_strict,
                 no_extensions,
-                extensions: collect_clean_extensions(config),
+                extensions: filter_cmd::collect_clean_extensions(config),
             };
             let code = pointer_cmd::run(&opts)?;
             return Ok(code as u8);

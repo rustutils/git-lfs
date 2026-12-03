@@ -35,6 +35,22 @@ fn push_with_tracked_ref() {
     repo.lfs(["push", "origin", "main"]).ok();
 }
 
+/// Not from the shell suite. A line of `--stdin` that isn't UTF-8 is an
+/// invalid ref like any other. It used to end the input, so the command
+/// saw no refs at all.
+#[test]
+fn push_via_stdin_with_a_line_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = push_repo_setup(&t, "push-stdin-not-utf8");
+    repo.lfs_command()
+        .args(["push", "--dry-run", "origin", "--stdin"])
+        .stdin(b"b\xffd\nmain\n".to_vec())
+        .run()
+        .fails()
+        .has("Invalid ref argument")
+        .lacks("At least one ref must be supplied");
+}
+
 #[test]
 fn push_with_invalid_ref() {
     let t = Test::new();
