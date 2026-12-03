@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs push` with several refs or `--all`, and a `git push` of several
+  refs, upload each ref's objects with that ref's name in the batch and lock
+  requests, like upstream. Before, every request named the current branch,
+  so a server that checks the ref could refuse objects or check the wrong
+  locks.
 - A command whose output is cut short, as in `git lfs env | head -1`, ends
   quietly with SIGPIPE, like Git and upstream. Before, it panicked and exited
   101. A write that fails for another reason, such as a full disk, is

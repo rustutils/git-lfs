@@ -10,7 +10,7 @@
 //! `pre-push`. Objects the server already has come back from the batch
 //! without actions and aren't sent again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -97,10 +97,10 @@ pub fn push(
         } else {
             effective_args.to_vec()
         };
-        let ref_strs: Vec<&str> = walk_refs.iter().map(String::as_str).collect();
+        let updates = ref_updates(repo, remote, &walk_refs)?;
         let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
         let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-        return upload_in_range(repo, remote, &ref_strs, &excludes, None, opts.dry_run);
+        return upload_in_range(repo, remote, &updates, &excludes, opts.dry_run);
     }
 
     if effective_args.is_empty() {
@@ -119,25 +119,23 @@ pub fn push(
         }
     }
 
-    let ref_strs: Vec<&str> = effective_args.iter().map(String::as_str).collect();
+    let updates = ref_updates(repo, remote, effective_args)?;
     let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
     let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-    let refspec = remote_ref_for(repo, remote, effective_args)?;
-    upload_in_range(repo, remote, &ref_strs, &excludes, refspec, opts.dry_run)
+    upload_in_range(repo, remote, &updates, &excludes, opts.dry_run)
 }
 
-/// The ref to send with the upload of `refs`, if pushing them to `remote`
-/// updates one ref.
+/// The updates for pushing `refs` to `remote`.
 ///
-/// A batch carries one ref. Upstream uploads each ref on its own, with
-/// its own. `None` leaves it to the current branch, as for several refs
-/// and for arguments that aren't a branch or a tag.
-fn remote_ref_for(
+/// A branch updates the ref that `push.default` picks, and a tag the tag
+/// of the same name. Anything else, such as a commit ID, is sent as
+/// given, as upstream does.
+fn ref_updates(
     repo: &git_lfs_git::Repo,
     remote: &str,
     refs: &[String],
-) -> Result<Option<String>, git_lfs_git::Error> {
-    let mut targets = Vec::new();
+) -> Result<Vec<RefUpdate>, git_lfs_git::Error> {
+    let mut updates = Vec::with_capacity(refs.len());
     for name in refs {
         let out = Command::new("git")
             .arg("-C")
@@ -145,25 +143,18 @@ fn remote_ref_for(
             .args(["rev-parse", "--symbolic-full-name", name, "--"])
             .output()?;
         let full = String::from_utf8_lossy(&out.stdout);
-        let Some(full) = full.lines().next() else {
-            return Ok(None);
+        let full = full.lines().next().unwrap_or_default();
+        let remote_ref = match full.strip_prefix("refs/heads/") {
+            Some(branch) => git_lfs_git::refs::push_refspec_for(repo, Some(remote), branch)?,
+            None if full.starts_with("refs/tags/") => full.to_owned(),
+            None => name.clone(),
         };
-        match full.strip_prefix("refs/heads/") {
-            Some(branch) => targets.push(git_lfs_git::refs::push_refspec_for(
-                repo,
-                Some(remote),
-                branch,
-            )?),
-            None if full.starts_with("refs/tags/") => targets.push(full.to_owned()),
-            None => return Ok(None),
-        }
+        updates.push(RefUpdate {
+            local: name.clone(),
+            remote_ref: Some(remote_ref),
+        });
     }
-    targets.sort();
-    targets.dedup();
-    Ok(match targets.len() {
-        1 => targets.pop(),
-        _ => None,
-    })
+    Ok(updates)
 }
 
 /// Upload the objects named by `oids` from the local store.
@@ -318,23 +309,40 @@ fn all_local_refs(cwd: &Path) -> Result<Vec<String>, PushCommandError> {
         .collect())
 }
 
-/// Upload the objects in commits reachable from `includes` but not from
+/// A ref being pushed.
+pub(crate) struct RefUpdate {
+    /// What to scan from: a ref name or a commit ID.
+    pub local: String,
+    /// The ref it updates on the remote, which the batch and lock requests
+    /// name. `None` sends the current branch's.
+    pub remote_ref: Option<String>,
+}
+
+/// The objects to send with one ref's batch requests.
+struct RefObjects {
+    remote_ref: Option<String>,
+    to_upload: Vec<ObjectSpec>,
+    missing: Vec<(ObjectSpec, Option<PathBuf>)>,
+}
+
+/// Upload the objects in commits reachable from `updates` but not from
 /// `excludes`.
 ///
-/// Locks are verified first. Objects missing locally are checked against
-/// the server, and fail the push unless the server has them or
-/// `lfs.allowincompletepush` is set. Corrupt local objects always fail
-/// it, after the others are uploaded. `refspec` is sent with the batch
-/// requests. With `dry_run`, only print what would be uploaded.
+/// Each ref is uploaded on its own, with its own name in the batch and
+/// lock requests, like upstream. An object goes with the first ref that
+/// reaches it. Locks are verified first. Objects missing locally are
+/// checked against the server, and fail the push unless the server has
+/// them or `lfs.allowincompletepush` is set. Corrupt local objects always
+/// fail it, after the others are uploaded. With `dry_run`, only print
+/// what would be uploaded.
 pub(crate) fn upload_in_range(
     repo: &git_lfs_git::Repo,
     remote: &str,
-    includes: &[&str],
+    updates: &[RefUpdate],
     excludes: &[&str],
-    refspec: Option<String>,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
-    upload_in_range_with_args(repo, remote, includes, excludes, &[], refspec, dry_run)
+    upload_in_range_with_args(repo, remote, updates, excludes, &[], dry_run)
 }
 
 /// Like [`upload_in_range`], with extra arguments for `git rev-list`.
@@ -343,97 +351,74 @@ pub(crate) fn upload_in_range(
 /// narrow the scan for lock verification: objects they exclude are still
 /// checked against the server and uploaded if it's missing them, in case
 /// a remote-tracking ref is stale.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_in_range_with_args(
     repo: &git_lfs_git::Repo,
     remote: &str,
-    includes: &[&str],
+    updates: &[RefUpdate],
     excludes: &[&str],
     extra_rev_list_args: &[&str],
-    refspec: Option<String>,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
     let store = crate::open_store_with_alternates(repo)?;
-    let pointers = git_lfs_git::scanner::scan_pointers_with_args(
-        repo.cwd(),
-        includes,
-        excludes,
-        extra_rev_list_args,
-    )?;
+
+    // A remote-tracking ref may claim objects the server no longer has,
+    // so each ref is scanned again without the extra arguments.
+    let mut passes: Vec<&[&str]> = vec![extra_rev_list_args];
+    if !extra_rev_list_args.is_empty() {
+        passes.push(&[]);
+    }
 
     // An object with the wrong size locally is corrupt, and isn't
     // checked against the server.
-    let mut to_upload: Vec<ObjectSpec> = Vec::new();
+    let mut groups: Vec<RefObjects> = Vec::with_capacity(updates.len());
+    let mut seen: HashSet<Oid> = HashSet::new();
     let mut paths: HashMap<String, PathBuf> = HashMap::new();
-    let mut missing: Vec<(ObjectSpec, Option<PathBuf>)> = Vec::new();
     let mut corrupt: Vec<(ObjectSpec, Option<PathBuf>)> = Vec::new();
-    for entry in pointers {
-        // An empty file is its own pointer and has no object to upload.
-        if entry.size == 0 {
-            continue;
-        }
-        let oid_str = entry.oid.to_string();
-        if let Some(p) = entry.path.clone() {
-            paths.entry(oid_str.clone()).or_insert(p);
-        }
-        let spec = ObjectSpec {
-            oid: oid_str,
-            size: entry.size,
+    for update in updates {
+        let mut group = RefObjects {
+            remote_ref: update.remote_ref.clone(),
+            to_upload: Vec::new(),
+            missing: Vec::new(),
         };
-        if store.contains_with_size(entry.oid, entry.size) {
-            to_upload.push(spec);
-        } else if store.contains(entry.oid) {
-            corrupt.push((spec, entry.path));
-        } else {
-            missing.push((spec, entry.path));
-        }
-    }
-
-    // A remote-tracking ref may claim objects the server no longer has,
-    // so scan again without the extra arguments.
-    if !extra_rev_list_args.is_empty() {
-        use std::collections::HashSet;
-        let known: HashSet<git_lfs_pointer::Oid> = to_upload
-            .iter()
-            .chain(missing.iter().map(|(s, _)| s))
-            .chain(corrupt.iter().map(|(s, _)| s))
-            .filter_map(|s| s.oid.parse().ok())
-            .collect();
-        let full =
-            git_lfs_git::scanner::scan_pointers_with_args(repo.cwd(), includes, excludes, &[])?;
-        for entry in full {
-            if known.contains(&entry.oid) {
-                continue;
-            }
-            if entry.size == 0 {
-                continue;
-            }
-            let oid_str = entry.oid.to_string();
-            if let Some(p) = entry.path.clone() {
-                paths.entry(oid_str.clone()).or_insert(p);
-            }
-            let spec = ObjectSpec {
-                oid: oid_str,
-                size: entry.size,
-            };
-            if store.contains_with_size(entry.oid, entry.size) {
-                to_upload.push(spec);
-            } else if store.contains(entry.oid) {
-                corrupt.push((spec, entry.path));
-            } else {
-                missing.push((spec, entry.path));
+        for args in &passes {
+            let pointers = git_lfs_git::scanner::scan_pointers_with_args(
+                repo.cwd(),
+                &[update.local.as_str()],
+                excludes,
+                args,
+            )?;
+            for entry in pointers {
+                // An empty file is its own pointer and has no object to
+                // upload.
+                if entry.size == 0 || !seen.insert(entry.oid) {
+                    continue;
+                }
+                let oid_str = entry.oid.to_string();
+                if let Some(p) = entry.path.clone() {
+                    paths.entry(oid_str.clone()).or_insert(p);
+                }
+                let spec = ObjectSpec {
+                    oid: oid_str,
+                    size: entry.size,
+                };
+                if store.contains_with_size(entry.oid, entry.size) {
+                    group.to_upload.push(spec);
+                } else if store.contains(entry.oid) {
+                    corrupt.push((spec, entry.path));
+                } else {
+                    group.missing.push((spec, entry.path));
+                }
             }
         }
+        groups.push(group);
     }
 
     if dry_run {
         // List missing and corrupt objects too, like upstream.
-        for spec in &to_upload {
-            if let Some(p) = paths.get(&spec.oid) {
-                println!("push {} => {}", spec.oid, p.display());
-            }
-        }
-        for (spec, _) in missing.iter().chain(corrupt.iter()) {
+        let to_upload = groups.iter().flat_map(|g| &g.to_upload);
+        let missing = groups.iter().flat_map(|g| g.missing.iter().map(|(s, _)| s));
+        let corrupt = corrupt.iter().map(|(s, _)| s);
+        for spec in to_upload.chain(missing).chain(corrupt) {
             if let Some(p) = paths.get(&spec.oid) {
                 println!("push {} => {}", spec.oid, p.display());
             }
@@ -447,9 +432,8 @@ pub(crate) fn upload_in_range_with_args(
         Some(remote),
         git_lfs_git::endpoint::Operation::Upload,
     )?;
-    if refspec.is_some() {
-        fetcher = fetcher.with_refspec(refspec);
-    }
+    let current = git_lfs_git::refs::push_refspec(repo, Some(remote))?;
+    let ref_of = |group: &RefObjects| group.remote_ref.clone().or_else(|| current.clone());
 
     // Verify locks before any batch request. Their locks block the push
     // for every path changed in the range, not only LFS files, since a
@@ -461,9 +445,18 @@ pub(crate) fn upload_in_range_with_args(
     )
     .map_err(|e| std::io::Error::other(e.to_string()))?
     .url;
+    let includes: Vec<&str> = updates.iter().map(|u| u.local.as_str()).collect();
     let changed_paths =
-        changed_paths_in_range(repo.cwd(), includes, excludes, extra_rev_list_args)?;
-    let theirs_blockers: Vec<git_lfs_api::Lock> =
+        changed_paths_in_range(repo.cwd(), &includes, excludes, extra_rev_list_args)?;
+    let mut ours: Vec<git_lfs_api::Lock> = Vec::new();
+    let mut theirs: Vec<git_lfs_api::Lock> = Vec::new();
+    let mut verified: HashSet<Option<String>> = HashSet::new();
+    for group in &groups {
+        let remote_ref = ref_of(group);
+        if !verified.insert(remote_ref.clone()) {
+            continue;
+        }
+        fetcher = fetcher.with_refspec(remote_ref);
         match fetcher.preflight_verify_locks(Some(remote), remote, &endpoint)? {
             crate::locks_verify::Outcome::Aborted => {
                 return Ok(PushOutcome {
@@ -471,31 +464,39 @@ pub(crate) fn upload_in_range_with_args(
                     aborted: true,
                 });
             }
-            crate::locks_verify::Outcome::Skipped => Vec::new(),
-            crate::locks_verify::Outcome::Verified { ours, theirs } => {
-                if !ours.is_empty() {
-                    let ours_paths: Vec<&str> = ours.iter().map(|l| l.path.as_str()).collect();
-                    let any_ours_pushed = ours_paths
-                        .iter()
-                        .any(|op| changed_paths.iter().any(|p| p == op));
-                    if any_ours_pushed {
-                        eprintln!(
-                            "Consider unlocking your own locked files: \
-                             (`git lfs unlock <path>`)"
-                        );
-                        for op in &ours_paths {
-                            if changed_paths.iter().any(|p| p == op) {
-                                eprintln!("* {op}");
-                            }
-                        }
+            crate::locks_verify::Outcome::Skipped => break,
+            crate::locks_verify::Outcome::Verified { ours: o, theirs: t } => {
+                for lock in o {
+                    if !ours.iter().any(|l| l.id == lock.id) {
+                        ours.push(lock);
                     }
                 }
-                theirs
-                    .into_iter()
-                    .filter(|l| changed_paths.iter().any(|p| p == &l.path))
-                    .collect()
+                for lock in t {
+                    if !theirs.iter().any(|l| l.id == lock.id) {
+                        theirs.push(lock);
+                    }
+                }
             }
-        };
+        }
+    }
+    let ours_pushed: Vec<&str> = ours
+        .iter()
+        .map(|l| l.path.as_str())
+        .filter(|op| changed_paths.iter().any(|p| p == op))
+        .collect();
+    if !ours_pushed.is_empty() {
+        eprintln!(
+            "Consider unlocking your own locked files: \
+             (`git lfs unlock <path>`)"
+        );
+        for op in &ours_pushed {
+            eprintln!("* {op}");
+        }
+    }
+    let theirs_blockers: Vec<&git_lfs_api::Lock> = theirs
+        .iter()
+        .filter(|l| changed_paths.iter().any(|p| p == &l.path))
+        .collect();
     if !theirs_blockers.is_empty() {
         eprintln!("Unable to push locked files:");
         for l in &theirs_blockers {
@@ -515,24 +516,24 @@ pub(crate) fn upload_in_range_with_args(
 
     // Objects missing locally that the server already has count as
     // uploaded in the progress line.
-    let (truly_missing, already_on_server): (Vec<(ObjectSpec, Option<PathBuf>)>, Vec<ObjectSpec>) =
-        if missing.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            let server_has = fetcher
-                .check_server_has(missing.iter().map(|(s, _)| s.clone()).collect())
-                .map_err(PushCommandError::Fetch)?;
-            let mut missing_off = Vec::new();
-            let mut on_server = Vec::new();
-            for (spec, path) in missing {
-                if server_has.contains(&spec.oid) {
-                    on_server.push(spec);
-                } else {
-                    missing_off.push((spec, path));
-                }
+    let mut truly_missing: Vec<(ObjectSpec, Option<PathBuf>)> = Vec::new();
+    let mut already_on_server: Vec<ObjectSpec> = Vec::new();
+    for group in &mut groups {
+        if group.missing.is_empty() {
+            continue;
+        }
+        fetcher = fetcher.with_refspec(ref_of(group));
+        let server_has = fetcher
+            .check_server_has(group.missing.iter().map(|(s, _)| s.clone()).collect())
+            .map_err(PushCommandError::Fetch)?;
+        for (spec, path) in std::mem::take(&mut group.missing) {
+            if server_has.contains(&spec.oid) {
+                already_on_server.push(spec);
+            } else {
+                truly_missing.push((spec, path));
             }
-            (missing_off, on_server)
-        };
+        }
+    }
 
     if !truly_missing.is_empty() {
         let allow = allow_incomplete_push(repo.config());
@@ -567,7 +568,8 @@ pub(crate) fn upload_in_range_with_args(
         }
     }
 
-    if to_upload.is_empty() && already_on_server.is_empty() {
+    let to_upload_count: usize = groups.iter().map(|g| g.to_upload.len()).sum();
+    if to_upload_count == 0 && already_on_server.is_empty() {
         if !corrupt.is_empty() {
             eprintln!("LFS upload failed:");
             for (spec, path) in &corrupt {
@@ -585,27 +587,49 @@ pub(crate) fn upload_in_range_with_args(
         return Ok(PushOutcome::default());
     }
 
-    let total = to_upload.len() + already_on_server.len();
+    let total = to_upload_count + already_on_server.len();
     let already_on_server_bytes: u64 = already_on_server.iter().map(|s| s.size).sum();
-    let total_bytes: u64 = to_upload.iter().map(|s| s.size).sum::<u64>() + already_on_server_bytes;
-    let succeeded_bytes_lookup: HashMap<String, u64> =
-        to_upload.iter().map(|s| (s.oid.clone(), s.size)).collect();
+    let to_upload_bytes: u64 = groups
+        .iter()
+        .flat_map(|g| &g.to_upload)
+        .map(|s| s.size)
+        .sum();
+    let total_bytes = to_upload_bytes + already_on_server_bytes;
+    let succeeded_bytes_lookup: HashMap<String, u64> = groups
+        .iter()
+        .flat_map(|g| &g.to_upload)
+        .map(|s| (s.oid.clone(), s.size))
+        .collect();
 
-    // When the whole upload fails, as when the batch request does, the
-    // progress line is still printed, like upstream's meter.
-    let uploaded = if to_upload.is_empty() {
-        Ok(Report::default())
-    } else {
+    // A ref whose upload fails doesn't stop the others, like upstream.
+    // When one does fail, as when its batch request does, the progress
+    // line is still printed, like upstream's meter.
+    let mut report = Report::default();
+    let mut upload_error = None;
+    if to_upload_count > 0 {
         fetcher.set_progress_names(&paths);
         crate::fetch::print_starting_progress(repo.config(), "Uploading", total);
-        let uploaded = fetcher.upload_many(to_upload);
+        for group in groups {
+            if group.to_upload.is_empty() {
+                continue;
+            }
+            fetcher = fetcher.with_refspec(ref_of(&group));
+            match fetcher.upload_many(group.to_upload) {
+                Ok(r) => {
+                    report.succeeded.extend(r.succeeded);
+                    report.failed.extend(r.failed);
+                }
+                Err(e) => {
+                    upload_error.get_or_insert(e);
+                }
+            }
+        }
         fetcher.persist_access_mode();
-        uploaded
-    };
-    let done = uploaded.as_ref().map_or(&[][..], |r| &r.succeeded[..]);
+    }
 
-    let succeeded = done.len() + already_on_server.len();
-    let succeeded_bytes: u64 = done
+    let succeeded = report.succeeded.len() + already_on_server.len();
+    let succeeded_bytes: u64 = report
+        .succeeded
         .iter()
         .filter_map(|oid| succeeded_bytes_lookup.get(oid).copied())
         .sum::<u64>()
@@ -619,7 +643,9 @@ pub(crate) fn upload_in_range_with_args(
         "Uploading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
         crate::humanize::format_bytes(succeeded_bytes),
     );
-    let report = uploaded.map_err(PushCommandError::Fetch)?;
+    if let Some(e) = upload_error {
+        return Err(PushCommandError::Fetch(e));
+    }
 
     for (oid, err) in &report.failed {
         eprintln!("[{oid}] {err}");

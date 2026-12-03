@@ -18,7 +18,9 @@
 use std::io::BufRead;
 use std::path::Path;
 
-use crate::push::{PushCommandError, PushOutcome, remote_tracking_refs, upload_in_range_with_args};
+use crate::push::{
+    PushCommandError, PushOutcome, RefUpdate, remote_tracking_refs, upload_in_range_with_args,
+};
 
 /// Run `git lfs pre-push`, reading the ref lines from `stdin`.
 ///
@@ -40,9 +42,8 @@ pub fn pre_push<R: BufRead>(
         )));
     }
 
-    let mut includes: Vec<String> = Vec::new();
+    let mut updates: Vec<RefUpdate> = Vec::new();
     let mut excludes: Vec<String> = Vec::new();
-    let mut remote_refs: Vec<String> = Vec::new();
     let mut needs_remote_tracking = false;
 
     for line in stdin.lines() {
@@ -60,8 +61,10 @@ pub fn pre_push<R: BufRead>(
             continue;
         }
 
-        includes.push(local_sha.to_owned());
-        remote_refs.push(remote_ref.to_owned());
+        updates.push(RefUpdate {
+            local: local_sha.to_owned(),
+            remote_ref: Some(remote_ref.to_owned()),
+        });
         // A remote SHA we don't have, as after a force push, would make
         // `git rev-list` fail. t-pre-push.sh checks this.
         if is_zero_oid(remote_sha) {
@@ -71,7 +74,7 @@ pub fn pre_push<R: BufRead>(
         }
     }
 
-    if includes.is_empty() {
+    if updates.is_empty() {
         return Ok(PushOutcome::default());
     }
 
@@ -90,20 +93,9 @@ pub fn pre_push<R: BufRead>(
         excludes.extend(remote_tracking_refs(repo.cwd(), remote)?);
     }
 
-    // Some servers need the destination ref in the batch request. A
-    // batch carries one ref, so send it only when one ref is pushed.
-    remote_refs.sort();
-    remote_refs.dedup();
-    let refspec = if remote_refs.len() == 1 {
-        remote_refs.pop()
-    } else {
-        None
-    };
-
-    let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
     let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
     let extra: Vec<&str> = extra_args.iter().map(String::as_str).collect();
-    upload_in_range_with_args(repo, remote, &inc, &exc, &extra, refspec, dry_run)
+    upload_in_range_with_args(repo, remote, &updates, &exc, &extra, dry_run)
 }
 
 /// The configured remote named `value`, or whose `remote.<name>.url` is

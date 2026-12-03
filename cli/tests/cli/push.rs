@@ -937,3 +937,42 @@ fn push_traces_only_when_git_trace_is_on() {
         .ok();
     assert!(run.output().contains("HTTP: "), "{run}");
 }
+
+/// A clone of a new remote repository `name`, with `a.dat` on `main` and
+/// `b.dat` on `other`, which is checked out. Nothing is pushed.
+fn two_branches<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = push_repo_setup(t, name);
+    repo.git(["checkout", "-b", "other"]).ok();
+    repo.write("b.dat", "push b\n");
+    repo.commit_all("add b.dat");
+    repo
+}
+
+/// Not in t-push: each ref is uploaded with its own name in the batch
+/// request, not the current branch's. This server only accepts `main`, so
+/// only `main`'s object gets there.
+#[test]
+fn push_several_refs_sends_each_refs_name() {
+    let t = Test::new();
+    let name = "push-several-refs-main-branch-required";
+    let repo = two_branches(&t, name);
+
+    let run = repo.lfs(["push", "origin", "main", "other"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has(r#"Expected ref "refs/heads/main", got "refs/heads/other""#);
+    t.assert_server_objects(name, &[&oid("push a\n")], &[&oid("push b\n")]);
+}
+
+/// Not in t-push: like [`push_several_refs_sends_each_refs_name`], with
+/// `--all`.
+#[test]
+fn push_all_sends_each_refs_name() {
+    let t = Test::new();
+    let name = "push-all-refs-main-branch-required";
+    let repo = two_branches(&t, name);
+
+    let run = repo.lfs(["push", "--all", "origin"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has(r#"Expected ref "refs/heads/main", got "refs/heads/other""#);
+    t.assert_server_objects(name, &[&oid("push a\n")], &[&oid("push b\n")]);
+}

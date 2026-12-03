@@ -77,6 +77,31 @@ fn pre_push_with_bad_ref() {
     t.assert_server_objects(name, &[], &[&oid("hi\n")]);
 }
 
+/// Not in t-pre-push: each ref is uploaded with its own name in the batch
+/// request. This server only accepts `main`, so only `main`'s object gets
+/// there, although `other` is checked out.
+#[test]
+fn pre_push_with_several_refs() {
+    let t = Test::new();
+    let name = "pre-push-several-refs-main-branch-required";
+    let repo = pre_push_setup(&t, name);
+    repo.git(["checkout", "-b", "other"]).ok();
+    repo.write("b.dat", "bye\n");
+    repo.commit_all("add b.dat");
+    let zero = "0000000000000000000000000000000000000000";
+    let stdin = format!(
+        "refs/heads/main {} refs/heads/main {zero}\n\
+         refs/heads/other {} refs/heads/other {zero}\n",
+        repo.rev_parse("main"),
+        repo.rev_parse("other"),
+    );
+    let url = t.remote_url(name);
+    run_pre_push(&repo, &["origin", &url], &stdin)
+        .fails()
+        .has(r#"Expected ref "refs/heads/main", got "refs/heads/other""#);
+    t.assert_server_objects(name, &[&oid("hi\n")], &[&oid("bye\n")]);
+}
+
 /// A clone of a new remote repository `name`, with `*.dat` tracked and
 /// lock verification on.
 fn pre_push_tracked<'a>(t: &'a Test, name: &str, dir: &str) -> Repo<'a> {
