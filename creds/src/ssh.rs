@@ -69,8 +69,8 @@ impl SshOperation {
 /// A parsed `git-lfs-authenticate` response.
 ///
 /// The default is an empty response, which changes nothing about a
-/// request.
-#[derive(Debug, Clone, Default)]
+/// request. Its `Debug` output leaves out the header values.
+#[derive(Clone, Default)]
 pub struct SshAuth {
     /// LFS API endpoint to use instead of the remote's URL.
     ///
@@ -83,6 +83,16 @@ pub struct SshAuth {
     /// `None` means no expiry: the response stays cached for the life of the
     /// [`SshAuthClient`].
     pub expires_at: Option<SystemTime>,
+}
+
+impl std::fmt::Debug for SshAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SshAuth")
+            .field("href", &self.href)
+            .field("header", &crate::redact::RedactedHeaders(&self.header))
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl SshAuth {

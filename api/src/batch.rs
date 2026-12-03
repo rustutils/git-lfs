@@ -170,7 +170,9 @@ pub struct Actions {
 /// Over HTTP, `href` is the URL and `header` holds the headers to send. Over
 /// the pure SSH transfer protocol, `href` is empty and `id` and `token`
 /// identify the granted action in follow-up commands.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+///
+/// Its `Debug` output leaves out the header values and the token.
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Action {
     /// URL to request. Empty over pure SSH.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -195,6 +197,20 @@ pub struct Action {
     /// Pure SSH only: token sent back along with [`id`](Self::id).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+}
+
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use git_lfs_creds::redact::{Redacted, RedactedHeaders};
+        f.debug_struct("Action")
+            .field("href", &self.href)
+            .field("header", &RedactedHeaders(&self.header))
+            .field("expires_in", &self.expires_in)
+            .field("expires_at", &self.expires_at)
+            .field("id", &self.id)
+            .field("token", &self.token.as_deref().map(Redacted))
+            .finish()
+    }
 }
 
 impl Action {

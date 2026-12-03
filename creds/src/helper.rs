@@ -8,7 +8,10 @@ use crate::query::Query;
 /// tokens used as passwords. Instead, a helper can return an auth scheme and
 /// credential (such as a Bearer token). Git credential helpers do that only
 /// when the input advertised `capability[]=authtype`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Its `Debug` output leaves out the password, the credential and the
+/// `state[]` values.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Credentials {
     /// Username, possibly empty.
     pub username: String,
@@ -34,6 +37,23 @@ pub struct Credentials {
     /// client doesn't reject these credentials on a 401, since they aren't
     /// wrong, just incomplete.
     pub multistage: bool,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::redact::Redacted;
+        f.debug_struct("Credentials")
+            .field("username", &self.username)
+            .field("password", &Redacted(&self.password))
+            .field("authtype", &self.authtype)
+            .field("credential", &self.credential.as_deref().map(Redacted))
+            .field(
+                "state",
+                &self.state.iter().map(|s| Redacted(s)).collect::<Vec<_>>(),
+            )
+            .field("multistage", &self.multistage)
+            .finish()
+    }
 }
 
 impl Credentials {

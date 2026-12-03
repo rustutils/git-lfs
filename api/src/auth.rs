@@ -7,7 +7,9 @@ use reqwest::header::{AUTHORIZATION, HeaderValue};
 /// starts. A client with a credential helper replaces it with filled
 /// credentials after a 401. Finding credentials is the job of
 /// [`git_lfs_creds`].
-#[derive(Debug, Clone)]
+///
+/// Its `Debug` output leaves out passwords, tokens and credentials.
+#[derive(Clone)]
 pub enum Auth {
     /// No `Authorization` header.
     None,
@@ -24,6 +26,29 @@ pub enum Auth {
         authtype: String,
         credential: String,
     },
+}
+
+impl std::fmt::Debug for Auth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use git_lfs_creds::redact::Redacted;
+        match self {
+            Auth::None => f.write_str("None"),
+            Auth::Basic { username, password } => f
+                .debug_struct("Basic")
+                .field("username", username)
+                .field("password", &Redacted(password))
+                .finish(),
+            Auth::Bearer(token) => f.debug_tuple("Bearer").field(&Redacted(token)).finish(),
+            Auth::Custom {
+                authtype,
+                credential,
+            } => f
+                .debug_struct("Custom")
+                .field("authtype", authtype)
+                .field("credential", &Redacted(credential))
+                .finish(),
+        }
+    }
 }
 
 impl Auth {
@@ -103,6 +128,34 @@ fn header_line(name: &str, value: &str, unmasked: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn debug_output_leaves_out_secrets() {
+        let auths = [
+            Auth::Basic {
+                username: "alice".into(),
+                password: "hunter2".into(),
+            },
+            Auth::Bearer("tok-bearer".into()),
+            Auth::Custom {
+                authtype: "Token".into(),
+                credential: "tok-custom".into(),
+            },
+        ];
+        let action = crate::Action {
+            href: "https://lfs.test/obj".into(),
+            header: [("Authorization".into(), "Bearer tok-action".into())].into(),
+            token: Some("tok-ssh".into()),
+            ..crate::Action::default()
+        };
+        let out = format!("{auths:?} {action:?}");
+        for secret in ["hunter2", "tok-"] {
+            assert!(!out.contains(secret), "{out}");
+        }
+        for kept in ["alice", "Token", "https://lfs.test/obj", "Authorization"] {
+            assert!(out.contains(kept), "{out}");
+        }
+    }
+
     use super::*;
 
     #[test]

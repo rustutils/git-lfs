@@ -36,11 +36,21 @@ use crate::query::Query;
 /// One `machine` or `default` block from a netrc file.
 ///
 /// A `default` block has the machine name `*`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct NetrcEntry {
     machine: String,
     login: String,
     password: String,
+}
+
+impl std::fmt::Debug for NetrcEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NetrcEntry")
+            .field("machine", &self.machine)
+            .field("login", &self.login)
+            .field("password", &crate::redact::Redacted(&self.password))
+            .finish()
+    }
 }
 
 /// Credential helper that reads a netrc file.

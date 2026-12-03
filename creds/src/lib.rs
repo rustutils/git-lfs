@@ -25,6 +25,8 @@ mod helper;
 mod memory;
 mod netrc;
 mod query;
+#[doc(hidden)]
+pub mod redact;
 mod ssh;
 
 pub use askpass::AskpassHelper;
