@@ -26,11 +26,13 @@ notes = ReleaseCommon.release_notes(version, prerelease)
 
 # Asset URLs use the per-ref artifact endpoint, which resolves to the
 # latest job artifact for that tag — stable as long as the package
-# job artifacts do not expire.
+# job artifacts do not expire. The direct asset path makes each file
+# reachable at /-/releases/permalink/latest/downloads/<name>.
 asset_args = Dir["#{DIST_DIR}/*"].sort.flat_map do |path|
   name = File.basename(path)
   url  = "#{project_url}/-/jobs/artifacts/#{tag}/raw/#{path}?job=package"
-  ['--assets-link', JSON.generate({ name: name, url: url })]
+  link = { name: name, url: url, direct_asset_path: "/#{name}" }
+  ['--assets-link', JSON.generate(link)]
 end
 
 cmd = [
