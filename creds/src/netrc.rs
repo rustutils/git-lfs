@@ -27,7 +27,6 @@
 //! tokens, unless one of them is a keyword.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -173,31 +172,21 @@ fn strip_port(host: &str) -> &str {
 }
 
 fn trace_netrc_fill(protocol: &str, host: &str, login: &str, path: &str) {
-    if !crate::trace::enabled() {
-        return;
-    }
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(
-        e,
+    log::trace!(
         "netrc: git credential fill ({}, {}, {}, {})",
         go_quote(protocol),
         go_quote(host),
         go_quote(login),
-        go_quote(path),
+        go_quote(path)
     );
 }
 
 fn trace_netrc_simple(verb: &str, protocol: &str, host: &str, path: &str) {
-    if !crate::trace::enabled() {
-        return;
-    }
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(
-        e,
+    log::trace!(
         "netrc: git credential {verb} ({}, {}, {})",
         go_quote(protocol),
         go_quote(host),
-        go_quote(path),
+        go_quote(path)
     );
 }
 

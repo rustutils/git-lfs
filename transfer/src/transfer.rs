@@ -465,9 +465,7 @@ impl Transfer {
             // transferring.
             if (obj.actions.is_some() || standalone.is_some()) && !session.adapter_started {
                 session.adapter_started = true;
-                if git_lfs_creds::trace::enabled() {
-                    eprintln!("tq: starting transfer adapter {adapter:?}");
-                }
+                log::trace!("tq: starting transfer adapter {adapter:?}");
                 session.workers = custom.map(|c| {
                     Arc::new(Workers::new(
                         c.clone(),
@@ -537,9 +535,7 @@ impl Transfer {
         // Zero attempts would send nothing, so it means one.
         let max_attempts = self.config.max_attempts.max(1);
         for attempt in 0..max_attempts {
-            if git_lfs_creds::trace::enabled() {
-                eprintln!("tq: sending batch of size {}", req.objects.len());
-            }
+            log::trace!("tq: sending batch of size {}", req.objects.len());
             match api.batch(req).await {
                 Ok(resp) => return Ok(resp),
                 Err(e) => {
@@ -561,13 +557,14 @@ impl Transfer {
                     }
                     let delay = server_delay.unwrap_or(backoff);
                     retry_count += 1;
-                    if git_lfs_creds::trace::enabled() {
+                    if log::log_enabled!(log::Level::Trace) {
                         let secs = delay.as_secs_f64();
                         for obj in &req.objects {
                             // For a hex OID, {:?} quotes like Go's %q.
-                            eprintln!(
+                            log::trace!(
                                 "tq: enqueue retry #{retry_count} after {secs:.2}s for {:?} (size: {}): {e}",
-                                obj.oid, obj.size
+                                obj.oid,
+                                obj.size
                             );
                         }
                     }
@@ -867,13 +864,11 @@ fn check_not_expired(rel: &str, action: &git_lfs_api::Action) -> Result<(), Tran
 /// Log under `GIT_TRACE` that a `Retry-After` delay was too long, in
 /// upstream's format.
 fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
-    if git_lfs_creds::trace::enabled() {
-        eprintln!(
-            "tq: refusing to retry {oid:?}, retry after {:.0}s exceeds maximum {}s",
-            wait.as_secs_f64(),
-            max.as_secs()
-        );
-    }
+    log::trace!(
+        "tq: refusing to retry {oid:?}, retry after {:.0}s exceeds maximum {}s",
+        wait.as_secs_f64(),
+        max.as_secs()
+    );
 }
 
 /// Log a retry under `GIT_TRACE` in upstream's format.
@@ -882,15 +877,12 @@ fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
 /// separate steps of its queue, and its tests match both, so each retry
 /// prints both lines.
 fn emit_retry_trace(oid: &str, size: u64, count: u32, delay: Duration, err: &TransferError) {
-    if !git_lfs_creds::trace::enabled() {
-        return;
-    }
     let secs = delay.as_secs_f64();
     if err.retry_after().is_some() {
-        eprintln!("tq: retrying object {oid} after {secs:.2}s");
+        log::trace!("tq: retrying object {oid} after {secs:.2}s");
     } else {
-        eprintln!("tq: retrying object {oid}: {err}");
+        log::trace!("tq: retrying object {oid}: {err}");
     }
     // For a hex OID, {:?} quotes like Go's %q.
-    eprintln!("tq: enqueue retry #{count} after {secs:.2}s for {oid:?} (size: {size}): {err}");
+    log::trace!("tq: enqueue retry #{count} after {secs:.2}s for {oid:?} (size: {size}): {err}");
 }

@@ -10,7 +10,7 @@
 //!
 //! [tus.io]: https://tus.io/protocols/resumable-upload
 
-use std::io::Write as _;
+use git_lfs_api::CURL_LOG_TARGET;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -226,19 +226,18 @@ fn progress(events: Option<&UnboundedSender<Event>>, oid: &str, bytes_done: u64)
 
 /// Log a request in curl's verbose format, like upstream.
 fn dump_request(method: &str, url: &str, headers: &[(&str, String)]) {
-    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
+    if !log::log_enabled!(target: CURL_LOG_TARGET, log::Level::Trace) {
         return;
     }
-    let mut err = std::io::stderr().lock();
+    use std::fmt::Write as _;
+    let mut err = String::new();
     let _ = writeln!(err, "> {method} {url}");
     for (k, v) in headers {
         let _ = writeln!(err, "> {k}: {v}");
     }
-    let _ = writeln!(err);
+    log::trace!(target: CURL_LOG_TARGET, "{err}");
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if git_lfs_creds::trace::enabled() {
-        eprintln!("{args}");
-    }
+    log::trace!("{args}");
 }

@@ -639,18 +639,11 @@ fn build_argv(config: &Config) -> Vec<String> {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if !git_lfs_creds::trace::enabled() {
-        return;
-    }
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "{args}");
+    log::trace!("{args}");
 }
 
 fn trace_exec(prog: &str, args: &[String]) {
-    if !git_lfs_creds::trace::enabled() {
-        return;
-    }
-    let _ = writeln!(std::io::stderr().lock(), "{}", exec_trace(prog, args));
+    log::trace!("{}", exec_trace(prog, args));
 }
 
 #[cfg(test)]

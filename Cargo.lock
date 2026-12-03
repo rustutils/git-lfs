@@ -679,6 +679,7 @@ dependencies = [
  "git-lfs-transfer",
  "globset",
  "lfstest-server",
+ "log",
  "md-5",
  "reflink-copy",
  "reqwest",
@@ -703,6 +704,7 @@ dependencies = [
  "base64",
  "flate2",
  "git-lfs-creds",
+ "log",
  "reqwest",
  "serde",
  "serde_json",
@@ -717,6 +719,7 @@ dependencies = [
 name = "git-lfs-creds"
 version = "0.14.0"
 dependencies = [
+ "log",
  "serde",
  "serde_json",
  "tempfile",
@@ -744,6 +747,7 @@ dependencies = [
  "git-lfs-pointer",
  "gix-attributes",
  "gix-glob",
+ "log",
  "sha2",
  "tempfile",
  "thiserror",
@@ -777,6 +781,7 @@ dependencies = [
  "git-lfs-creds",
  "git-lfs-pointer",
  "git-lfs-store",
+ "log",
  "reqwest",
  "ruzstd",
  "serde",

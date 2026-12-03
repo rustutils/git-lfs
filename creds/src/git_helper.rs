@@ -136,14 +136,11 @@ impl Helper for GitCredentialHelper {
 /// Only with `GIT_TRACE` set, so commands such as `git lfs lock` keep
 /// stderr clean otherwise.
 fn trace_call(subcommand: &str, query: &Query) {
-    if !crate::trace::enabled() {
-        return;
-    }
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(
-        e,
+    log::trace!(
         "creds: git credential {subcommand} ({:?}, {:?}, {:?})",
-        query.protocol, query.host, query.path,
+        query.protocol,
+        query.host,
+        query.path
     );
 }
 

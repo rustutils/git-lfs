@@ -52,6 +52,10 @@ new one.
 - **tokio and reqwest with rustls.** Code is synchronous where disk I/O
   dominates (`pointer`, `store`, `git`, `filter`) and async for HTTP (`api`,
   `transfer`). Async code calls into `store` through `spawn_blocking`.
+- **Trace lines go through `log`.** The library crates call `log::trace!`
+  and never read `GIT_TRACE` or print a trace line themselves. The CLI
+  reads the trace variables once, with `git_lfs_git::trace`, and installs
+  the logger that prints to stderr (`cli/src/trace_log.rs`).
 - **Workspace dependencies.** Any dependency used by two or more crates has its
   version in the root `[workspace.dependencies]`. Internal crates always go
   through it too, as `git-lfs-foo = { workspace = true }`, never as a path

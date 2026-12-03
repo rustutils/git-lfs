@@ -26,7 +26,6 @@ mod memory;
 mod netrc;
 mod query;
 mod ssh;
-pub mod trace;
 
 pub use askpass::AskpassHelper;
 pub use chain::HelperChain;

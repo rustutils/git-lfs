@@ -162,7 +162,5 @@ fn auth_from(creds: &Credentials) -> Auth {
 }
 
 fn trace(message: &str) {
-    if git_lfs_creds::trace::enabled() {
-        eprintln!("{message}");
-    }
+    log::trace!("{message}");
 }

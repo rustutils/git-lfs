@@ -1,7 +1,6 @@
 //! Ask several credential helpers in order.
 
 use std::collections::HashSet;
-use std::io::Write as _;
 use std::sync::Mutex;
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
@@ -78,10 +77,7 @@ impl Helper for HelperChain {
                 Ok(None) => continue,
                 Err(e) => {
                     self.failed.lock().unwrap().insert(i);
-                    if crate::trace::enabled() {
-                        let mut err = std::io::stderr().lock();
-                        let _ = writeln!(err, "credential fill error: {e}");
-                    }
+                    log::trace!("credential fill error: {e}");
                     last_err = Some(e);
                     continue;
                 }

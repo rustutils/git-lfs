@@ -3,6 +3,7 @@
 //!
 //! See `docs/api/basic-transfers.md`.
 
+use git_lfs_api::CURL_LOG_TARGET;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
@@ -111,12 +112,10 @@ pub(crate) async fn download(
     }
     if let Some(range) = &range_header {
         req = req.header(RANGE, range);
-        if git_lfs_creds::trace::enabled() {
-            eprintln!(
-                "xfer: Attempting to resume download of {oid:?} from byte {}",
-                resume_offset.unwrap()
-            );
-        }
+        log::trace!(
+            "xfer: Attempting to resume download of {oid:?} from byte {}",
+            resume_offset.unwrap()
+        );
     }
     dump_verbose_request(
         &action.href,
@@ -147,8 +146,8 @@ pub(crate) async fn download(
         .map(|v| v.trim().to_ascii_lowercase());
     let gzipped = content_encoding.as_deref() == Some("gzip");
     let zstd = content_encoding.as_deref() == Some("zstd");
-    if gzipped && git_lfs_creds::trace::enabled() {
-        eprintln!("http: decompressed gzipped response");
+    if gzipped {
+        log::trace!("http: decompressed gzipped response");
     }
     dump_verbose_response(&resp, gzipped);
 
@@ -157,11 +156,9 @@ pub(crate) async fn download(
     if let Some(offset) = resume_offset
         && resp.status().as_u16() == 416
     {
-        if git_lfs_creds::trace::enabled() {
-            eprintln!(
-                "xfer: server rejected resume download request for {oid:?} from byte {offset}; re-downloading from start"
-            );
-        }
+        log::trace!(
+            "xfer: server rejected resume download request for {oid:?} from byte {offset}; re-downloading from start"
+        );
         let _ = std::fs::remove_file(&partial_path);
         return Box::pin(download(
             clients,
@@ -187,11 +184,9 @@ pub(crate) async fn download(
         && resp.status().as_u16() == 206
         && content_range_start(&resp) != Some(offset)
     {
-        if git_lfs_creds::trace::enabled() {
-            eprintln!(
-                "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
-            );
-        }
+        log::trace!(
+            "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
+        );
         let _ = std::fs::remove_file(&partial_path);
         return Box::pin(download(
             clients,
@@ -211,9 +206,8 @@ pub(crate) async fn download(
     let server_resumed = matches!((resume_offset, resp.status().as_u16()), (Some(_), 206),);
     if let Some(offset) = resume_offset
         && server_resumed
-        && git_lfs_creds::trace::enabled()
     {
-        eprintln!("xfer: server accepted resume download request: {oid:?} from byte {offset}");
+        log::trace!("xfer: server accepted resume download request: {oid:?} from byte {offset}");
     }
 
     let mut bytes_done: u64 = if server_resumed {
@@ -238,8 +232,8 @@ pub(crate) async fn download(
 
     let async_reader = StreamReader::new(body_stream);
     let bridge = SyncIoBridge::new(async_reader);
-    if zstd && git_lfs_creds::trace::enabled() {
-        eprintln!("http: decompressing zstd-encoded response");
+    if zstd {
+        log::trace!("http: decompressing zstd-encoded response");
     }
 
     let partial_path_owned = partial_path.clone();
@@ -253,9 +247,7 @@ pub(crate) async fn download(
         } else if zstd {
             let reused = zstd_slot.as_ref().and_then(|s| s.lock().unwrap().take());
             let frame = reused.unwrap_or_else(|| {
-                if git_lfs_creds::trace::enabled() {
-                    eprintln!("http: initialized zstd decoder");
-                }
+                log::trace!("http: initialized zstd decoder");
                 FrameDecoder::new()
             });
             let mut body = ZstdFrames::new(bridge, frame)?;
@@ -307,8 +299,8 @@ pub(crate) type ZstdSlot = Arc<std::sync::Mutex<Option<FrameDecoder>>>;
 /// Trace the closing of each slot's decoder, at the end of a batch.
 pub(crate) fn close_zstd_slots(slots: &[ZstdSlot]) {
     for slot in slots {
-        if slot.lock().unwrap().take().is_some() && git_lfs_creds::trace::enabled() {
-            eprintln!("http: closed zstd decoder");
+        if slot.lock().unwrap().take().is_some() {
+            log::trace!("http: closed zstd decoder");
         }
     }
 }
@@ -372,10 +364,11 @@ fn dump_verbose_request(
     accept_encoding: Option<&str>,
     extra_headers: &std::collections::HashMap<String, String>,
 ) {
-    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
+    if !log::log_enabled!(target: CURL_LOG_TARGET, log::Level::Trace) {
         return;
     }
-    let mut err = std::io::stderr().lock();
+    use std::fmt::Write as _;
+    let mut err = String::new();
     let _ = writeln!(err, "> GET {url}");
     if let Some(e) = accept_encoding {
         let _ = writeln!(err, "> Accept-Encoding: {e}");
@@ -386,7 +379,7 @@ fn dump_verbose_request(
     for (k, v) in extra_headers {
         let _ = writeln!(err, "> {}", verbose_header_line(k, v));
     }
-    let _ = writeln!(err);
+    log::trace!(target: CURL_LOG_TARGET, "{err}");
 }
 
 /// Log a download response in curl's verbose format.
@@ -397,10 +390,11 @@ fn dump_verbose_request(
 /// `Content-Length` are left out, as Go's client drops them when it
 /// decompresses.
 pub(crate) fn dump_verbose_response(resp: &Response, gzipped: bool) {
-    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
+    if !log::log_enabled!(target: CURL_LOG_TARGET, log::Level::Trace) {
         return;
     }
-    let mut err = std::io::stderr().lock();
+    use std::fmt::Write as _;
+    let mut err = String::new();
     let code = resp.status().as_u16();
     let reason = match code {
         416 => "Requested Range Not Satisfiable",
@@ -415,7 +409,7 @@ pub(crate) fn dump_verbose_response(resp: &Response, gzipped: bool) {
             let _ = writeln!(err, "< {}: {value}", title_case_header(k.as_str()));
         }
     }
-    let _ = writeln!(err);
+    log::trace!(target: CURL_LOG_TARGET, "{err}");
 }
 
 /// Title-case a header name, such as `content-range` to `Content-Range`.
@@ -589,8 +583,9 @@ pub(crate) async fn upload(
         }
 
         // Log only the first request, not the redirected ones.
-        if !verbose_logged && git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
-            let mut err = std::io::stderr().lock();
+        if !verbose_logged && log::log_enabled!(target: CURL_LOG_TARGET, log::Level::Trace) {
+            use std::fmt::Write as _;
+            let mut err = String::new();
             let _ = writeln!(err, "> PUT {href}");
             if !chunked {
                 let _ = writeln!(err, "> Content-Length: {size}");
@@ -604,7 +599,7 @@ pub(crate) async fn upload(
                 }
                 let _ = writeln!(err, "> {}", verbose_header_line(k, v));
             }
-            let _ = writeln!(err);
+            log::trace!(target: CURL_LOG_TARGET, "{err}");
             verbose_logged = true;
         }
 
@@ -675,11 +670,10 @@ fn follow_redirect(resp: &Response, current: &str) -> Option<String> {
     let base = reqwest::Url::parse(current).ok()?;
     let new = base.join(location).ok()?;
     let new = new.to_string();
-    if git_lfs_creds::trace::enabled() {
+    if log::log_enabled!(log::Level::Trace) {
         let old_no_q = current.split_once('?').map_or(current, |(p, _)| p);
         let new_no_q = new.split_once('?').map_or(new.as_str(), |(p, _)| p);
-        let mut err = std::io::stderr().lock();
-        let _ = writeln!(err, "api: redirect PUT {old_no_q} to {new_no_q}");
+        log::trace!("api: redirect PUT {old_no_q} to {new_no_q}");
     }
     Some(new)
 }
@@ -750,9 +744,7 @@ pub(crate) async fn verify(
     // Zero attempts would verify nothing, so it means one.
     let max_attempts = max_attempts.max(1);
     for attempt in 1..=max_attempts {
-        if git_lfs_creds::trace::enabled() {
-            eprintln!("tq: verify {short} attempt #{attempt} (max: {max_attempts})");
-        }
+        log::trace!("tq: verify {short} attempt #{attempt} (max: {max_attempts})");
         let sent = loop {
             let sent = send_verify(http, oid, size, action, &extra, request_auth.header()).await;
             if let Ok(resp) = &sent
@@ -766,16 +758,12 @@ pub(crate) async fn verify(
             Ok(resp) => match check_status(&resp, &action.href) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
-                    if git_lfs_creds::trace::enabled() {
-                        eprintln!("tq: verify err: {e}");
-                    }
+                    log::trace!("tq: verify err: {e}");
                     last_err = Some(e);
                 }
             },
             Err(err) => {
-                if git_lfs_creds::trace::enabled() {
-                    eprintln!("tq: verify err: {err}");
-                }
+                log::trace!("tq: verify err: {err}");
                 last_err = Some(err);
             }
         }

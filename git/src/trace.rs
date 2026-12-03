@@ -1,6 +1,8 @@
-//! Whether to print trace lines.
+//! Git's trace switches in the environment.
 //!
-//! Every crate asks here, so that a value means the same everywhere.
+//! The crates of Git LFS print their trace lines through the `log` crate
+//! and don't look at these themselves. A program decides with them what
+//! its logger prints.
 
 /// Whether `GIT_TRACE` asks for trace lines.
 pub fn enabled() -> bool {
@@ -8,7 +10,7 @@ pub fn enabled() -> bool {
 }
 
 /// Whether the environment variable `name` turns something on, as
-/// `GIT_TRACE` and `GIT_CURL_VERBOSE` do.
+/// `GIT_TRACE`, `GIT_CURL_VERBOSE` and `GIT_TRANSFER_TRACE` do.
 ///
 /// Any value does except empty, `0`, `false`, `no`, or `off`, ignoring
 /// case and surrounding whitespace.

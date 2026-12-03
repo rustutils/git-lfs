@@ -13,6 +13,7 @@ keywords               = ["git", "lfs", "git-lfs", "credentials", "auth"]
 categories             = ["authentication", "development-tools"]
 
 [dependencies]
+log = { workspace = true }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 thiserror   = { workspace = true }

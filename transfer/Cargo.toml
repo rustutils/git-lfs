@@ -13,6 +13,7 @@ keywords               = ["git", "lfs", "git-lfs", "transfer", "upload"]
 categories             = ["web-programming::http-client", "asynchronous"]
 
 [dependencies]
+log = { workspace = true }
 git-lfs-api     = { workspace = true }
 git-lfs-creds   = { workspace = true }
 git-lfs-store   = { workspace = true }

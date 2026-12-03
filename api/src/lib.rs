@@ -62,6 +62,12 @@
 // type used only on failure paths.
 #![allow(clippy::result_large_err)]
 
+/// The `log` target of the request and response dumps in curl's verbose
+/// format, which `GIT_CURL_VERBOSE` asks for.
+///
+/// Every other trace line has its module as target.
+pub const CURL_LOG_TARGET: &str = "git_lfs_api::curl";
+
 mod auth;
 mod batch;
 mod client;

@@ -39,6 +39,7 @@ mod push;
 mod smudge_fetcher;
 mod standalone_file;
 mod status;
+mod trace_log;
 mod track;
 mod track_cmd;
 mod update;
@@ -88,6 +89,7 @@ fn strip_backticks_in_arg(arg: Arg) -> Arg {
 const USAGE_ERROR: u8 = 127;
 
 fn main() -> ExitCode {
+    trace_log::install();
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the
     // words being completed aren't parsed as our own arguments.

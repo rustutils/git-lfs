@@ -489,19 +489,13 @@ fn shell_quote(s: &str) -> String {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if git_lfs_creds::trace::enabled() {
-        eprintln!("{args}");
-    }
+    log::trace!("{args}");
 }
 
-/// Trace when `GIT_TRANSFER_TRACE` or `GIT_CURL_VERBOSE` is also set, like
-/// upstream's adapter debugging.
+/// Trace an adapter's messages, which upstream only prints with
+/// `GIT_TRANSFER_TRACE` or `GIT_CURL_VERBOSE` set as well.
 fn transfer_trace(args: std::fmt::Arguments) {
-    if git_lfs_creds::trace::flag("GIT_TRANSFER_TRACE")
-        || git_lfs_creds::trace::flag("GIT_CURL_VERBOSE")
-    {
-        trace(args);
-    }
+    log::trace!(target: crate::ADAPTER_LOG_TARGET, "{args}");
 }
 
 #[cfg(test)]

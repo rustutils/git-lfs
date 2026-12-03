@@ -39,6 +39,10 @@
 //! [custom-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/custom-transfers.md
 //! [ssh-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/proposals/ssh_adapter.md
 
+/// The `log` target of a custom transfer adapter's protocol messages,
+/// which `GIT_TRANSFER_TRACE` asks for.
+pub const ADAPTER_LOG_TARGET: &str = "git_lfs_transfer::adapter";
+
 mod action_auth;
 pub mod backend;
 mod basic;

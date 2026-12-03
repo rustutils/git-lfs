@@ -611,12 +611,7 @@ pub(crate) fn read_sshtransfer_for(config: &Config, endpoint: &str) -> Option<St
 ///
 /// Prints the `sshtransfer` trace lines the upstream tests grep for.
 fn ssh_trace(args: std::fmt::Arguments) {
-    if !git_lfs_creds::trace::enabled() {
-        return;
-    }
-    use std::io::Write as _;
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "{args}");
+    log::trace!("{args}");
 }
 
 /// SSH resolver for `sshtransfer = always`, which refuses to run
@@ -916,8 +911,8 @@ fn standalone_agent(
         .cloned()
         .or(builtin)
         .filter(|a| a.handles(upload));
-    if agent.is_none() && git_lfs_creds::trace::enabled() {
-        eprintln!(
+    if agent.is_none() {
+        log::trace!(
             "standalone agent {name:?} is not a registered custom transfer adapter; ignoring"
         );
     }

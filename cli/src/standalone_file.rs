@@ -127,12 +127,10 @@ impl Handler {
             .to_file_path()
             .map_err(|()| format!("invalid file URL {url}"))?;
         let git_dir = git_dir_at(&remote_path)?;
-        if git_lfs_creds::trace::enabled() {
-            eprintln!(
-                "using {:?} as remote git directory",
-                git_dir.display().to_string()
-            );
-        }
+        log::trace!(
+            "using {:?} as remote git directory",
+            git_dir.display().to_string()
+        );
         let tmp_root = repo
             .lfs_dir()
             .map(|d| d.join("tmp"))
@@ -165,12 +163,10 @@ impl Handler {
     fn download(&self, oid: &str, size: u64) -> Result<Option<PathBuf>, String> {
         let parsed = Oid::from_hex(oid).map_err(|e| e.to_string())?;
         if !self.remote.contains_with_size(parsed, size) {
-            if git_lfs_creds::trace::enabled() {
-                eprintln!(
-                    "missing object in {:?} ({oid})",
-                    self.remote_path.display().to_string()
-                );
-            }
+            log::trace!(
+                "missing object in {:?} ({oid})",
+                self.remote_path.display().to_string()
+            );
             return Err(format!("remote missing object {oid}"));
         }
         let dest = self.tmp.path().join(format!("download-{oid}"));

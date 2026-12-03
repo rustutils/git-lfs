@@ -1,6 +1,5 @@
 //! Prompt for credentials with an askpass program.
 
-use std::io::Write;
 use std::process::{Command, Stdio};
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
@@ -44,14 +43,7 @@ impl AskpassHelper {
         }
         let args = [prompt];
 
-        if crate::trace::enabled() {
-            let mut e = std::io::stderr().lock();
-            let _ = write!(e, "creds: filling with GIT_ASKPASS: {prog}");
-            for a in &args {
-                let _ = write!(e, " {a}");
-            }
-            let _ = writeln!(e);
-        }
+        log::trace!("creds: filling with GIT_ASKPASS: {prog} {}", args.join(" "));
 
         let out = match Command::new(prog)
             .args(args)
@@ -63,10 +55,7 @@ impl AskpassHelper {
             Ok(o) => o,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // t-credentials-no-prompt.sh greps for this line.
-                if crate::trace::enabled() {
-                    let mut e2 = std::io::stderr().lock();
-                    let _ = writeln!(e2, "creds: failed to find GIT_ASKPASS command: {prog}");
-                }
+                log::trace!("creds: failed to find GIT_ASKPASS command: {prog}");
                 return Err(e.into());
             }
             Err(e) => return Err(e.into()),

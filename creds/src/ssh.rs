@@ -41,7 +41,6 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -419,9 +418,7 @@ impl SshAuthClient {
         argv.push(remote_command(path, operation));
         let (prog, argv) = self.program.command_line(argv);
 
-        if crate::trace::enabled() {
-            let _ = writeln!(std::io::stderr().lock(), "{}", exec_trace(&prog, &argv));
-        }
+        log::trace!("{}", exec_trace(&prog, &argv));
 
         let now = SystemTime::now();
         let out = Command::new(&prog)
@@ -552,11 +549,7 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if !crate::trace::enabled() {
-        return;
-    }
-    let mut e = std::io::stderr().lock();
-    let _ = writeln!(e, "{args}");
+    log::trace!("{args}");
 }
 
 /// The command run on the server, with each word quoted for its shell.

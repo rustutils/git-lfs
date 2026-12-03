@@ -119,10 +119,7 @@ pub fn trace_response(response: &Response) {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    let on = git_lfs_creds::trace::enabled();
-    if on {
-        eprintln!("{args}");
-    }
+    log::trace!("{args}");
 }
 
 /// The URL `response` redirects to, if it's a redirect that should be

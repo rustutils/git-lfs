@@ -541,11 +541,9 @@ fn patterns_parse(bytes: &[u8], path: impl std::fmt::Display) -> bool {
             continue;
         };
         if let Some(err) = crate::wildmatch::pattern_error(pattern) {
-            if crate::trace_enabled() {
-                eprintln!(
-                    "Error parsing attributes from {path}: invalid attribute pattern {pattern:?}: {err}"
-                );
-            }
+            log::trace!(
+                "Error parsing attributes from {path}: invalid attribute pattern {pattern:?}: {err}"
+            );
             return false;
         }
     }

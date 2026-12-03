@@ -119,7 +119,6 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     };
 
     // The shell tests grep the `filepathfilter:` trace lines.
-    let trace = git_lfs_creds::trace::enabled();
     let mut work: Vec<(&git_lfs_git::scanner::PointerEntry, &PathBuf)> = Vec::new();
     for p in &pointers {
         for rel in &p.paths {
@@ -128,10 +127,8 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
                 None => true,
                 Some(set) => set.is_match(s.as_ref()),
             };
-            if trace {
-                let verb = if accepted { "accepting" } else { "rejecting" };
-                eprintln!("filepathfilter: {verb} {s:?}");
-            }
+            let verb = if accepted { "accepting" } else { "rejecting" };
+            log::trace!("filepathfilter: {verb} {s:?}");
             if accepted {
                 work.push((p, rel));
             }

@@ -1,7 +1,6 @@
 //! In-memory credential cache.
 
 use std::collections::HashMap;
-use std::io::Write as _;
 use std::sync::Mutex;
 
 use crate::helper::{Credentials, Helper, HelperError, HelperOutcome};
@@ -26,14 +25,14 @@ impl CachingHelper {
 impl Helper for CachingHelper {
     fn fill(&self, query: &Query) -> Result<Option<Credentials>, HelperError> {
         let hit = self.cache.lock().unwrap().get(query).cloned();
-        if hit.is_some() && crate::trace::enabled() {
+        if hit.is_some() {
             // Same wording as upstream's trace. t-credentials.sh greps
             // for it.
-            let mut e = std::io::stderr().lock();
-            let _ = writeln!(
-                e,
+            log::trace!(
                 "creds: git credential cache ({:?}, {:?}, {:?})",
-                query.protocol, query.host, query.path,
+                query.protocol,
+                query.host,
+                query.path
             );
         }
         Ok(hit)

@@ -1,4 +1,4 @@
-use std::io::Write;
+use crate::CURL_LOG_TARGET;
 use std::sync::{Arc, Mutex};
 
 use git_lfs_creds::{Credentials, FillContext, Helper, Query};
@@ -379,8 +379,9 @@ impl Client {
         // shell tests grep them (t-batch-transfer test 2 checks the object
         // order in an upload batch). reqwest prints nothing, so write the
         // dump ourselves.
-        if git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
-            let mut err = std::io::stderr().lock();
+        if log::log_enabled!(target: CURL_LOG_TARGET, log::Level::Trace) {
+            use std::fmt::Write as _;
+            let mut err = String::new();
             let _ = writeln!(err, "> POST {url}");
             let _ = writeln!(err, "> Content-Type: {LFS_MEDIA_TYPE}");
             let _ = writeln!(err, "> Accept-Encoding: gzip");
@@ -391,8 +392,8 @@ impl Client {
             // The retry loop prints the `Authorization` line, once per
             // attempt.
             let _ = writeln!(err);
-            let _ = err.write_all(&body_bytes);
-            let _ = writeln!(err);
+            err.push_str(&String::from_utf8_lossy(&body_bytes));
+            log::trace!(target: CURL_LOG_TARGET, "{err}");
         }
         self.send_with_auth_retry(
             Method::POST,
@@ -544,12 +545,9 @@ impl Client {
         // can continue its handshake.
         let mut state: Vec<String> = Vec::new();
 
-        let verbose = git_lfs_creds::trace::flag("GIT_CURL_VERBOSE");
-
         for attempt in 0..max {
-            if verbose && let Some(masked) = self.auth.lock().unwrap().masked_header() {
-                let mut err = std::io::stderr().lock();
-                let _ = writeln!(err, "> {masked}");
+            if let Some(masked) = self.auth.lock().unwrap().masked_header() {
+                log::trace!(target: CURL_LOG_TARGET, "> {masked}");
             }
             let resp = send_with_redirects(&self.http, build().build()?, retries).await?;
             let status = resp.status();
@@ -611,10 +609,7 @@ impl Client {
                 } else {
                     self.reject_filled().await;
                 }
-                if git_lfs_creds::trace::enabled() {
-                    let mut e = std::io::stderr().lock();
-                    let _ = writeln!(e, "api: too many authentication attempts");
-                }
+                log::trace!("api: too many authentication attempts");
                 return Err(ApiError::AuthAttemptsExceeded);
             }
 
@@ -780,9 +775,7 @@ pub(crate) async fn body_bytes(resp: Response) -> std::io::Result<Vec<u8>> {
     }
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut out)?;
-    if git_lfs_creds::trace::enabled() {
-        eprintln!("http: decompressed gzipped response");
-    }
+    log::trace!("http: decompressed gzipped response");
     Ok(out)
 }
 
