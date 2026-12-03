@@ -202,3 +202,28 @@ fn post_checkout_warns_when_the_check_fails() {
     std::fs::set_permissions(&attrs, std::fs::Permissions::from_mode(0o644)).unwrap();
     run.ok();
 }
+
+/// Not in t-post-checkout: a hook run with the wrong number of arguments
+/// says so on stdout and exits 1, like upstream. `post-commit` ignores its
+/// arguments.
+#[test]
+fn hooks_not_run_by_git_exit_1() {
+    let t = Test::new();
+    let repo = t.init("hooks-not-run-by-git");
+    for (args, hook) in [
+        (&["post-checkout"][..], "post-checkout"),
+        (&["post-merge", "a", "b"], "post-merge"),
+        (&["pre-push"], "pre-push"),
+    ] {
+        let run = repo.lfs(args);
+        assert_eq!(run.code(), Some(1), "{run}");
+        assert_eq!(
+            run.stdout(),
+            format!(
+                "This should be run through Git's {hook} hook.  \
+                 Run `git lfs update` to install it.\n"
+            ),
+        );
+    }
+    repo.lfs(["post-commit", "extra"]).ok();
+}

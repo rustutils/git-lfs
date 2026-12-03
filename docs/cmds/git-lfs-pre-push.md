@@ -7,7 +7,7 @@
 ## Synopsis
 
 ```
-git-lfs-pre-push [OPTIONS] <REMOTE> [URL]
+git-lfs-pre-push [OPTIONS] [REMOTE] [URL]
 ```
 
 ## Description

@@ -252,6 +252,19 @@ fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
     None
 }
 
+/// The exit code of a hook command, after printing why one that wasn't
+/// run by Git won't run, on stdout like upstream.
+fn hook_exit_code(result: Result<(), hooks::HookError>) -> Result<u8, Box<dyn std::error::Error>> {
+    match result {
+        Ok(()) => Ok(0),
+        Err(e @ hooks::HookError::NotRunByGit(_)) => {
+            println!("{e}");
+            Ok(1)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
 /// Print a migrate error and return the exit code.
 fn handle_migrate_error(e: migrate::MigrateError) -> u8 {
     eprintln!("{e}");
@@ -598,6 +611,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     eprintln!("{msg}");
                     return Ok(2);
                 }
+                Err(e @ push::PushCommandError::MissingArgument(_)) => {
+                    println!("{e}");
+                    return Ok(1);
+                }
                 Err(e) => return Err(e.into()),
             };
             if outcome.aborted {
@@ -608,19 +625,22 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         Command::PostCheckout(PostCheckoutArgs { args }) => {
-            hooks::post_checkout(repo, &args)?;
+            return hook_exit_code(hooks::post_checkout(repo, &args));
         }
-        Command::PostCommit(PostCommitArgs { args }) => {
-            hooks::post_commit(repo, &args)?;
+        Command::PostCommit(PostCommitArgs { args: _ }) => {
+            hooks::post_commit(repo);
         }
         Command::PostMerge(PostMergeArgs { args }) => {
-            hooks::post_merge(repo, &args)?;
+            return hook_exit_code(hooks::post_merge(repo, &args));
         }
         Command::PrePush(PrePushArgs {
             remote,
             url: _,
             dry_run,
         }) => {
+            let Some(remote) = remote else {
+                return hook_exit_code(Err(hooks::HookError::NotRunByGit("pre-push")));
+            };
             let stdin = io::stdin().lock();
             let outcome = pre_push::pre_push(repo, &remote, stdin, dry_run)?;
             if outcome.aborted {

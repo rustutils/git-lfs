@@ -634,7 +634,7 @@ pub struct PostMergeArgs {
 #[derive(Args)]
 pub struct PrePushArgs {
     /// Name of the remote being pushed to.
-    pub remote: String,
+    pub remote: Option<String>,
 
     /// URL of the remote (informational; we use the `lfs.url`
     /// config).

@@ -33,6 +33,10 @@ pub enum PushCommandError {
     /// An error whose message is shown as is.
     #[error("{0}")]
     Usage(String),
+    /// No refs or object IDs were given. Printed on stdout, with exit
+    /// code 1, like upstream.
+    #[error("{0}")]
+    MissingArgument(&'static str),
 }
 
 /// The result of a push.
@@ -100,8 +104,8 @@ pub fn push(
     }
 
     if effective_args.is_empty() {
-        return Err(PushCommandError::Usage(
-            "At least one ref must be supplied without --all".into(),
+        return Err(PushCommandError::MissingArgument(
+            "At least one ref must be supplied without --all",
         ));
     }
 
@@ -177,8 +181,8 @@ fn push_by_oid(
         if opts.stdin {
             return Ok(PushOutcome::default());
         }
-        return Err(PushCommandError::Usage(
-            "At least one object ID must be supplied with --object-id".into(),
+        return Err(PushCommandError::MissingArgument(
+            "At least one object ID must be supplied with --object-id",
         ));
     }
 

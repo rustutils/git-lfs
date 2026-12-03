@@ -12,8 +12,10 @@ use crate::lockable;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HookError {
-    #[error("{0}")]
-    Usage(String),
+    /// The hook was run with the wrong number of arguments, so not by Git.
+    /// Holds the hook's name. The message is upstream's.
+    #[error("This should be run through Git's {0} hook.  Run `git lfs update` to install it.")]
+    NotRunByGit(&'static str),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -24,26 +26,16 @@ pub enum HookError {
 /// argument count is checked.
 pub fn post_checkout(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookError> {
     if args.len() != 3 {
-        return Err(HookError::Usage(
-            "post-checkout: expected 3 args (prev-sha, post-sha, flag); \
-             this should be run through Git's post-checkout hook"
-                .into(),
-        ));
+        return Err(HookError::NotRunByGit("post-checkout"));
     }
     fix_write_flags(repo, "post-checkout");
     Ok(())
 }
 
-/// Run `post-commit`, which takes no arguments.
-pub fn post_commit(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookError> {
-    if !args.is_empty() {
-        return Err(HookError::Usage(format!(
-            "post-commit: expected 0 args, got {}",
-            args.len()
-        )));
-    }
+/// Run `post-commit`. Git passes no arguments, and any are ignored, as in
+/// upstream.
+pub fn post_commit(repo: &git_lfs_git::Repo) {
     fix_write_flags(repo, "post-commit");
-    Ok(())
 }
 
 /// Run `post-merge <squash-flag>`.
@@ -51,11 +43,7 @@ pub fn post_commit(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), Hook
 /// Only the argument count is checked.
 pub fn post_merge(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookError> {
     if args.len() != 1 {
-        return Err(HookError::Usage(
-            "post-merge: expected 1 arg (squash-flag); \
-             this should be run through Git's post-merge hook"
-                .into(),
-        ));
+        return Err(HookError::NotRunByGit("post-merge"));
     }
     fix_write_flags(repo, "post-merge");
     Ok(())

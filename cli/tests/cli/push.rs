@@ -77,6 +77,28 @@ fn push_with_nothing() {
         .has("At least one ref must be supplied without --all");
 }
 
+/// Not in t-push: without refs or object IDs, the message goes to stdout
+/// and the push exits 1, like upstream.
+#[test]
+fn push_with_nothing_exits_1() {
+    let t = Test::new();
+    let repo = push_repo_setup(&t, "push-nothing-exit");
+    for (args, message) in [
+        (
+            &["push", "origin"][..],
+            "At least one ref must be supplied without --all\n",
+        ),
+        (
+            &["push", "--object-id", "origin"],
+            "At least one object ID must be supplied with --object-id\n",
+        ),
+    ] {
+        let run = repo.lfs(args);
+        assert_eq!(run.code(), Some(1), "{run}");
+        assert_eq!(run.stdout(), message, "{run}");
+    }
+}
+
 #[test]
 fn push_with_given_remote_configured_push_remote() {
     let t = Test::new();

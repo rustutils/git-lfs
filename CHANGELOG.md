@@ -20,6 +20,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   error without a case of its own exited 1, with a `git-lfs:` prefix. This
   includes errors from `git lfs migrate`, whose message for a ref that can't
   be resolved now starts with `Git`, as upstream's does.
+- `git lfs push` without refs, or with `--object-id` and no object IDs, exits
+  1 with its message on stdout, like upstream. So do `git lfs pre-push`,
+  `post-checkout` and `post-merge` run with the wrong number of arguments,
+  now with upstream's message. `git lfs pre-push` without a remote exited
+  127 before. `git lfs post-commit` ignores arguments, as upstream does.
 - Pure SSH transfers retry failures as upstream does: a failed `get-object`,
   and a `put-object` answered with 403 or 429. Other errors, such as a failed
   `verify-object`, a reply that can't be parsed, or a broken SSH protocol
