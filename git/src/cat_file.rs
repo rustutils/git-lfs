@@ -7,7 +7,7 @@
 //! when the value is dropped. What it writes to stderr is read as it runs,
 //! and goes into the error if it exits early.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -96,10 +96,12 @@ impl Process {
     /// Ask for the object named `oid`, and read the header line of the
     /// reply.
     fn request(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| Error::Failed(format!("{} stdin closed", self.name)))?;
+        let stdin = self.stdin.as_mut().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                format!("{} stdin closed", self.name),
+            )
+        })?;
         // A failed write means it has exited, which the read shows too.
         let _ = writeln!(stdin, "{oid}").and_then(|()| stdin.flush());
         let mut line = String::new();
@@ -114,9 +116,9 @@ impl Process {
     /// wrote to stderr.
     fn exited(&mut self) -> Error {
         drop(self.stdin.take());
-        let _ = self.child.wait();
+        let code = self.child.wait().ok().and_then(|status| status.code());
         let what = format!("{} exited unexpectedly", self.name);
-        Error::Failed(with_stderr(&what, &self.stderr.finish()))
+        Error::exited(code, with_stderr(&what, &self.stderr.finish()))
     }
 }
 
@@ -168,7 +170,7 @@ impl CatFileBatch {
                 let skipped =
                     std::io::copy(&mut stdout.by_ref().take(size + 1), &mut std::io::sink())?;
                 if skipped != size + 1 {
-                    return Err(Error::Failed(
+                    return Err(Error::UnexpectedOutput(
                         "cat-file --batch: output ended inside an object".into(),
                     ));
                 }
@@ -201,7 +203,7 @@ impl CatFileBatch {
                 let mut nl = [0u8; 1];
                 stdout.read_exact(&mut nl)?;
                 if nl[0] != b'\n' {
-                    return Err(Error::Failed(format!(
+                    return Err(Error::UnexpectedOutput(format!(
                         "cat-file --batch: expected trailing newline, got byte 0x{:02x}",
                         nl[0]
                     )));
@@ -224,20 +226,20 @@ fn parse_header(line: &str) -> Result<CatFileHeader, Error> {
     let mut parts = line.splitn(3, ' ');
     let oid = parts
         .next()
-        .ok_or_else(|| Error::Failed(format!("cat-file: empty header line {line:?}")))?
+        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: empty header line {line:?}")))?
         .to_owned();
     let second = parts
         .next()
-        .ok_or_else(|| Error::Failed(format!("cat-file: malformed header {line:?}")))?;
+        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: malformed header {line:?}")))?;
     if second == "missing" {
         return Ok(CatFileHeader::Missing { oid });
     }
     let size_str = parts
         .next()
-        .ok_or_else(|| Error::Failed(format!("cat-file: missing size in {line:?}")))?;
+        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: missing size in {line:?}")))?;
     let size = size_str
         .parse::<u64>()
-        .map_err(|e| Error::Failed(format!("cat-file: bad size {size_str:?}: {e}")))?;
+        .map_err(|e| Error::UnexpectedOutput(format!("cat-file: bad size {size_str:?}: {e}")))?;
     Ok(CatFileHeader::Found {
         oid,
         kind: second.to_owned(),

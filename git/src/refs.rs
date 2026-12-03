@@ -77,9 +77,7 @@ pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
+        _ => Err(Error::from_output(&out)),
     }
 }
 
@@ -141,10 +139,13 @@ pub fn recent_branches(
         ])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git for-each-ref failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git for-each-ref failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
 
     let mut result = Vec::new();
@@ -210,9 +211,7 @@ pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
         .args(["worktree", "list", "--porcelain", "-z"])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        return Err(Error::from_output(&out));
     }
     Ok(parse_worktree_list(&out.stdout))
 }

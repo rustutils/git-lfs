@@ -22,9 +22,9 @@ use crate::{Config, Error};
 pub struct Repo {
     cwd: PathBuf,
     config: Config,
-    layout: Result<Layout, String>,
-    current_branch: OnceLock<Result<Option<String>, String>>,
-    remotes: OnceLock<Result<Vec<String>, String>>,
+    layout: Result<Layout, Error>,
+    current_branch: OnceLock<Result<Option<String>, Error>>,
+    remotes: OnceLock<Result<Vec<String>, Error>>,
 }
 
 /// Where a repository's directories are.
@@ -35,7 +35,7 @@ struct Layout {
     bare: bool,
     /// The root of the working tree, or git's reason for there being
     /// none.
-    work_tree: Result<PathBuf, String>,
+    work_tree: Result<PathBuf, Error>,
 }
 
 impl Repo {
@@ -44,7 +44,10 @@ impl Repo {
     /// Fails if `git` can't be run or can't read the config. Being
     /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
-        let layout = read_layout(cwd)?;
+        let layout = match read_layout(cwd) {
+            Err(Error::Io(e)) => return Err(Error::Io(e)),
+            layout => layout,
+        };
         let (work_tree, bare) = match &layout {
             Ok(layout) => (layout.work_tree.as_deref().ok(), layout.bare),
             Err(_) => (None, false),
@@ -67,7 +70,7 @@ impl Repo {
         Self {
             cwd: cwd.to_path_buf(),
             config,
-            layout: read_layout(cwd).unwrap_or_else(|e| Err(e.to_string())),
+            layout: read_layout(cwd),
             current_branch: OnceLock::new(),
             remotes: OnceLock::new(),
         }
@@ -84,9 +87,7 @@ impl Repo {
     }
 
     fn layout(&self) -> Result<&Layout, Error> {
-        self.layout
-            .as_ref()
-            .map_err(|message| Error::Failed(message.clone()))
+        self.layout.as_ref().map_err(Error::clone)
     }
 
     /// Whether the directory is in a repository.
@@ -122,10 +123,7 @@ impl Repo {
     /// be outside it. Errors in a bare repository, inside the Git
     /// directory, and outside any repository.
     pub fn work_tree(&self) -> Result<&Path, Error> {
-        self.layout()?
-            .work_tree
-            .as_deref()
-            .map_err(|message| Error::Failed(message.clone()))
+        self.layout()?.work_tree.as_deref().map_err(Error::clone)
     }
 
     /// Whether the repository is bare. False outside a repository.
@@ -157,11 +155,11 @@ impl Repo {
                 if !self.exists() {
                     return Ok(None);
                 }
-                read_current_branch(&self.cwd).map_err(|e| e.to_string())
+                read_current_branch(&self.cwd)
             })
             .as_ref()
             .map(Option::as_deref)
-            .map_err(|message| Error::Failed(message.clone()))
+            .map_err(Error::clone)
     }
 
     /// The names of the remotes, in the order `git remote` lists them.
@@ -173,18 +171,15 @@ impl Repo {
                 if !self.exists() {
                     return Ok(Vec::new());
                 }
-                read_remotes(&self.cwd).map_err(|e| e.to_string())
+                read_remotes(&self.cwd)
             })
             .as_deref()
-            .map_err(|message| Error::Failed(message.clone()))
+            .map_err(Error::clone)
     }
 }
 
 /// Ask git for the directories of the repository containing `cwd`.
-///
-/// The outer error is `git` not starting. The inner one is git's message
-/// when `cwd` isn't in a repository.
-fn read_layout(cwd: &Path) -> Result<Result<Layout, String>, Error> {
+fn read_layout(cwd: &Path) -> Result<Layout, Error> {
     // `--show-toplevel` is last because it fails where there's no
     // working tree, after the others have been printed.
     let out = Command::new("git")
@@ -205,7 +200,7 @@ fn read_layout(cwd: &Path) -> Result<Result<Layout, String>, Error> {
         .filter(|line| !line.is_empty());
     let (Some(git_dir), Some(common), Some(bare)) = (lines.next(), lines.next(), lines.next())
     else {
-        return Ok(Err(stderr()));
+        return Err(Error::NotARepository(stderr()));
     };
     // The common directory can be relative to `cwd`, such as `.git`,
     // `.`, or `../.git`.
@@ -217,14 +212,14 @@ fn read_layout(cwd: &Path) -> Result<Result<Layout, String>, Error> {
     };
     let work_tree = match lines.next() {
         Some(root) if out.status.success() => Ok(crate::path_from_bytes(root)),
-        _ => Err(stderr()),
+        _ => Err(Error::NoWorkTree(stderr())),
     };
-    Ok(Ok(Layout {
+    Ok(Layout {
         git_dir: crate::path_from_bytes(git_dir),
         common_dir: crate::path::clean_curdir(&common),
         bare: bare == b"true",
         work_tree,
-    }))
+    })
 }
 
 /// The short name of the branch `HEAD` points at, if it points at one.
@@ -241,9 +236,7 @@ fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
         }
         // 1 is a detached `HEAD`.
         Some(1) => Ok(None),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
+        _ => Err(Error::from_output(&out)),
     }
 }
 
@@ -297,8 +290,12 @@ mod tests {
         assert!(repo.is_bare());
         assert_eq!(repo.git_dir().unwrap(), dir);
         assert_eq!(repo.common_dir().unwrap(), dir);
-        let err = repo.work_tree().unwrap_err().to_string();
-        assert!(err.contains("must be run in a work tree"), "{err}");
+        let err = repo.work_tree().unwrap_err();
+        assert!(matches!(err, Error::NoWorkTree(_)), "{err:?}");
+        assert!(
+            err.to_string().contains("must be run in a work tree"),
+            "{err}"
+        );
     }
 
     #[test]
@@ -354,8 +351,9 @@ mod tests {
         let repo = Repo::open(tmp.path()).unwrap();
         assert!(!repo.exists());
         assert!(!repo.is_bare());
-        let err = repo.git_dir().unwrap_err().to_string();
-        assert!(err.contains("not a git repository"), "{err}");
+        let err = repo.git_dir().unwrap_err();
+        assert!(matches!(err, Error::NotARepository(_)), "{err:?}");
+        assert!(err.to_string().contains("not a git repository"), "{err}");
         assert!(repo.common_dir().is_err());
         assert!(repo.work_tree().is_err());
         assert!(repo.lfs_dir().is_err());
@@ -413,7 +411,20 @@ mod tests {
         std::fs::write(&path, config).unwrap();
 
         assert!(Repo::open(tmp.path()).is_err());
-        assert!(repo.current_branch().is_err());
+        let err = repo.current_branch().unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Exited {
+                    code: Some(128),
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        // Asking again gives the remembered error, with one prefix.
+        let err = repo.current_branch().unwrap_err().to_string();
+        assert!(err.starts_with("git: fatal: bad config line"), "{err}");
         assert!(repo.remotes().is_err());
         assert!(crate::refs::current_refspec(&repo).is_err());
         assert!(crate::refs::push_refspec(&repo, None).is_err());

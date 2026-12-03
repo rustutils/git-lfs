@@ -81,9 +81,7 @@ pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
         .stdin(std::process::Stdio::null())
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        return Err(Error::from_output(&out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }

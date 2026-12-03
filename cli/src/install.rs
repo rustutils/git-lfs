@@ -226,9 +226,10 @@ fn scoped_get(
         // 1 is an unset or invalid key, 2 a key without a section, and
         // 128 or 129 an unreadable scope.
         Some(1) | Some(2) | Some(128) | Some(129) => Ok(None),
-        _ => Err(git_lfs_git::Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
+        code => Err(git_lfs_git::Error::Exited {
+            code,
+            message: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        }),
     }
 }
 

@@ -82,7 +82,10 @@ pub fn rev_list_with_args(
 
     let status = child.wait()?;
     if !status.success() {
-        return Err(Error::Failed(format!("git rev-list failed: {status}")));
+        return Err(Error::exited(
+            status.code(),
+            format!("git rev-list failed: {status}"),
+        ));
     }
     Ok(entries)
 }
@@ -164,6 +167,6 @@ mod tests {
         // `GIT_TRACE=1` users see git's error directly), which means our
         // wrapped message doesn't carry git's text.
         let err = rev_list(repo.path(), &["does-not-exist"], &[]).unwrap_err();
-        assert!(matches!(err, Error::Failed(_)), "got {err:?}");
+        assert!(matches!(err, Error::Exited { .. }), "got {err:?}");
     }
 }

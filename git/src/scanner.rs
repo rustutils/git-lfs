@@ -190,9 +190,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
         .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        return Err(Error::from_output(&out));
     }
 
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
@@ -273,10 +271,13 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
         .args(["ls-tree", "--full-tree", "-r", "-z", reference])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git ls-tree failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git ls-tree failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
     let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
     let mut blobs = Vec::new();
@@ -287,18 +288,18 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
         let tab = record
             .iter()
             .position(|b| *b == b'\t')
-            .ok_or_else(|| Error::Failed(format!("ls-tree: malformed record {s:?}")))?;
+            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: malformed record {s:?}")))?;
         let header = std::str::from_utf8(&record[..tab])
-            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
+            .map_err(|e| Error::UnexpectedOutput(format!("ls-tree: non-utf8 record: {e}")))?;
         let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let mode = parts
             .next()
-            .ok_or_else(|| Error::Failed(format!("ls-tree: missing mode in {s:?}")))?;
+            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing mode in {s:?}")))?;
         let kind = parts.next();
         let oid = parts
             .next()
-            .ok_or_else(|| Error::Failed(format!("ls-tree: missing oid in {s:?}")))?;
+            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing oid in {s:?}")))?;
         if kind != Some("blob") {
             continue;
         }
@@ -325,10 +326,13 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
         .args(["rev-list", range])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git rev-list failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git rev-list failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
     let mut seen: std::collections::HashSet<(PathBuf, String)> = std::collections::HashSet::new();
     let mut all = Vec::new();
@@ -358,10 +362,13 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         .args(["ls-tree", "--full-tree", "-r", "-z", reference])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git ls-tree failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git ls-tree failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
 
     // Records are `<mode> <type> <oid>\t<path>`.
@@ -372,16 +379,16 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         let tab = record
             .iter()
             .position(|b| *b == b'\t')
-            .ok_or_else(|| Error::Failed(format!("ls-tree: malformed record {s:?}")))?;
+            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: malformed record {s:?}")))?;
         let header = std::str::from_utf8(&record[..tab])
-            .map_err(|e| Error::Failed(format!("ls-tree: non-utf8 record: {e}")))?;
+            .map_err(|e| Error::UnexpectedOutput(format!("ls-tree: non-utf8 record: {e}")))?;
         let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let _mode = parts.next();
         let kind = parts.next();
         let oid = parts
             .next()
-            .ok_or_else(|| Error::Failed(format!("ls-tree: missing oid in {s:?}")))?;
+            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing oid in {s:?}")))?;
         if kind != Some("blob") {
             continue;
         }
@@ -423,9 +430,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
             .args(&args)
             .output()?;
         if !out.status.success() {
-            return Err(Error::Failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ));
+            return Err(Error::from_output(&out));
         }
         for entry in crate::diff_index::parse_raw(&out.stdout)? {
             // Skip symlinks (120000), submodules (160000), deletions,
@@ -463,9 +468,7 @@ pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
         Some(0) => {}
         Some(1) => return Ok(Vec::new()),
         _ => {
-            return Err(Error::Failed(
-                String::from_utf8_lossy(&has_stash.stderr).trim().to_owned(),
-            ));
+            return Err(Error::from_output(&has_stash));
         }
     }
     let stash_shas: Vec<String> =
@@ -583,7 +586,10 @@ pub fn scan_previous_versions(
     let log = scan_log(command, LogDiffDirection::Deletions)?;
     if !log.status.success() {
         let what = format!("git log failed: exit {:?}", log.status.code());
-        return Err(Error::Failed(with_stderr(&what, &log.stderr)));
+        return Err(Error::exited(
+            log.status.code(),
+            with_stderr(&what, &log.stderr),
+        ));
     }
     Ok(log.entries)
 }
@@ -867,11 +873,11 @@ mod tests {
         commit_file(&repo, "a.txt", b"x");
         let err = scan_tree(repo.path(), "does-not-exist").unwrap_err();
         match err {
-            Error::Failed(msg) => assert!(
+            Error::Exited { message: msg, .. } => assert!(
                 msg.contains("does-not-exist") || msg.contains("Not a valid"),
                 "unexpected message: {msg}"
             ),
-            _ => panic!("expected Failed, got {err:?}"),
+            _ => panic!("expected Exited, got {err:?}"),
         }
     }
 

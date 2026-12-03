@@ -64,10 +64,13 @@ pub fn diff_index(cwd: &Path, refname: &str, cached: bool) -> Result<Vec<DiffEnt
     cmd.arg(refname);
     let out = cmd.output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git diff-index failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git diff-index failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
     parse(&out.stdout)
 }
@@ -108,30 +111,29 @@ pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, Error> {
     let mut entries = Vec::new();
     while let Some(meta) = tokens.next() {
         let meta_s = std::str::from_utf8(meta)
-            .map_err(|e| Error::Failed(format!("diff-index: non-utf8 metadata: {e}")))?;
-        let body = meta_s
-            .strip_prefix(':')
-            .ok_or_else(|| Error::Failed(format!("diff-index: missing ':' in {meta_s:?}")))?;
+            .map_err(|e| Error::UnexpectedOutput(format!("diff-index: non-utf8 metadata: {e}")))?;
+        let body = meta_s.strip_prefix(':').ok_or_else(|| {
+            Error::UnexpectedOutput(format!("diff-index: missing ':' in {meta_s:?}"))
+        })?;
         let parts: Vec<&str> = body.split_whitespace().collect();
         if parts.len() != 5 {
-            return Err(Error::Failed(format!(
+            return Err(Error::UnexpectedOutput(format!(
                 "diff-index: expected 5 metadata fields in {meta_s:?}, got {}",
                 parts.len()
             )));
         }
         let status_field = parts[4];
-        let status = status_field
-            .chars()
-            .next()
-            .ok_or_else(|| Error::Failed(format!("diff-index: empty status in {meta_s:?}")))?;
+        let status = status_field.chars().next().ok_or_else(|| {
+            Error::UnexpectedOutput(format!("diff-index: empty status in {meta_s:?}"))
+        })?;
         let similarity = status_field.get(1..).and_then(|n| n.parse::<u16>().ok());
 
-        let src_name = tokens
-            .next()
-            .ok_or_else(|| Error::Failed(format!("diff-index: missing src name for {meta_s:?}")))?;
+        let src_name = tokens.next().ok_or_else(|| {
+            Error::UnexpectedOutput(format!("diff-index: missing src name for {meta_s:?}"))
+        })?;
         let dst_name = if matches!(status, 'R' | 'C') {
             Some(tokens.next().ok_or_else(|| {
-                Error::Failed(format!(
+                Error::UnexpectedOutput(format!(
                     "diff-index: missing dst name for {status} record {meta_s:?}"
                 ))
             })?)

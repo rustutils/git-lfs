@@ -56,9 +56,7 @@ pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, 
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset key, 128 and 129 an unreadable scope.
         Some(1) | Some(128) | Some(129) => Ok(None),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
+        _ => Err(Error::from_output(&out)),
     }
 }
 
@@ -96,9 +94,7 @@ pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(),
     if out.status.success() {
         Ok(())
     } else {
-        Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ))
+        Err(Error::from_output(&out))
     }
 }
 
@@ -115,9 +111,7 @@ pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
         Some(0) => Ok(()),
         // `git config --unset-all` exits 5 when the key isn't set.
         Some(5) => Ok(()),
-        _ => Err(Error::Failed(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        )),
+        _ => Err(Error::from_output(&out)),
     }
 }
 
@@ -233,9 +227,7 @@ impl Config {
             .args(["config", "--includes", "--list", "--null"])
             .output()?;
         if !out.status.success() {
-            return Err(Error::Failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ));
+            return Err(Error::from_output(&out));
         }
         let git = parse_list_entries(&out.stdout);
         let root = work_tree.unwrap_or(cwd);
@@ -428,10 +420,13 @@ fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
         ])
         .output()?;
     if !out.status.success() {
-        return Err(Error::Failed(format!(
-            "git config --file=.lfsconfig --list failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(Error::exited(
+            out.status.code(),
+            format!(
+                "git config --file=.lfsconfig --list failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
     }
     Ok(parse_list_entries(&out.stdout))
 }
