@@ -85,10 +85,6 @@ come from reading the code.
 
 - A command that takes no arguments, such as `git lfs status`, exits 127
   when given some. Upstream ignores them.
-- URL-scoped settings, `lfs.<url>.*` and `http.<url>.*`, apply when the
-  key's URL is a plain prefix of the request's, with or without the
-  request's username. Upstream also matches `*` in host names and default
-  ports.
 - `git lfs migrate` leaves out what the remote-tracking refs have, after
   fetching them. Upstream asks each remote for its branches and tags, so
   it also leaves out what only a tag on the remote has.

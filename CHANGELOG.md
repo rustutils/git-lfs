@@ -16,6 +16,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- URL-scoped settings, such as `http.<url>.sslVerify`, `lfs.<url>.access`
+  and `credential.<url>.helper`, match URLs as upstream and Git do. A `*` in
+  the host matches one part of a host name, as in `https://*.example.com`,
+  and a default port such as `:443` counts as no port. The path matches by
+  whole segments and with its case. The most exact host wins, then the
+  longest path, then a URL with a username. Before, a setting applied when
+  its URL was a prefix of the request's, compared without case.
+  `lfs.<url>.sshtransfer` was only read for the exact endpoint URL, and
+  `credential.useHttpPath` and `credential.protectProtocol` only without a
+  URL.
 - `git lfs push` with several refs or `--all`, and a `git push` of several
   refs, upload each ref's objects with that ref's name in the batch and lock
   requests, like upstream. Before, every request named the current branch,

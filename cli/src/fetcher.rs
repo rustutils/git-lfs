@@ -480,7 +480,6 @@ fn build_api_client_with(
     // Requests go out without the username, which would otherwise be
     // sent as Basic auth with an empty password.
     let _ = url.set_username("");
-    let use_http_path = read_bool_default(repo.config(), "credential.useHttpPath", false);
     // Credential queries use the Git remote's URL when it has the same
     // scheme, host, and port as the endpoint, else the endpoint. The
     // remote is the one named or the default one. The API client uses
@@ -523,8 +522,18 @@ fn build_api_client_with(
             let v = v.trim().to_ascii_lowercase();
             v == "basic" || v == "private"
         });
-    let skip_wwwauth =
-        url_scoped_credential_bool(repo.config(), &cred_url_for_helper, "skipwwwauth", false);
+    let use_http_path = repo.config().url_bool(
+        "credential",
+        cred_url_for_helper.as_str(),
+        "usehttppath",
+        false,
+    );
+    let skip_wwwauth = repo.config().url_bool(
+        "credential",
+        cred_url_for_helper.as_str(),
+        "skipwwwauth",
+        false,
+    );
     let mut client = ApiClient::with_http_client(url.clone(), initial_auth, http)
         .with_credential_helper(default_helper_chain(repo.config(), &cred_url_for_helper))
         .with_use_http_path(use_http_path)
@@ -588,22 +597,19 @@ fn storage_auth(
         endpoint,
         remote_url,
         default_helper_chain(repo.config(), &helper_url),
-        read_bool_default(repo.config(), "credential.useHttpPath", false),
+        repo.config()
+            .url_bool("credential", helper_url.as_str(), "usehttppath", false),
     )))
 }
 
-/// Read `lfs.<endpoint>.sshtransfer`, falling back to `lfs.sshtransfer`.
+/// Read the `lfs.<url>.sshtransfer` for `endpoint`, or else
+/// `lfs.sshtransfer`.
 ///
 /// The value is trimmed and lowercased.
 pub(crate) fn read_sshtransfer_for(config: &Config, endpoint: &str) -> Option<String> {
-    let endpoint_key = format!("lfs.{endpoint}.sshtransfer");
-    if let Some(v) = config.get(&endpoint_key) {
-        return Some(v.trim().to_ascii_lowercase());
-    }
-    if let Some(v) = config.get("lfs.sshtransfer") {
-        return Some(v.trim().to_ascii_lowercase());
-    }
-    None
+    config
+        .url_get("lfs", endpoint, "sshtransfer")
+        .map(|v| v.trim().to_ascii_lowercase())
 }
 
 /// Print a line to stderr if `GIT_TRACE` is set and not false.
@@ -1081,7 +1087,8 @@ fn href_rewrite_enabled(config: &Config) -> bool {
 /// `credential.helper` matches `cred_url`. `credential.protectProtocol`
 /// (default true) is passed on to `git credential`.
 pub(crate) fn default_helper_chain(config: &Config, cred_url: &url::Url) -> Arc<dyn Helper> {
-    let protect_protocol = read_bool_default(config, "credential.protectProtocol", true);
+    let protect_protocol =
+        config.url_bool("credential", cred_url.as_str(), "protectprotocol", true);
     let mut helpers: Vec<Box<dyn Helper>> = Vec::new();
     if let Some(netrc) = NetrcCredentialHelper::from_default_location() {
         helpers.push(Box::new(netrc));
@@ -1121,78 +1128,12 @@ fn resolve_askpass_program(config: &Config) -> Option<String> {
     None
 }
 
-/// Read a bool from `credential.<url>.<suffix>`, falling back to
-/// `credential.<suffix>`.
-///
-/// Tries the URL with its path, then without, then the bare key. The first
-/// valid value wins. Upstream's `urlConfig` also tries shorter paths,
-/// wildcard hosts, and URLs with a username. This doesn't.
-fn url_scoped_credential_bool(
-    config: &Config,
-    cred_url: &url::Url,
-    suffix: &str,
-    default: bool,
-) -> bool {
-    let mut keys = Vec::with_capacity(3);
-    let host_authority = match (cred_url.host_str(), cred_url.port()) {
-        (Some(h), Some(p)) => Some(format!("{}://{h}:{p}", cred_url.scheme())),
-        (Some(h), None) => Some(format!("{}://{h}", cred_url.scheme())),
-        _ => None,
-    };
-    if let Some(h) = &host_authority {
-        if !cred_url.path().is_empty() && cred_url.path() != "/" {
-            keys.push(format!(
-                "credential.{}{}.{suffix}",
-                h,
-                cred_url.path().trim_end_matches('/'),
-            ));
-        }
-        keys.push(format!("credential.{h}.{suffix}"));
-    }
-    keys.push(format!("credential.{suffix}"));
-    for key in &keys {
-        let Some(raw) = config.get(key) else {
-            continue;
-        };
-        match raw.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "yes" | "on" => return true,
-            "false" | "0" | "no" | "off" => return false,
-            _ => continue,
-        }
-    }
-    default
-}
-
-/// Whether a non-empty `credential.helper` is set for `cred_url`.
-///
-/// Tries the same keys as [`url_scoped_credential_bool`], with the same
-/// limits compared to upstream.
+/// Whether a non-empty `credential.<url>.helper` or `credential.helper`
+/// is set for `cred_url`.
 fn has_credential_helper(config: &Config, cred_url: &url::Url) -> bool {
-    let mut keys = Vec::with_capacity(3);
-    let host_authority = match (cred_url.host_str(), cred_url.port()) {
-        (Some(h), Some(p)) => Some(format!("{}://{h}:{p}", cred_url.scheme())),
-        (Some(h), None) => Some(format!("{}://{h}", cred_url.scheme())),
-        _ => None,
-    };
-    if let Some(h) = &host_authority {
-        if !cred_url.path().is_empty() && cred_url.path() != "/" {
-            keys.push(format!(
-                "credential.{}{}.helper",
-                h,
-                cred_url.path().trim_end_matches('/')
-            ));
-        }
-        keys.push(format!("credential.{h}.helper"));
-    }
-    keys.push("credential.helper".to_string());
-    for key in &keys {
-        if let Some(v) = config.get(key)
-            && !v.trim().is_empty()
-        {
-            return true;
-        }
-    }
-    false
+    config
+        .url_get("credential", cred_url.as_str(), "helper")
+        .is_some_and(|v| !v.trim().is_empty())
 }
 
 /// Read a boolean config value, or `default` if it's unset or not one of

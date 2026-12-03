@@ -867,6 +867,29 @@ fn env_with_a_url_setting_set_twice() {
         .has(&format!("Endpoint={url} (auth=basic)"));
 }
 
+/// Not from the shell suite. A URL setting applies to the hosts its `*`
+/// matches, and with the default port written out or left off, as in Git
+/// and upstream.
+#[test]
+fn env_with_a_wildcard_host_and_a_default_port() {
+    let t = Test::new();
+    let repo = t.init("env-wildcard-host");
+    let url = "https://git.lfs.test/repo.git/info/lfs";
+    repo.git(["config", "lfs.url", url]).ok();
+    repo.git(["config", "lfs.https://*.lfs.test.access", "basic"])
+        .ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!("Endpoint={url} (auth=basic)"));
+
+    // An exact host wins over a wildcard one.
+    repo.git(["config", "lfs.https://git.lfs.test:443.access", "negotiate"])
+        .ok();
+    repo.lfs(["env"])
+        .ok()
+        .has(&format!("Endpoint={url} (auth=negotiate)"));
+}
+
 /// Not from the shell suite. `.lfsconfig` can set the access mode for
 /// every URL under a prefix.
 #[test]

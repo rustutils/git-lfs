@@ -5,10 +5,14 @@
 //! the `http.extraHeader` values for a URL, and [`Config::url_get`] reads
 //! other URL-scoped settings, such as `lfs.<url>.access`.
 //!
-//! A URL-scoped key applies when its URL equals the request URL or is a
-//! prefix of it ending at a `/`, compared without case. The longest match
-//! wins. This is simpler than git's matching, which also handles
-//! wildcards, user names and default ports.
+//! A URL-scoped key applies to a request URL by upstream's rules, which
+//! follow Git's `http.<url>.*`. The scheme, host and port must match,
+//! where `*` in the key's host matches one part of a host name, and a
+//! default port counts as no port. The key's path must match the first
+//! whole segments of the request's, and the `.git` of a default LFS URL is
+//! optional. A username in the key must be the request's. Of the keys that
+//! apply, the one with the most exact host wins, then the longest path,
+//! then one with a username, then the last one set.
 //!
 //! Other TLS settings, such as `http.sslCertPasswordProtected`, are not
 //! read.
@@ -69,8 +73,8 @@ impl Config {
     /// The value of the `<section>.<url>.<key>` whose URL matches `url`
     /// best, or else of `<section>.<key>`.
     ///
-    /// The longest URL is the best match, and of two entries for it the
-    /// later one. `section` may have a dot, as `lfs.transfer` does. The
+    /// The module docs say which match is best. Of two entries for the
+    /// same URL, the later one wins. `section` may have a dot, as `lfs.transfer` does. The
     /// entries `.lfsconfig` may set, such as `lfs.<url>.access`, count
     /// too, and git's config wins for the same URL.
     pub fn url_get(&self, section: &str, url: &str, key: &str) -> Option<&str> {
@@ -78,13 +82,12 @@ impl Config {
             .enumerate()
             .filter_map(|(at, (full_key, value))| {
                 let (prefix, subkey) = split_scoped(section, full_key)?;
-                (subkey.eq_ignore_ascii_case(key) && url_matches(prefix, url)).then_some((
-                    prefix.len(),
-                    at,
-                    value,
-                ))
+                if !subkey.eq_ignore_ascii_case(key) {
+                    return None;
+                }
+                Some((url_match(prefix, url)?, at, value))
             })
-            .max_by_key(|(len, at, _)| (*len, *at))
+            .max_by_key(|(score, at, _)| (*score, *at))
             .map(|(_, _, value)| value.trim())
             .or_else(|| self.get(&format!("{section}.{key}")))
     }
@@ -122,20 +125,22 @@ impl HttpConfig {
 
     /// The settings for a request to `url`.
     pub fn options_for(&self, url: &str) -> HttpOptions {
-        let mut matching: Vec<&(String, String, String)> = self
+        let matching: Vec<(MatchScore, usize, &str, &str)> = self
             .scoped
             .iter()
-            .filter(|(prefix, _, _)| url_matches(prefix, url))
-            // Latest first, so a key set twice for a URL gives its last
-            // value, as in Git. The sort below keeps this order.
-            .rev()
+            .enumerate()
+            .filter_map(|(at, (prefix, key, value))| {
+                Some((url_match(prefix, url)?, at, key.as_str(), value.as_str()))
+            })
             .collect();
-        matching.sort_by_key(|e| std::cmp::Reverse(e.0.len()));
+        // The best match, and of two for the same URL the later one, as
+        // in Git.
         let get = |key: &str| {
             matching
                 .iter()
-                .find(|(_, k, _)| k.eq_ignore_ascii_case(key))
-                .map(|(_, _, v)| v.clone())
+                .filter(|(_, _, k, _)| k.eq_ignore_ascii_case(key))
+                .max_by_key(|(score, at, _, _)| (*score, *at))
+                .map(|(_, _, _, v)| (*v).to_owned())
                 .or_else(|| {
                     self.global
                         .iter()
@@ -204,24 +209,20 @@ impl ExtraHeaders {
     /// The headers for a request to `url`, as `(name, value)` pairs.
     ///
     /// These are the values of the `http.<url>.extraHeader` key whose URL
-    /// matches best, the longest, or those of `http.extraHeader` when no
+    /// matches best, or those of `http.extraHeader` when no
     /// URL matches, as in upstream's `URLConfig.GetAll`. Git itself adds
     /// up every key that matches. Values without a `:` are skipped.
     /// Header names are returned as written.
     pub fn for_url(&self, url: &str) -> Vec<(String, String)> {
-        let best = self
+        let scored: Vec<(MatchScore, &String)> = self
             .scoped
             .iter()
-            .filter(|(prefix, _)| url_matches(prefix, url))
-            .map(|(prefix, _)| prefix.trim_end_matches('/').len())
-            .max();
-        let lines: Vec<&String> = match best {
-            Some(best) => self
-                .scoped
-                .iter()
-                .filter(|(prefix, _)| {
-                    prefix.trim_end_matches('/').len() == best && url_matches(prefix, url)
-                })
+            .filter_map(|(prefix, line)| Some((url_match(prefix, url)?, line)))
+            .collect();
+        let lines: Vec<&String> = match scored.iter().map(|(score, _)| *score).max() {
+            Some(best) => scored
+                .into_iter()
+                .filter(|(score, _)| *score == best)
                 .map(|(_, line)| line)
                 .collect(),
             None => self.global.iter().collect(),
@@ -246,26 +247,132 @@ fn parse_header_line(s: &str) -> Option<(String, String)> {
     Some((name.to_owned(), value.trim().to_owned()))
 }
 
-/// Whether the URL from a scoped key applies to the request `url`.
+/// How well the URL of a scoped key matches a request URL.
 ///
-/// Trailing slashes are ignored and the whole URL is compared without
-/// case, so unlike git, paths are case-insensitive too.
+/// Compared in field order, so the host counts most, as in upstream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct MatchScore {
+    /// One more than the number of parts in the host name, less one for
+    /// each `*`.
+    host: usize,
+    /// 1, and 2 for each path segment matched, or 1 for one matched
+    /// without its `.git`.
+    path: usize,
+    /// Whether the key has a username, which the request has too.
+    user: bool,
+}
+
+/// The parts of a URL that a scoped key is matched on.
+struct UrlParts<'a> {
+    scheme: &'a str,
+    user: Option<&'a str>,
+    host: &'a str,
+    /// The port, or the scheme's default port.
+    port: &'a str,
+    path: &'a str,
+}
+
+impl<'a> UrlParts<'a> {
+    /// Split `url`, or `None` if it isn't `<scheme>://<host>...`.
+    fn parse(url: &'a str) -> Option<Self> {
+        let (scheme, rest) = url.split_once("://")?;
+        let rest = rest.split(['?', '#']).next().unwrap_or_default();
+        let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (user, host_port) = match authority.rsplit_once('@') {
+            Some((userinfo, host_port)) => (
+                userinfo.split(':').next().filter(|u| !u.is_empty()),
+                host_port,
+            ),
+            None => (None, authority),
+        };
+        // An IPv6 address is in brackets, and has colons of its own.
+        let port_at = match host_port.rfind(']') {
+            Some(end) => host_port[end..].find(':').map(|i| end + i),
+            None => host_port.rfind(':'),
+        };
+        let (host, port) = match port_at {
+            Some(i) => (&host_port[..i], &host_port[i + 1..]),
+            None => (host_port, ""),
+        };
+        let port = match (port, scheme.to_ascii_lowercase().as_str()) {
+            ("", "http") => "80",
+            ("", "https") => "443",
+            ("", "ssh") => "22",
+            (port, _) => port,
+        };
+        Some(Self {
+            scheme,
+            user,
+            host,
+            port,
+            path,
+        })
+    }
+}
+
+/// How well the URL from a scoped key matches the request `url`, or
+/// `None` if the key doesn't apply to it.
 ///
-/// Like upstream, the `.git` of a default LFS URL is optional in the
-/// prefix: `https://host/repo` matches `https://host/repo.git/info/lfs`.
-///
-/// As in Git, a key without a username applies whatever the request's
-/// username, and a password in the request never counts.
-fn url_matches(prefix: &str, url: &str) -> bool {
-    let p = prefix.trim_end_matches('/').to_ascii_lowercase();
-    let matches_as = |url: &str| {
-        let u = url.trim_end_matches('/').to_ascii_lowercase();
-        let matches = |u: &str| u == p || u.starts_with(&format!("{p}/"));
-        matches(&u)
-            || u.strip_suffix(".git/info/lfs")
-                .is_some_and(|repo| matches(&format!("{repo}/info/lfs")))
+/// The rules are in the module docs. Scheme and host compare without
+/// case, as in Git. A password in either URL never counts.
+fn url_match(key_url: &str, url: &str) -> Option<MatchScore> {
+    let key = UrlParts::parse(key_url)?;
+    let request = UrlParts::parse(url)?;
+    if !key.scheme.eq_ignore_ascii_case(request.scheme) || key.port != request.port {
+        return None;
+    }
+    let host = host_match(key.host, request.host)?;
+    let path = path_match(key.path, request.path)?;
+    let user = match key.user {
+        Some(user) if request.user == Some(user) => true,
+        Some(_) => return None,
+        None => false,
     };
-    matches_as(url) || matches_as(&without_password(url)) || matches_as(&url_without_userinfo(url))
+    Some(MatchScore { host, path, user })
+}
+
+/// Match a key's host name, where `*` stands for one part, against a
+/// request's.
+fn host_match(key: &str, host: &str) -> Option<usize> {
+    let key: Vec<&str> = key.split('.').collect();
+    let host: Vec<&str> = host.split('.').collect();
+    if key.len() != host.len() {
+        return None;
+    }
+    let mut score = host.len() + 1;
+    for (k, h) in key.iter().zip(&host) {
+        if *k == "*" {
+            score -= 1;
+        } else if !k.eq_ignore_ascii_case(h) {
+            return None;
+        }
+    }
+    Some(score)
+}
+
+/// Match a key's path against the first segments of a request's.
+///
+/// Like upstream, a segment `<repo>.git` followed by `info/lfs` also
+/// matches `<repo>`, for the default LFS URL of a repository.
+fn path_match(key: &str, path: &str) -> Option<usize> {
+    let key: Vec<&str> = key.split('/').filter(|s| !s.is_empty()).collect();
+    let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if key.len() > path.len() {
+        return None;
+    }
+    let mut score = 1;
+    for (i, k) in key.iter().enumerate() {
+        if *k == path[i] {
+            score += 2;
+        } else if path[i].strip_suffix(".git") == Some(k)
+            && path.get(i + 1..i + 3) == Some(&["info", "lfs"][..])
+        {
+            score += 1;
+        } else {
+            return None;
+        }
+    }
+    Some(score)
 }
 
 /// Where the `user:password@` of `url` starts and ends, the `@` included.
@@ -285,17 +392,6 @@ fn userinfo_span(url: &str) -> Option<(usize, usize)> {
 pub fn url_without_userinfo(url: &str) -> String {
     match userinfo_span(url) {
         Some((start, end)) => format!("{}{}", &url[..start], &url[end..]),
-        None => url.to_owned(),
-    }
-}
-
-/// `url` with its username but not its password.
-fn without_password(url: &str) -> String {
-    let Some((start, end)) = userinfo_span(url) else {
-        return url.to_owned();
-    };
-    match url[start..end].find(':') {
-        Some(colon) => format!("{}@{}", &url[..start + colon], &url[end..]),
         None => url.to_owned(),
     }
 }
@@ -392,17 +488,76 @@ mod tests {
         assert_eq!(config.url_get("lfs", "https://unknown/x", "access"), None);
     }
 
+    /// Whether a key for `key_url` applies to `url`.
+    fn matches(key_url: &str, url: &str) -> bool {
+        url_match(key_url, url).is_some()
+    }
+
+    #[test]
+    fn url_matches_wildcard_hosts() {
+        let url = "https://git.example.com/repo";
+        assert!(matches("https://*.example.com", url));
+        assert!(matches("https://*.*.com", url));
+        assert!(matches("https://GIT.Example.com", url));
+        // `*` is one part of the name, not several or none.
+        assert!(!matches("https://*.com", url));
+        assert!(!matches("https://*.git.example.com", url));
+        assert!(!matches("https://*.example.org", url));
+    }
+
+    #[test]
+    fn url_matches_a_default_port_as_no_port() {
+        assert!(matches("https://host:443", "https://host/repo"));
+        assert!(matches("https://host", "https://host:443/repo"));
+        assert!(matches("http://host:80/repo", "http://host/repo"));
+        assert!(!matches("https://host:8443", "https://host/repo"));
+        assert!(!matches("https://host", "https://host:8443/repo"));
+        assert!(!matches("http://host", "https://host/repo"));
+        assert!(matches("https://[::1]:443", "https://[::1]/repo"));
+        assert!(!matches("https://[::1]:8443", "https://[::1]/repo"));
+    }
+
+    #[test]
+    fn url_matches_whole_path_segments() {
+        let url = "https://host/org/repo/info/lfs";
+        assert!(matches("https://host//org//repo/", url));
+        assert!(!matches("https://host/org/rep", url));
+        assert!(!matches("https://host/Org", url));
+    }
+
+    #[test]
+    fn exact_hosts_win_then_longer_paths_then_usernames() {
+        let config = config(&[
+            ("lfs.https://*.example.com/org/repo.access", "wildcard"),
+            ("lfs.https://git.example.com.access", "host"),
+            ("lfs.https://git.example.com/org.access", "path"),
+            ("lfs.https://alice@git.example.com/org.access", "user"),
+            ("lfs.https://git.example.com/org.access", "later"),
+        ]);
+        let access = |url| config.url_get("lfs", url, "access");
+        assert_eq!(
+            access("https://alice@git.example.com/org/repo"),
+            Some("user")
+        );
+        assert_eq!(
+            access("https://bob@git.example.com/org/repo"),
+            Some("later")
+        );
+        assert_eq!(access("https://git.example.com/other"), Some("host"));
+        assert_eq!(access("https://lfs.example.com/org/repo"), Some("wildcard"));
+    }
+
     #[test]
     fn url_matches_default_lfs_url_without_git_suffix() {
         let url = "https://host/org/repo.git/info/lfs";
-        assert!(url_matches("https://host/org/repo.git/info/lfs", url));
-        assert!(url_matches("https://host/org/repo/info/lfs", url));
-        assert!(url_matches("https://host/org/repo", url));
-        assert!(url_matches("https://host/org/", url));
-        assert!(!url_matches("https://host/org/rep", url));
-        assert!(!url_matches("https://host/org/repo/other", url));
+        assert!(matches("https://host/org/repo.git/info/lfs", url));
+        assert!(matches("https://host/org/repo/info/lfs", url));
+        assert!(matches("https://host/org/repo", url));
+        assert!(matches("https://host/org/", url));
+        assert!(!matches("https://host/org/rep", url));
+        assert!(!matches("https://host/org/repo/other", url));
         // Only before `info/lfs`.
-        assert!(!url_matches(
+        assert!(!matches(
             "https://host/org/repo",
             "https://host/org/repo.git/x"
         ));
@@ -411,12 +566,12 @@ mod tests {
     #[test]
     fn url_matches_whatever_the_username_unless_the_key_has_one() {
         let url = "https://alice:secret@host/repo.git/info/lfs";
-        assert!(url_matches("https://host", url));
-        assert!(url_matches("https://host/repo", url));
-        assert!(url_matches("https://alice@host/repo", url));
-        assert!(url_matches("https://alice:secret@host", url));
-        assert!(!url_matches("https://bob@host", url));
-        assert!(!url_matches("https://other", url));
+        assert!(matches("https://host", url));
+        assert!(matches("https://host/repo", url));
+        assert!(matches("https://alice@host/repo", url));
+        assert!(matches("https://alice:secret@host", url));
+        assert!(!matches("https://bob@host", url));
+        assert!(!matches("https://other", url));
     }
 
     #[test]
