@@ -22,9 +22,7 @@ use sha2::{Digest, Sha256};
 
 use super::pipeline::{ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree};
 use super::transform::{Mode, Stats};
-use super::{
-    MigrateError, RefSelection, build_patterns, escape_attr_pattern, head_exists, resolve_refs,
-};
+use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern, resolve_refs};
 
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
@@ -196,7 +194,7 @@ fn selected_refs(
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo, &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());
@@ -294,13 +292,13 @@ fn import_no_rewrite(
             "--no-rewrite requires one or more paths".into(),
         ));
     }
-    if !head_exists(repo.cwd()) {
+    if !git_lfs_git::refs::head_exists(repo.cwd()) {
         return Err(MigrateError::Other(
             "--no-rewrite requires an existing HEAD commit".into(),
         ));
     }
 
-    let repo_root = repo_root(repo.cwd())?;
+    let repo_root = crate::work_tree(repo).map_err(MigrateError::Other)?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
     let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root).map_err(MigrateError::Io)?;
@@ -415,22 +413,4 @@ fn import_no_rewrite(
     }
 
     Ok(stats)
-}
-
-fn repo_root(cwd: &Path) -> Result<PathBuf, MigrateError> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(MigrateError::Io)?;
-    if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git rev-parse --show-toplevel failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&out.stdout).trim().to_owned(),
-    ))
 }

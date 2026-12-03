@@ -58,7 +58,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, M
         };
 
     let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     let smudge_extensions = crate::collect_smudge_extensions(repo.config());
     let clean_extensions = crate::collect_clean_extensions(repo.config());
     let fetcher = LfsFetcher::from_repo(repo, &store)?;

@@ -181,7 +181,7 @@ fn push_by_oid(
     }
 
     let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     let mut to_upload: Vec<ObjectSpec> = Vec::with_capacity(oids.len());
     for raw in oids {
         let oid = parse_oid(raw)?;
@@ -349,7 +349,7 @@ pub(crate) fn upload_in_range_with_args(
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
     let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     let pointers = git_lfs_git::scanner::scan_pointers_with_args(
         repo.cwd(),
         includes,

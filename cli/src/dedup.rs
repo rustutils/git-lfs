@@ -29,7 +29,7 @@ pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, Box<dyn std::erro
         return Ok(0);
     }
 
-    if check_clone_support(&git_lfs_git::git_dir(repo.cwd())?).is_err() {
+    if check_clone_support(repo.git_dir()?).is_err() {
         eprintln!("This system does not support de-duplication.");
         return Ok(2);
     }
@@ -42,7 +42,7 @@ pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, Box<dyn std::erro
         return Ok(2);
     }
 
-    let root = git_lfs_git::work_tree_root(repo.cwd())?;
+    let root = repo.work_tree()?;
     let (mut count, mut bytes) = (0u64, 0u64);
     for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), "HEAD")? {
         for path in &entry.paths {

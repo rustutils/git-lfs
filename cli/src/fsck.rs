@@ -13,7 +13,6 @@
 //! `--objects` also checks the objects of pointers staged in the index.
 
 use std::io::Read;
-use std::path::Path;
 
 use git_lfs_git::AttrSet;
 use git_lfs_git::cat_file::CatFileBatch;
@@ -25,15 +24,6 @@ use git_lfs_store::Store;
 use sha2::{Digest, Sha256};
 
 use crate::fetch::fetch_filter_set;
-
-/// Whether Git can find a repository from `cwd`.
-///
-/// Only the Git directory is required, not being inside the work tree:
-/// t-fsck.sh runs fsck from outside the work tree with `GIT_DIR` and
-/// `GIT_WORK_TREE` set.
-fn is_in_git_repo(cwd: &Path) -> bool {
-    git_lfs_git::git_dir(cwd).is_ok()
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum FsckError {
@@ -74,7 +64,7 @@ pub fn run(
     opts: &Options,
 ) -> Result<i32, FsckError> {
     // t-fsck.sh expects this on stdout.
-    if !is_in_git_repo(repo.cwd()) {
+    if !repo.exists() {
         println!("Not in a Git repository.");
         return Ok(128);
     }
@@ -146,7 +136,7 @@ pub fn run(
         if refspec.is_none() {
             let seen: std::collections::HashSet<_> =
                 pointers.iter().map(|e| (e.oid, e.path.clone())).collect();
-            for entry in scan_index_pointers(repo.cwd(), "HEAD")? {
+            for entry in scan_index_pointers(repo, "HEAD")? {
                 if !seen.contains(&(entry.oid, entry.path.clone())) {
                     check(&entry, &mut corrupt_oids)?;
                 }

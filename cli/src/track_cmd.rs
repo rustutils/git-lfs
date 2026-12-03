@@ -40,7 +40,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // `.gitattributes` in the current directory is the one edited, or the
     // one at the root when run from outside the work tree with
     // `GIT_WORK_TREE` set.
-    let work_tree = match check_repo_context(args.repo.cwd()) {
+    let work_tree = match check_repo_context(args.repo) {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
@@ -95,9 +95,11 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     let cwd_prefix = git_rev_parse_show_prefix(args.repo.cwd()).unwrap_or_default();
     // The work tree's root isn't always next to the Git directory: not in
     // a linked worktree or a submodule.
-    let known_full: Vec<(String, bool)> = match git_lfs_git::path::work_tree_root(args.repo.cwd())
+    let known_full: Vec<(String, bool)> = match args
+        .repo
+        .work_tree()
         .ok()
-        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root, args.repo.config()).ok())
+        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(root, args.repo.config()).ok())
     {
         Some(listing) => listing
             .tracked()
@@ -307,13 +309,16 @@ fn list(
 ///
 /// Outside a repository, in a bare one, or inside the Git directory,
 /// prints upstream's message on stdout and returns exit code 128.
-pub(crate) fn check_repo_context(cwd: &Path) -> Result<std::path::PathBuf, u8> {
-    if !crate::fetch::is_in_git_repo(cwd) {
+pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, u8> {
+    let cwd = repo.cwd();
+    if !repo.exists() {
         println!("Not in a Git repository.");
         return Err(128);
     }
-    match git_lfs_git::work_tree_root(cwd) {
-        Ok(work_tree) if git_bool(cwd, "--is-inside-git-dir") != Some(true) => Ok(work_tree),
+    match repo.work_tree() {
+        Ok(work_tree) if git_bool(cwd, "--is-inside-git-dir") != Some(true) => {
+            Ok(work_tree.to_path_buf())
+        }
         _ => {
             println!("This operation must be run in a work tree.");
             Err(128)

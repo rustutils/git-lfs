@@ -83,7 +83,7 @@ pub fn lock(
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
-    let root = repo_root(repo.cwd()).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref());
 
     let mut success = true;
@@ -141,7 +141,7 @@ struct VerifyJsonOutput {
 }
 
 pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCommandError> {
-    let root = repo_root(repo.cwd()).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
 
     if opts.cached {
         let conflict = if opts.limit.is_some() {
@@ -375,7 +375,7 @@ pub fn unlock(
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
-    let root = repo_root(repo.cwd()).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref());
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(repo.config());
     let mut success = true;
@@ -614,26 +614,6 @@ fn has_uncommitted_changes(root: &Path, path: &str) -> bool {
         Ok(o) if o.status.success() => !o.stdout.is_empty(),
         _ => false,
     }
-}
-
-fn repo_root(cwd: &Path) -> Result<PathBuf, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .map_err(|e| format!("invoking git: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "git rev-parse failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        return Err("not in a git repository".into());
-    }
-    Ok(PathBuf::from(s))
 }
 
 /// Turn `file` into a path relative to the repository root, with `/`

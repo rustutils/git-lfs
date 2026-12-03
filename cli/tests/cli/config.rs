@@ -237,19 +237,11 @@ fn a_malformed_lfsconfig_leaves_git_config_in_place() {
         .has("Endpoint=https://example.com/lfs (auth=none)");
 }
 
-/// A push reads the config once: the listing, and `.lfsconfig` from the
-/// index and from `HEAD` when the working tree has none. Each setting used
-/// to be its own `git config` process, about 80 of them for a push.
+/// Run `git lfs` with `args` in `repo` and return the arguments of every
+/// `git` it started, one run per line.
 #[cfg(unix)]
-#[test]
-fn a_push_reads_the_config_once() {
+fn git_runs(t: &Test, repo: &Repo, args: &[&str]) -> String {
     use std::os::unix::fs::PermissionsExt;
-
-    let t = Test::new();
-    let repo = t.remote_and_clone("config-read-once");
-    repo.lfs(["track", "*.dat"]).ok();
-    repo.write("a.dat", "a\n");
-    repo.commit_all("add a.dat");
 
     // A `git` that logs its arguments and then runs the real one.
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -284,13 +276,27 @@ fn a_push_reads_the_config_once() {
     .unwrap();
 
     repo.lfs_command()
-        .args(["push", "origin", "main"])
+        .args(args.iter().copied())
         .env("PATH", shimmed)
         .env("GIT_SHIM_LOG", &log)
         .run()
         .ok();
+    std::fs::read_to_string(&log).unwrap()
+}
 
-    let log = std::fs::read_to_string(&log).unwrap();
+/// A push reads the config once: the listing, and `.lfsconfig` from the
+/// index and from `HEAD` when the working tree has none. Each setting used
+/// to be its own `git config` process, about 80 of them for a push.
+#[cfg(unix)]
+#[test]
+fn a_push_reads_the_config_once() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("config-read-once");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+
+    let log = git_runs(&t, &repo, &["push", "origin", "main"]);
     // Reads only: a push also writes the access mode it found.
     let config_runs: Vec<&str> = log
         .lines()
@@ -302,6 +308,25 @@ fn a_push_reads_the_config_once() {
         "git config ran {} times:\n{}",
         config_runs.len(),
         config_runs.join("\n")
+    );
+}
+
+/// `git lfs locks` asks Git where the repository is, which branch is
+/// checked out and which remotes there are once each. It used to ask for
+/// the branch eight times and the remotes five, in 21 processes.
+#[cfg(unix)]
+#[test]
+fn locks_asks_git_about_the_repository_once() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("repo-facts-once");
+
+    let log = git_runs(&t, &repo, &["locks"]);
+    let runs: Vec<&str> = log.lines().collect();
+    assert!(
+        (1..=15).contains(&runs.len()),
+        "git ran {} times:\n{}",
+        runs.len(),
+        runs.join("\n")
     );
 }
 

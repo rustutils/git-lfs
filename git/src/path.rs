@@ -22,25 +22,15 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// The absolute path of the Git directory of the worktree containing `cwd`.
-///
-/// In a linked worktree this is `.git/worktrees/<name>`, not the main
-/// `.git`. Use it for per-worktree state such as `HEAD` and the index. Use
-/// [`git_common_dir`] for state shared by all worktrees. Errors if `cwd`
-/// isn't in a repository.
-pub fn git_dir(cwd: &Path) -> Result<PathBuf, Error> {
-    run_git(cwd, &["rev-parse", "--absolute-git-dir"]).map(PathBuf::from)
-}
-
 /// The Git directory shared by all worktrees of the repository containing
 /// `cwd`.
 ///
 /// This is the main `.git`, even from a linked worktree. Without linked
-/// worktrees it's the same as [`git_dir`]. Use it for state stored once per
-/// repository, such as objects and the LFS directory.
+/// worktrees it's the same as the Git directory.
 ///
-/// The path is absolute if `cwd` is.
-pub fn git_common_dir(cwd: &Path) -> Result<PathBuf, Error> {
+/// The path is absolute if `cwd` is. [`Repo::common_dir`](crate::Repo::common_dir)
+/// is the same, looked up once.
+pub(crate) fn git_common_dir(cwd: &Path) -> Result<PathBuf, Error> {
     let raw = run_git(cwd, &["rev-parse", "--git-common-dir"])?;
     let p = PathBuf::from(&raw);
     // `--git-common-dir` can print a path relative to `cwd`, such as
@@ -98,28 +88,20 @@ pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// The root of the working tree containing `cwd`.
-///
-/// Honors `GIT_WORK_TREE`, so `cwd` may be outside the working tree.
-/// Errors in a bare repository and outside any repository.
-pub fn work_tree_root(cwd: &Path) -> Result<PathBuf, Error> {
-    run_git(cwd, &["rev-parse", "--show-toplevel"]).map(PathBuf::from)
-}
-
 /// The LFS object directories of the repository's alternate object stores.
 ///
 /// A repository made with `git clone --shared` or `--reference` can read
 /// LFS objects from its source this way instead of downloading them.
 ///
 /// Alternates come from `GIT_ALTERNATE_OBJECT_DIRECTORIES`, then from
-/// `objects/info/alternates` in the [`git_common_dir`]. Each names a Git
+/// `objects/info/alternates` in the common Git directory. Each names a Git
 /// objects directory, such as `/src/.git/objects`, and its LFS objects are
 /// in `lfs/objects` next to it. Only directories that exist are returned,
 /// without duplicates.
 ///
 /// Like upstream, relative paths in the alternates file are not resolved
 /// against the objects directory.
-pub fn lfs_alternate_dirs(cwd: &Path) -> Result<Vec<PathBuf>, Error> {
+pub fn lfs_alternate_dirs(repo: &crate::Repo) -> Result<Vec<PathBuf>, Error> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut push = |objs_dir: &Path| {
         if let Some(parent) = objs_dir.parent() {
@@ -138,7 +120,8 @@ pub fn lfs_alternate_dirs(cwd: &Path) -> Result<Vec<PathBuf>, Error> {
         }
     }
 
-    let alternates_file = git_common_dir(cwd)?
+    let alternates_file = repo
+        .common_dir()?
         .join("objects")
         .join("info")
         .join("alternates");
@@ -228,41 +211,9 @@ mod tests {
     }
 
     #[test]
-    fn git_dir_is_absolute() {
-        let tmp = init_repo();
-        let dir = git_dir(tmp.path()).unwrap();
-        assert!(dir.is_absolute(), "{dir:?}");
-        assert_eq!(dir.file_name().unwrap(), ".git");
-    }
-
-    #[test]
-    fn lfs_dir_under_git_dir() {
-        let tmp = init_repo();
-        let dir = crate::Repo::open(tmp.path()).unwrap().lfs_dir().unwrap();
-        assert!(dir.ends_with(".git/lfs"));
-    }
-
-    #[test]
-    fn git_common_dir_matches_git_dir_for_main_worktree() {
-        let tmp = init_repo();
-        // Outside any linked-worktree setup, the two are identical.
-        assert_eq!(
-            git_dir(tmp.path()).unwrap(),
-            git_common_dir(tmp.path()).unwrap()
-        );
-    }
-
-    #[test]
-    fn outside_repo_errors() {
-        let tmp = TempDir::new().unwrap();
-        let err = git_dir(tmp.path()).unwrap_err();
-        assert!(matches!(err, Error::Failed(_)), "got {err:?}");
-    }
-
-    #[test]
     fn lfs_alternate_dirs_empty_without_alternates_file() {
         let tmp = init_repo();
-        let dirs = lfs_alternate_dirs(tmp.path()).unwrap();
+        let dirs = lfs_alternate_dirs(&crate::Repo::open(tmp.path()).unwrap()).unwrap();
         assert!(dirs.is_empty());
     }
 
@@ -281,7 +232,7 @@ mod tests {
         )
         .unwrap();
 
-        let dirs = lfs_alternate_dirs(target.path()).unwrap();
+        let dirs = lfs_alternate_dirs(&crate::Repo::open(target.path()).unwrap()).unwrap();
         assert_eq!(dirs, vec![lfs_objs]);
     }
 
@@ -302,7 +253,7 @@ mod tests {
         )
         .unwrap();
 
-        let dirs = lfs_alternate_dirs(target.path()).unwrap();
+        let dirs = lfs_alternate_dirs(&crate::Repo::open(target.path()).unwrap()).unwrap();
         assert_eq!(dirs.len(), 1);
     }
 
@@ -321,7 +272,7 @@ mod tests {
         )
         .unwrap();
 
-        let dirs = lfs_alternate_dirs(target.path()).unwrap();
+        let dirs = lfs_alternate_dirs(&crate::Repo::open(target.path()).unwrap()).unwrap();
         assert_eq!(dirs, vec![lfs_objs]);
     }
 
@@ -349,7 +300,7 @@ mod tests {
         )
         .unwrap();
 
-        let dirs = lfs_alternate_dirs(target.path()).unwrap();
+        let dirs = lfs_alternate_dirs(&crate::Repo::open(target.path()).unwrap()).unwrap();
         assert!(dirs.is_empty());
     }
 

@@ -6,11 +6,15 @@
 //! binary, so behavior matches whatever Git the user has. Parsing stable file
 //! formats like `.gitattributes` is done in-process.
 //!
-//! The modules are independent, so use only what you need. Most functions
-//! take a directory inside the repository as their first argument and run
-//! `git` there. Those that need a setting also take a [`Config`], which
-//! holds git's config and `.lfsconfig` as [`Config::load`] read them, so
-//! that one command reads the config once.
+//! Start with [`Repo::open`]. A [`Repo`] holds the repository's directories
+//! and its [`Config`], which is git's config and `.lfsconfig`, and looks up
+//! the current branch and the remotes when first asked. All of it is read
+//! once, so a command that opens one `Repo` and passes it along doesn't ask
+//! `git` the same thing twice.
+//!
+//! Functions that need any of that take a `&Repo`. The others take a
+//! directory inside the repository as their first argument and run `git`
+//! there.
 //!
 //! Functions that run `git` return [`Error`] when it can't be started or
 //! exits with an error.
@@ -40,7 +44,7 @@ mod wildmatch;
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
 pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
-pub use path::{expand_tilde, git_common_dir, git_dir, lfs_alternate_dirs, work_tree_root};
+pub use path::{expand_tilde, lfs_alternate_dirs};
 pub use repo::Repo;
 
 /// An error from running `git`.

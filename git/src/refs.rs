@@ -59,6 +59,16 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
         .unwrap_or_else(|| format!("refs/heads/{branch}"))
 }
 
+/// Whether `HEAD` names a commit, which it doesn't before the first one.
+pub fn head_exists(cwd: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
 /// The value of `key`, if it's set and not empty.
 fn config_value<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
     config.get(key).filter(|v| !v.is_empty())

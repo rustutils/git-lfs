@@ -213,7 +213,7 @@ pub fn resolve_endpoint_for(
     // find objects in a repository filled by `git fetch <url> <ref>`
     // without a remote (`t-no-remote.sh`). A named remote means the
     // caller wants that remote, so this doesn't apply.
-    if !caller_specified_remote && let Some(url) = read_fetch_head_url(repo.cwd())? {
+    if !caller_specified_remote && let Some(url) = read_fetch_head_url(repo)? {
         return from_clone_url(&url);
     }
 
@@ -225,10 +225,9 @@ pub fn resolve_endpoint_for(
 /// Like upstream, only the first line is read. See
 /// [`fetch_head_line_url`] for the lines that have a URL. Returns `None`
 /// if the file is missing or its first line has none.
-fn read_fetch_head_url(cwd: &Path) -> Result<Option<String>, EndpointError> {
-    let git_dir = match crate::path::git_dir(cwd) {
-        Ok(p) => p,
-        Err(_) => return Ok(None),
+fn read_fetch_head_url(repo: &Repo) -> Result<Option<String>, EndpointError> {
+    let Ok(git_dir) = repo.git_dir() else {
+        return Ok(None);
     };
     let path = git_dir.join("FETCH_HEAD");
     let content = match std::fs::read_to_string(&path) {

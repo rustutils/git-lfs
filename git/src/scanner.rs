@@ -23,9 +23,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git_lfs_pointer::{Extension, MAX_POINTER_SIZE, Oid, Pointer};
 
-use crate::Error;
 use crate::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
 use crate::child_stderr::{Drain, with_stderr};
+use crate::{Error, Repo};
 
 /// One LFS pointer discovered by the scanner.
 #[derive(Debug, Clone)]
@@ -140,24 +140,20 @@ pub fn scan_pointers_with_args(
 /// Upstream's pull and fetch list pointers this way on Git 2.42 and later.
 /// It avoids a history walk, which is slow in a partial clone made with
 /// `--filter=tree:0`.
-pub fn scan_index_lfs(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
+pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     // `git ls-files` run from a subdirectory lists only that subdirectory.
-    let scan_cwd = match crate::run_git(cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(s) if !s.is_empty() => PathBuf::from(s),
-        _ => crate::run_git(cwd, &["rev-parse", "--absolute-git-dir"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| cwd.to_path_buf()),
-    };
+    let cwd = repo.cwd();
+    let scan_cwd = scan_dir(repo);
     // Cone-mode sparse checkout leaves out-of-cone directories
     // uncreated, so a missing parent directory means "out of cone". In a
     // bare repository only top-level entries pass. In an ordinary
     // checkout the check stays off, so a file the user deleted is still
     // restored by `git lfs pull`.
-    let filter_by_parent_dir = is_bare_repo(&scan_cwd) || is_sparse_checkout(&scan_cwd);
+    let filter_by_parent_dir = repo.is_bare() || repo.config().bool("core.sparseCheckout", false);
 
     let out = Command::new("git")
         .arg("-C")
-        .arg(&scan_cwd)
+        .arg(scan_cwd)
         .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"])
         .output()?;
     if !out.status.success() {
@@ -230,16 +226,15 @@ pub fn scan_index_lfs(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
     Ok(out)
 }
 
-fn is_bare_repo(cwd: &Path) -> bool {
-    crate::run_git(cwd, &["rev-parse", "--is-bare-repository"])
-        .map(|s| s.trim() == "true")
-        .unwrap_or(false)
-}
-
-fn is_sparse_checkout(cwd: &Path) -> bool {
-    crate::run_git(cwd, &["config", "--get", "core.sparseCheckout"])
-        .map(|s| s.trim().eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
+/// Where to run a scan of the whole index: the top of the working tree,
+/// or the Git directory where there's none.
+///
+/// `git ls-files` and `git diff-index` run from a subdirectory list only
+/// that subdirectory.
+fn scan_dir(repo: &Repo) -> &Path {
+    repo.work_tree()
+        .or_else(|_| repo.git_dir())
+        .unwrap_or(repo.cwd())
 }
 
 /// One blob from [`scan_tree_blobs`], whether or not it's a pointer.
@@ -430,17 +425,12 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
 /// is bare, the result is empty. Any other failure of `git diff-index` is
 /// an error, so that a caller deciding what to delete doesn't take a
 /// broken index for an empty one.
-pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error> {
-    let scan_cwd = match crate::run_git(cwd, &["rev-parse", "--show-toplevel"]) {
-        Ok(s) if !s.is_empty() => PathBuf::from(s),
-        _ => crate::run_git(cwd, &["rev-parse", "--absolute-git-dir"])
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| cwd.to_path_buf()),
-    };
+pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEntry>, Error> {
+    let cwd = repo.cwd();
+    let scan_cwd = scan_dir(repo);
 
     let tree = format!("{reference}^{{tree}}");
-    if is_bare_repo(cwd)
-        || crate::run_git(cwd, &["rev-parse", "--verify", "--quiet", &tree]).is_err()
+    if repo.is_bare() || crate::run_git(cwd, &["rev-parse", "--verify", "--quiet", &tree]).is_err()
     {
         return Ok(Vec::new());
     }
@@ -453,7 +443,7 @@ pub fn scan_index_pointers(cwd: &Path, reference: &str) -> Result<Vec<PointerEnt
         args.push(reference);
         let out = Command::new("git")
             .arg("-C")
-            .arg(&scan_cwd)
+            .arg(scan_cwd)
             .args(&args)
             .output()?;
         if !out.status.success() {

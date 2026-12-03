@@ -78,7 +78,7 @@ struct JsonFile {
 pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<(), LsFilesError> {
     let refspec = refs.first().map(String::as_str);
     let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
 
     let pointers = if opts.all {
         // `scan_pointers` passes refs on stdin, where `--all` doesn't
@@ -99,7 +99,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         scan_tree(repo.cwd(), r)?
     } else {
         // The index, then HEAD. Before the first commit, only the index.
-        let has_head = head_exists(repo.cwd());
+        let has_head = git_lfs_git::refs::head_exists(repo.cwd());
         // Git's empty tree stands in for HEAD before the first commit.
         let ref_or_empty = if has_head {
             "HEAD".to_owned()
@@ -113,7 +113,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         };
         // `scan_index_pointers` gives one entry per OID with all its
         // paths. Split it into one entry per path.
-        let index_raw = scan_index_pointers(repo.cwd(), &ref_or_empty).unwrap_or_default();
+        let index_raw = scan_index_pointers(repo, &ref_or_empty).unwrap_or_default();
         let mut index: Vec<PointerEntry> = Vec::new();
         for e in index_raw {
             if e.paths.is_empty() {
@@ -144,26 +144,8 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         .collect();
 
     // Paths are repo-relative, so check for the files from the root.
-    let working_dir = repo_root(repo.cwd()).unwrap_or_else(|| repo.cwd().to_path_buf());
-    emit(&pointers, &store, &working_dir, opts)
-}
-
-fn repo_root(cwd: &Path) -> Option<PathBuf> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        None
-    } else {
-        Some(PathBuf::from(s))
-    }
+    let working_dir = repo.work_tree().unwrap_or(repo.cwd());
+    emit(&pointers, &store, working_dir, opts)
 }
 
 /// Concatenate two lists, keeping only the first entry for each path.
@@ -281,16 +263,6 @@ fn file_present(cwd: &Path, p: &PointerEntry) -> bool {
     };
     std::fs::metadata(cwd.join(rel))
         .map(|m| m.is_file() && m.len() == p.size)
-        .unwrap_or(false)
-}
-
-fn head_exists(cwd: &Path) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
         .unwrap_or(false)
 }
 

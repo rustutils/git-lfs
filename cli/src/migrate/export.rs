@@ -72,7 +72,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo, &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());
@@ -100,7 +100,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     print_pre_migrate_refs(repo.cwd(), &include_refs);
 
     let store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
     download_missing(

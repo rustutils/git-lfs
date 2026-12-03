@@ -72,11 +72,11 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         return run_to_conflict(repo, opts, stage);
     }
 
-    if !is_in_git_repo(repo.cwd()) {
+    if !repo.exists() {
         return Err(CheckoutError::NotInRepo);
     }
 
-    if is_bare_repo(repo.cwd()) {
+    if repo.is_bare() {
         return Err(CheckoutError::NotInWorkTree);
     }
 
@@ -87,15 +87,15 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     }
 
     let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
-    let repo_root = repo_root(repo.cwd())?;
+    let repo_root = crate::work_tree(repo).map_err(CheckoutError::Other)?;
     let smudge_extensions = collect_smudge_extensions(repo.config());
 
     // One entry per OID, possibly with several paths.
-    let pointers = scan_index_lfs(&repo_root)?;
+    let pointers = scan_index_lfs(repo)?;
 
     let glob_set = if opts.paths.is_empty() {
         None
@@ -336,45 +336,8 @@ fn trace_enabled() -> bool {
     }
 }
 
-fn is_bare_repo(cwd: &Path) -> bool {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output();
-    matches!(out, Ok(o) if o.status.success() && o.stdout.starts_with(b"true"))
-}
-
-fn is_in_git_repo(cwd: &Path) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--git-dir"])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
-}
-
 fn smudge_installed(config: &git_lfs_git::Config) -> bool {
     config.get("filter.lfs.smudge").is_some()
-}
-
-fn repo_root(cwd: &Path) -> Result<PathBuf, CheckoutError> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()?;
-    if !out.status.success() {
-        return Err(CheckoutError::Other(format!(
-            "git rev-parse failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        return Err(CheckoutError::Other("not in a git repository".into()));
-    }
-    Ok(PathBuf::from(s))
 }
 
 /// Turn a path argument into repo-relative glob patterns.
@@ -496,10 +459,10 @@ fn run_to_conflict(
     }
     let file_arg = &opts.paths[0];
 
-    if !is_in_git_repo(repo.cwd()) {
+    if !repo.exists() {
         return Err(CheckoutError::NotInRepo);
     }
-    if is_bare_repo(repo.cwd()) {
+    if repo.is_bare() {
         return Err(CheckoutError::NotInWorkTree);
     }
 
@@ -515,7 +478,7 @@ fn run_to_conflict(
     }
 
     // `:<stage>:<path>` takes a path from the repository root.
-    let repo_root_for_path = repo_root(repo.cwd())?;
+    let repo_root_for_path = crate::work_tree(repo).map_err(CheckoutError::Other)?;
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let ref_str = format!(":{stage}:{lookup_path}");
     let blob_oid = match resolve_index_blob(repo.cwd(), &ref_str) {
@@ -539,7 +502,7 @@ fn run_to_conflict(
     };
 
     let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }

@@ -336,7 +336,7 @@ fn build_retain_set(
     // On an unborn branch there's no tree to keep objects from, so refuse,
     // as upstream does when it can't resolve HEAD. Otherwise `--force`
     // would delete the objects of staged files.
-    if !head_exists(repo.cwd()) {
+    if !git_lfs_git::refs::head_exists(repo.cwd()) {
         return Err(PruneError::UnbornBranch(repo.cwd().to_path_buf()));
     }
     let wts = git_lfs_git::refs::worktrees(repo.cwd())?;
@@ -412,7 +412,7 @@ fn build_retain_set(
 
     // 4. The index of each worktree, even with `--force`. Skip worktrees
     // marked prunable, whose directory is gone.
-    for entry in scan_index_pointers(repo.cwd(), "HEAD")? {
+    for entry in scan_index_pointers(repo, "HEAD")? {
         keep(entry, &mut retained);
     }
     for wt in &wts {
@@ -425,7 +425,8 @@ fn build_retain_set(
         let Some(head) = wt.head.as_deref() else {
             continue;
         };
-        for entry in scan_index_pointers(&wt.dir, head)? {
+        let other = git_lfs_git::Repo::with_config(&wt.dir, repo.config().clone());
+        for entry in scan_index_pointers(&other, head)? {
             keep(entry, &mut retained);
         }
     }
@@ -474,16 +475,6 @@ fn local_branches_and_tags(cwd: &Path) -> std::io::Result<Vec<String>> {
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
         .collect())
-}
-
-fn head_exists(cwd: &Path) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// HEAD's commit SHA, or `None` if HEAD doesn't resolve.

@@ -80,11 +80,12 @@ impl BlobInfo {
     }
 }
 
-pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
-    if !is_in_git_repo(cwd) {
+pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> {
+    let cwd = repo.cwd();
+    if !repo.exists() {
         return Err(StatusError::NotInRepo);
     }
-    let Some(repo_root) = repo_root(cwd) else {
+    let Ok(repo_root) = repo.work_tree() else {
         return Err(StatusError::NotInWorkTree);
     };
     let head = current_head(cwd);
@@ -107,7 +108,7 @@ pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
     // does. A failed scan also leaves it out, where upstream fails.
     let push = if has_head && format == Format::Default {
         upstream_tracking_ref(cwd).and_then(|upstream| {
-            scan_pointers(&repo_root, &["HEAD"], &[upstream.full_ref.as_str()])
+            scan_pointers(repo_root, &["HEAD"], &[upstream.full_ref.as_str()])
                 .ok()
                 .map(|pointers| (upstream.display, pointers))
         })
@@ -118,7 +119,7 @@ pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
     match format {
         Format::Default => emit_default(
             cwd,
-            &repo_root,
+            repo_root,
             refname,
             has_head,
             &staged,
@@ -126,7 +127,7 @@ pub fn run(cwd: &Path, format: Format) -> Result<(), StatusError> {
             push.as_ref(),
         ),
         Format::Porcelain => emit_porcelain(&staged, &unstaged),
-        Format::Json => emit_json(&repo_root, &staged, &unstaged),
+        Format::Json => emit_json(repo_root, &staged, &unstaged),
     }
 }
 
@@ -341,33 +342,6 @@ fn subtract(a: &[DiffEntry], b: &[DiffEntry]) -> Vec<DiffEntry> {
         .filter(|e| !exclude.contains(&key(e)))
         .cloned()
         .collect()
-}
-
-fn is_in_git_repo(cwd: &Path) -> bool {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--git-dir"])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
-}
-
-fn repo_root(cwd: &Path) -> Option<std::path::PathBuf> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(s))
-    }
 }
 
 /// Make a repo-relative path relative to `cwd`, like upstream's

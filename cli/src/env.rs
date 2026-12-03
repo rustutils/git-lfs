@@ -35,13 +35,13 @@ pub fn run(repo: &git_lfs_git::Repo) -> Result<(), EnvError> {
     println!("{}", git_version());
     println!();
 
-    let git_dir = git_lfs_git::git_dir(repo.cwd()).ok();
-    let common_dir = git_lfs_git::git_common_dir(repo.cwd()).ok();
+    let git_dir = repo.git_dir().ok();
+    let common_dir = repo.common_dir().ok();
 
     if let Some(git_dir) = git_dir.as_ref() {
         emit_endpoints(repo);
         // The two only differ in linked worktrees.
-        let common = common_dir.as_deref().unwrap_or(git_dir);
+        let common = common_dir.unwrap_or(git_dir);
         emit_paths_in_repo(repo, git_dir, common);
     } else {
         emit_paths_outside_repo();
@@ -250,7 +250,7 @@ fn emit_paths_in_repo(repo: &git_lfs_git::Repo, git_dir: &Path, common_dir: &Pat
     // `.git`.
     println!("LocalGitStorageDir={}", common_dir.display());
     println!("LocalMediaDir={}", media_dir.display());
-    let references: Vec<String> = git_lfs_git::lfs_alternate_dirs(repo.cwd())
+    let references: Vec<String> = git_lfs_git::lfs_alternate_dirs(repo)
         .unwrap_or_default()
         .iter()
         .map(|dir| dir.display().to_string())

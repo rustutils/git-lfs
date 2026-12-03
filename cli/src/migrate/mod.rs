@@ -54,7 +54,7 @@ pub(super) struct RefSelection {
 /// A `^name` argument is an exclude. With no arguments this is the
 /// current branch, or nothing on an unborn or detached HEAD.
 pub(super) fn resolve_refs(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     sel: &RefSelection,
 ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
     if sel.everything {
@@ -63,28 +63,28 @@ pub(super) fn resolve_refs(
                 "Cannot use --everything with explicit reference arguments".into(),
             ));
         }
-        return Ok((all_local_refs(cwd)?, Vec::new()));
+        return Ok((all_local_refs(repo.cwd())?, Vec::new()));
     }
 
     if sel.branches.is_empty() {
         // An unborn HEAD still has a branch name, which rev-list would
         // reject.
-        if !head_exists(cwd) {
+        if !git_lfs_git::refs::head_exists(repo.cwd()) {
             return Ok((Vec::new(), Vec::new()));
         }
-        let Some(head) = current_branch(cwd) else {
+        let Some(head) = repo.current_branch() else {
             return Ok((Vec::new(), Vec::new()));
         };
-        return Ok((vec![head], Vec::new()));
+        return Ok((vec![head.to_owned()], Vec::new()));
     }
 
     let mut include = Vec::new();
     let mut exclude = Vec::new();
     for arg in &sel.branches {
         if let Some(rest) = arg.strip_prefix('^') {
-            exclude.push(full_ref_name(cwd, rest));
+            exclude.push(full_ref_name(repo.cwd(), rest));
         } else {
-            include.push(full_ref_name(cwd, arg));
+            include.push(full_ref_name(repo.cwd(), arg));
         }
     }
     Ok((include, exclude))
@@ -170,7 +170,7 @@ pub(super) fn exclude_remote_refs(
     exclude_refs: &mut Vec<String>,
 ) -> Result<(), MigrateError> {
     let (include_ref, exclude_ref) = ref_flags;
-    if everything || !include_ref.is_empty() || !exclude_ref.is_empty() || is_bare(repo.cwd()) {
+    if everything || !include_ref.is_empty() || !exclude_ref.is_empty() || repo.is_bare() {
         return Ok(());
     }
     if !skip_fetch {
@@ -206,15 +206,6 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
     Ok(())
 }
 
-fn is_bare(cwd: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output()
-        .is_ok_and(|out| out.stdout.trim_ascii() == b"true")
-}
-
 /// Every ref under `refs/remotes/`, or none if `git` fails.
 pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<String> {
     let out = Command::new("git")
@@ -231,30 +222,6 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect()
-}
-
-pub(super) fn head_exists(cwd: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
-pub(super) fn current_branch(cwd: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (!s.is_empty()).then_some(s)
 }
 
 /// The refs `--everything` rewrites.

@@ -90,7 +90,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo, &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());

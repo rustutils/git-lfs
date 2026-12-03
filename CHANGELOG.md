@@ -8,6 +8,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- Commands start fewer Git processes again, because the repository's
+  directories, current branch and remotes are looked up once per command. A
+  `git lfs locks` that started about 20 now starts 6.
+
 ## [0.14.0] - 2026-12-03
 
 Fixes a number of ways to lose work: `git lfs prune` deleting the objects of

@@ -240,8 +240,8 @@ fn handle_install_config_failure(e: &install::InstallError) -> Option<u8> {
 
 /// Outside a repository, print upstream's message to stdout and return
 /// exit code 128, as upstream's `requireInRepo` does.
-fn bail_if_outside_repo(cwd: &std::path::Path) -> Option<u8> {
-    if git_lfs_git::git_dir(cwd).is_err() {
+fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
+    if !repo.exists() {
         println!("Not in a Git repository.");
         return Some(128);
     }
@@ -388,6 +388,14 @@ pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
     repo
 }
 
+/// The root of the working tree, or git's reason for there being none.
+pub(crate) fn work_tree(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, String> {
+    repo.work_tree().map(Into::into).map_err(|e| match e {
+        git_lfs_git::Error::Failed(message) => format!("git rev-parse failed: {message}"),
+        e => e.to_string(),
+    })
+}
+
 fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
     let cwd = std::env::current_dir()?;
     canonicalize_path_envs(&cwd);
@@ -428,7 +436,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
             let _ = install::try_install_hooks(repo);
             let mut store = Store::new(repo.lfs_dir()?)
-                .with_references(git_lfs_git::lfs_alternate_dirs(&cwd).unwrap_or_default());
+                .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
             if let Some(v) = shared_repo_config(config) {
                 store = store.with_shared_repository(&v);
             }
@@ -505,13 +513,12 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 }
             };
             if scope.is_repo_scope()
-                && let Some(code) = bail_if_outside_repo(&cwd)
+                && let Some(code) = bail_if_outside_repo(repo)
             {
                 return Ok(code);
             }
             // The same condition `install::install` uses for hooks.
-            let hooks_active =
-                !skip_repo && (scope.is_repo_scope() || git_lfs_git::git_dir(&cwd).is_ok());
+            let hooks_active = !skip_repo && (scope.is_repo_scope() || repo.exists());
             if hooks_active && force && manual {
                 eprintln!("{}", update::FORCE_AND_MANUAL);
                 return Ok(2);
@@ -576,7 +583,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 }
             };
             if scope.is_repo_scope()
-                && let Some(code) = bail_if_outside_repo(&cwd)
+                && let Some(code) = bail_if_outside_repo(repo)
             {
                 return Ok(code);
             }
@@ -621,7 +628,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
             let _ = install::try_install_hooks(repo);
             let mut store = Store::new(repo.lfs_dir()?)
-                .with_references(git_lfs_git::lfs_alternate_dirs(&cwd).unwrap_or_default());
+                .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
             if let Some(v) = shared_repo_config(config) {
                 store = store.with_shared_repository(&v);
             }
@@ -829,13 +836,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             });
         }
         Command::StandaloneFile(StandaloneFileArgs) => {
-            if let Some(code) = bail_if_outside_repo(&cwd) {
+            if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
             standalone_file::run(repo)?;
         }
         Command::Dedup(DedupArgs { test }) => {
-            if let Some(code) = bail_if_outside_repo(&cwd) {
+            if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
             return dedup::run(repo, test);
@@ -887,7 +894,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 Err(e) => return Err(Box::new(e)),
             }
         }
-        Command::Migrate(_) if !fetch::is_in_git_repo(&cwd) => {
+        Command::Migrate(_) if !repo.exists() => {
             // Upstream fails here too, with whichever Git command it
             // runs first.
             let error = migrate::MigrateError::Usage("Not in a Git repository.".into());
@@ -1121,7 +1128,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             } else {
                 status::Format::Default
             };
-            match status::run(&cwd, format) {
+            match status::run(repo, format) {
                 Ok(()) => {}
                 Err(status::StatusError::NotInRepo) => {
                     println!("Not in a Git repository.");
@@ -1214,7 +1221,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             exclude,
             json,
         }) => {
-            if let Some(code) = bail_if_outside_repo(&cwd) {
+            if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
             // Upstream's checks and messages, in its order.
@@ -1260,7 +1267,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             program,
             marker_size,
         }) => {
-            if let Some(code) = bail_if_outside_repo(&cwd) {
+            if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
             let opts = merge_driver::MergeDriverOpts {
@@ -1283,7 +1290,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         Command::Logs(LogsArgs { sub }) => {
-            if let Some(code) = bail_if_outside_repo(&cwd) {
+            if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
             // The command line recorded in the boomtown log.
@@ -1314,7 +1321,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             // directory, or at the work tree root if `GIT_WORK_TREE`
             // points elsewhere. A bare repository fails like no
             // repository.
-            let work_tree = match track_cmd::check_repo_context(&cwd) {
+            let work_tree = match track_cmd::check_repo_context(repo) {
                 Ok(p) => p,
                 Err(code) => return Ok(code),
             };

@@ -6,8 +6,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use git_lfs_git::{git_common_dir, git_dir};
-
 /// The config file install and uninstall write to, passed to `git config`
 /// as `--global`, `--system`, `--local`, `--worktree`, or `--file`.
 #[derive(Debug, Clone)]
@@ -165,7 +163,7 @@ pub enum InstallError {
 pub fn install(repo: &git_lfs_git::Repo, opts: &InstallOptions) -> Result<(), InstallError> {
     set_filter_config(repo.cwd(), opts)?;
 
-    let in_repo = git_dir(repo.cwd()).is_ok();
+    let in_repo = repo.exists();
     let install_hooks_too = !opts.skip_repo && (opts.scope.is_repo_scope() || in_repo);
     if install_hooks_too {
         install_all_hooks(repo, opts)?;
@@ -348,13 +346,13 @@ pub fn effective_hooks_dir(repo: &git_lfs_git::Repo) -> Result<std::path::PathBu
         if hp.is_absolute() {
             return Ok(hp);
         }
-        let base = match git_lfs_git::work_tree_root(repo.cwd()) {
+        let base = match repo.work_tree() {
             Ok(root) => root,
-            Err(_) => git_dir(repo.cwd())?,
+            Err(_) => repo.git_dir()?,
         };
         return Ok(base.join(hp));
     }
-    Ok(git_common_dir(repo.cwd())?.join("hooks"))
+    Ok(repo.common_dir()?.join("hooks"))
 }
 
 /// Install the hooks that are missing or ours, leaving any other hook as
@@ -547,7 +545,7 @@ pub fn uninstall(repo: &git_lfs_git::Repo, opts: &UninstallOptions) -> Result<bo
         }
     }
 
-    let in_repo = git_dir(repo.cwd()).is_ok();
+    let in_repo = repo.exists();
     let touch_hooks =
         opts.hooks_only || (!opts.skip_repo && (opts.scope.is_repo_scope() || in_repo));
     if touch_hooks {

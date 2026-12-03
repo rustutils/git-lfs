@@ -83,7 +83,7 @@ pub fn fetch(
     // The dispatcher matches this message and exits 128, like upstream.
     // `--git-dir` also succeeds in a bare repository and when
     // `GIT_WORK_TREE` points away from the current directory.
-    if !is_in_git_repo(repo.cwd()) {
+    if !repo.exists() {
         return Err(FetchCommandError::Usage("Not in a Git repository.".into()));
     }
 
@@ -175,7 +175,7 @@ pub fn fetch(
     }
 
     let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
@@ -193,7 +193,7 @@ pub fn fetch(
         // Like upstream with Git 2.42 and later, which reads the index:
         // this respects sparse checkout and avoids walking history in a
         // partial clone.
-        git_lfs_git::scanner::scan_index_lfs(repo.cwd())?
+        git_lfs_git::scanner::scan_index_lfs(repo)?
     } else if opts.all {
         scan_pointers(repo.cwd(), &ref_strs, &[])?
     } else {
@@ -711,15 +711,6 @@ pub(crate) fn print_starting_progress(config: &git_lfs_git::Config, verb: &str, 
     if forced {
         eprintln!("{verb} LFS objects:   0% (0/{total}), 0 B");
     }
-}
-
-pub(crate) fn is_in_git_repo(cwd: &Path) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--git-dir"])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
 }
 
 fn is_remote_or_url(config: &git_lfs_git::Config, name: &str) -> bool {

@@ -12,7 +12,6 @@
 use std::path::Path;
 
 use git_lfs_git::config::{self, ConfigScope};
-use git_lfs_git::git_dir;
 
 use crate::install;
 
@@ -39,7 +38,7 @@ pub enum UpdateError {
 /// Outside a repository it returns [`UpdateError::NotInRepo`], which the
 /// caller prints and turns into exit code 128, as upstream does.
 pub fn run(repo: &git_lfs_git::Repo, force: bool, manual: bool) -> Result<u8, UpdateError> {
-    git_dir(repo.cwd()).map_err(|_| UpdateError::NotInRepo)?;
+    repo.git_dir().map_err(|_| UpdateError::NotInRepo)?;
     migrate_access(repo.cwd());
     if force && manual {
         eprintln!("{FORCE_AND_MANUAL}");
@@ -130,9 +129,9 @@ fn display_hooks_dir(cwd: &Path, git_dir: &Path, hooks_dir: &Path) -> String {
 
 /// Print what to add to each hook to install it by hand.
 pub fn print_manual(repo: &git_lfs_git::Repo) -> Result<(), UpdateError> {
-    let git_dir = git_dir(repo.cwd()).map_err(|_| UpdateError::NotInRepo)?;
+    let git_dir = repo.git_dir().map_err(|_| UpdateError::NotInRepo)?;
     let hooks_dir = install::effective_hooks_dir(repo)?;
-    let display_dir = display_hooks_dir(repo.cwd(), &git_dir, &hooks_dir);
+    let display_dir = display_hooks_dir(repo.cwd(), git_dir, &hooks_dir);
     let mut first = true;
     for hook in HOOKS {
         if !first {

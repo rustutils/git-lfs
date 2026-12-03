@@ -85,7 +85,7 @@ fn checkout(
         return Ok(());
     }
 
-    if is_bare_repo(repo.cwd()) {
+    if repo.is_bare() {
         return Ok(());
     }
 
@@ -95,15 +95,15 @@ fn checkout(
     let exclude_set = fetch::build_pattern_set(repo.config(), exclude, "lfs.fetchexclude")?;
 
     let mut store = Store::new(repo.lfs_dir()?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo).unwrap_or_default());
     if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
-    let repo_root = repo_root(repo.cwd())?;
+    let repo_root = crate::work_tree(repo).map_err(PullCommandError::LsFiles)?;
     let smudge_extensions = collect_smudge_extensions(repo.config());
     // The index rather than HEAD's tree, so files outside a sparse
     // checkout are left alone.
-    let pointers = scan_index_lfs(&repo_root)?;
+    let pointers = scan_index_lfs(repo)?;
     let mut rewritten_paths: Vec<String> = Vec::new();
     for p in &pointers {
         // An empty file is its own pointer. Rewriting it would change
@@ -239,22 +239,6 @@ fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static
     Ok(())
 }
 
-fn repo_root(cwd: &Path) -> Result<std::path::PathBuf, PullCommandError> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()?;
-    if !out.status.success() {
-        return Err(PullCommandError::LsFiles(format!(
-            "git rev-parse failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    Ok(std::path::PathBuf::from(s))
-}
-
 fn refresh_index(cwd: &Path, paths: &[String]) -> Result<(), PullCommandError> {
     let mut child = Command::new("git")
         .arg("-C")
@@ -274,15 +258,6 @@ fn refresh_index(cwd: &Path, paths: &[String]) -> Result<(), PullCommandError> {
     // which isn't an error here.
     let _ = child.wait()?;
     Ok(())
-}
-
-fn is_bare_repo(cwd: &Path) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output();
-    matches!(out, Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"true")
 }
 
 fn smudge_filter_installed(config: &git_lfs_git::Config) -> bool {
