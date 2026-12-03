@@ -14,7 +14,24 @@ use git_lfs_git::config::{self, ConfigScope};
 use crate::env::go_quote;
 use crate::install;
 use crate::lockable::{self, HeldLocks};
-use crate::track::{self, LockableMode, TrackOptions, TrackResult, unescape_attr_pattern};
+use crate::track::{
+    self, LockableMode, TrackError, TrackOptions, TrackResult, unescape_attr_pattern,
+};
+
+/// Why `git lfs track` failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TrackCommandError {
+    #[error("--lockable and --not-lockable are mutually exclusive")]
+    LockableConflict,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Git(#[from] git_lfs_git::Error),
+    #[error(transparent)]
+    Track(#[from] TrackError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
 
 pub struct Args<'a> {
     pub repo: &'a git_lfs_git::Repo,
@@ -32,9 +49,9 @@ pub struct Args<'a> {
     pub no_modify_attrs: bool,
 }
 
-pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
+pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     if args.lockable && args.not_lockable {
-        return Err("--lockable and --not-lockable are mutually exclusive".into());
+        return Err(TrackCommandError::LockableConflict);
     }
 
     // `.gitattributes` in the current directory is the one edited, or the
@@ -248,11 +265,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
 }
 
 /// List the tracked and excluded patterns, for `track` with no patterns.
-fn list(
-    repo: &git_lfs_git::Repo,
-    json: bool,
-    no_excluded: bool,
-) -> Result<u8, Box<dyn std::error::Error>> {
+fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, TrackCommandError> {
     let listing = git_lfs_git::attr::list_lfs_patterns(repo.cwd(), repo.config())?;
     if json {
         // t-track.sh compares this with upstream's output, so the key
@@ -284,7 +297,7 @@ fn list(
         let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
         let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
         doc.serialize(&mut ser)?;
-        println!("{}", String::from_utf8(buf)?);
+        println!("{}", String::from_utf8_lossy(&buf));
         return Ok(0);
     }
 

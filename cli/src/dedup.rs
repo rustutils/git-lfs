@@ -7,11 +7,23 @@ use std::path::Path;
 
 use git_lfs_store::Store;
 
+use crate::migrate::MigrateError;
+
+/// Why `git lfs dedup` couldn't run.
+#[derive(Debug, thiserror::Error)]
+pub enum DedupError {
+    #[error(transparent)]
+    Git(#[from] git_lfs_git::Error),
+    /// The working tree couldn't be checked for changes.
+    #[error(transparent)]
+    Status(#[from] MigrateError),
+}
+
 /// Run `git lfs dedup`, or with `test`, only check for support.
 ///
 /// Messages and their order of checks follow upstream, whose shell tests
 /// match them. Refusals exit 2.
-pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
+pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, DedupError> {
     let lfs_dir = repo.lfs_dir()?;
     let store = crate::open_store(repo)?;
 

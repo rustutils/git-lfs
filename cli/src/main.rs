@@ -660,7 +660,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 no_excluded,
                 filename,
                 no_modify_attrs,
-            });
+            })
+            .map_err(Into::into);
         }
         Command::StandaloneFile(StandaloneFileArgs) => {
             if let Some(code) = bail_if_outside_repo(repo) {
@@ -672,7 +673,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
-            return dedup::run(repo, test);
+            return dedup::run(repo, test).map_err(Into::into);
         }
         Command::Completion(CompletionArgs { shell }) => {
             return Ok(completion::run(shell.as_deref()));
