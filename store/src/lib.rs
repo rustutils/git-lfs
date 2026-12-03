@@ -108,20 +108,26 @@ impl ModePolicy {
     }
 }
 
-/// Read the process umask.
+/// The process umask, read once.
 ///
-/// POSIX can only read the umask by setting it, so this sets it and then
-/// restores the old value.
+/// POSIX can only read the umask by setting it, so the first call sets it
+/// and then restores the old value. Later calls return what that found,
+/// so the umask isn't touched again while other threads create files. A
+/// program that changes its umask after opening a store doesn't change
+/// the store's.
 #[cfg(unix)]
 fn process_umask() -> u32 {
-    // SAFETY: `umask` is always safe to call. The umask is briefly 0o022,
-    // which only matters to a thread creating a file at that moment. Stores
-    // are created before any worker threads start.
-    unsafe {
-        let prev = libc::umask(0o022);
-        libc::umask(prev);
-        (prev as u32) & 0o777
-    }
+    static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *UMASK.get_or_init(|| {
+        // SAFETY: `umask` is always safe to call. The umask is briefly
+        // 0o022, which only matters to a thread creating a file at that
+        // moment.
+        unsafe {
+            let prev = libc::umask(0o022);
+            libc::umask(prev);
+            (prev as u32) & 0o777
+        }
+    })
 }
 
 #[cfg(not(unix))]
