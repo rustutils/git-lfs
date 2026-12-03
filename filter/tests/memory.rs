@@ -152,7 +152,6 @@ fn run(command: &str) -> (Output, usize) {
         false,
         false,
         &[],
-        &[],
         &|_| true,
     )
     .unwrap();

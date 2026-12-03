@@ -714,7 +714,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 strict,
                 no_strict,
                 no_extensions,
-                extensions: filter_cmd::collect_clean_extensions(config),
+                extensions: git_lfs_filter::ExtensionCommands::from_config(config),
             };
             let code = pointer_cmd::run(&opts)?;
             return Ok(code as u8);

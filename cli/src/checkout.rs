@@ -22,7 +22,6 @@ use globset::{Glob, GlobSetBuilder};
 
 use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
 use crate::fetcher::LfsFetcher;
-use crate::filter_cmd::collect_smudge_extensions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
@@ -86,7 +85,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
 
     let store = crate::open_store_with_alternates(repo)?;
     let repo_root = crate::work_tree(repo).map_err(CheckoutError::Other)?;
-    let smudge_extensions = collect_smudge_extensions(repo.config());
+    let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
 
     // One entry per OID, possibly with several paths.
     let pointers = scan_index_lfs(repo)?;
@@ -375,7 +374,7 @@ fn run_to_conflict(
     let mut out = std::fs::File::create(&to_path)?;
     // Extensions run from the repository root and get the repo-relative
     // path as `%f`, wherever checkout was run from.
-    let smudge_extensions = collect_smudge_extensions(repo.config());
+    let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
     smudge_object_to(
         &store,
         &pointer,

@@ -11,27 +11,9 @@ use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::FetchError;
-use crate::detect_pointer;
+use crate::{ExtensionCommands, detect_pointer};
 
 const COPY_BUFFER: usize = 64 * 1024;
-
-/// The smudge side of one pointer extension.
-///
-/// It's matched to a pointer's `ext-N-<name>` line by name.
-#[derive(Debug, Clone)]
-pub struct SmudgeExtension {
-    /// Extension name, as configured under `lfs.extension.<name>`.
-    pub name: String,
-    /// Position in the chain, from 0 to 9.
-    ///
-    /// Smudge doesn't read it. The order comes from the pointer.
-    pub priority: u8,
-    /// Command from `lfs.extension.<name>.smudge`.
-    ///
-    /// It's split on whitespace into a program and arguments, with no shell
-    /// involved. `%f` is replaced with the working-tree path.
-    pub command: String,
-}
 
 /// Result of running the [`smudge`] filter on a piece of input.
 #[derive(Debug)]
@@ -124,7 +106,7 @@ pub fn smudge<R: Read, W: Write>(
     input: &mut R,
     output: &mut W,
     path: &str,
-    extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
 ) -> Result<SmudgeOutcome, SmudgeError> {
     let (head, maybe_pointer) = detect_pointer(input)?;
 
@@ -159,7 +141,7 @@ pub fn smudge_with_fetch<R, W, F>(
     input: &mut R,
     output: &mut W,
     path: &str,
-    extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
     fetch: F,
 ) -> Result<SmudgeOutcome, SmudgeError>
 where
@@ -183,7 +165,7 @@ fn smudge_or_fetch<R, W, F>(
     input: &mut R,
     output: &mut W,
     path: &str,
-    extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
     mut fetch: F,
 ) -> Result<SmudgeOutcome, SmudgeError>
 where
@@ -221,7 +203,7 @@ pub fn smudge_object_to<W: Write>(
     pointer: &Pointer,
     output: &mut W,
     path: &str,
-    extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
     spawn_cwd: Option<&Path>,
 ) -> Result<(), SmudgeError> {
     if pointer.extensions.is_empty() {
@@ -237,24 +219,20 @@ fn apply_smudge_chain<W: Write>(
     pointer: &Pointer,
     output: &mut W,
     path: &str,
-    extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
     spawn_cwd: Option<&Path>,
 ) -> Result<(), SmudgeError> {
     // `pointer.extensions` is sorted by priority. Clean ran them in that
     // order, so smudge runs them in reverse.
-    let mut chain: Vec<(&SmudgeExtension, Oid)> = Vec::with_capacity(pointer.extensions.len());
+    // An extension without a smudge command counts as not configured.
+    let mut chain: Vec<(&ExtensionCommands, Oid)> = Vec::with_capacity(pointer.extensions.len());
     for ptr_ext in &pointer.extensions {
         let registered = extensions
             .iter()
-            .find(|e| e.name == ptr_ext.name)
+            .find(|e| e.name == ptr_ext.name && !e.smudge.trim().is_empty())
             .ok_or_else(|| SmudgeError::ExtensionNotConfigured {
                 name: ptr_ext.name.clone(),
             })?;
-        if registered.command.trim().is_empty() {
-            return Err(SmudgeError::ExtensionMissingCommand {
-                name: registered.name.clone(),
-            });
-        }
         chain.push((registered, ptr_ext.oid));
     }
     chain.reverse();
@@ -276,7 +254,7 @@ fn apply_smudge_chain<W: Write>(
     }
 
     for (ext, expected_out_oid) in &chain {
-        let (prog, args) = crate::extension_command(&ext.command, path).ok_or_else(|| {
+        let (prog, args) = crate::extension_command(&ext.smudge, path).ok_or_else(|| {
             SmudgeError::ExtensionMissingCommand {
                 name: ext.name.clone(),
             }
@@ -573,15 +551,17 @@ mod tests {
     #[test]
     fn single_extension_round_trips() {
         let (_t, store) = fixture();
-        let clean_exts = vec![crate::CleanExtension {
+        let clean_exts = vec![ExtensionCommands {
             name: "upper".into(),
             priority: 0,
-            command: "tr a-z A-Z".into(),
+            clean: "tr a-z A-Z".into(),
+            smudge: String::new(),
         }];
-        let smudge_exts = vec![SmudgeExtension {
+        let smudge_exts = vec![ExtensionCommands {
             name: "upper".into(),
             priority: 0,
-            command: "tr A-Z a-z".into(),
+            clean: String::new(),
+            smudge: "tr A-Z a-z".into(),
         }];
 
         // Clean "abc" → store "ABC", pointer with ext-0-upper.
@@ -612,19 +592,21 @@ mod tests {
     #[test]
     fn extension_output_is_checked_before_it_is_written() {
         let (_t, store) = fixture();
-        let clean_exts = vec![crate::CleanExtension {
+        let clean_exts = vec![ExtensionCommands {
             name: "upper".into(),
             priority: 0,
-            command: "tr a-z A-Z".into(),
+            clean: "tr a-z A-Z".into(),
+            smudge: String::new(),
         }];
         let mut pointer_buf = Vec::new();
         crate::clean(&store, &mut &b"abc"[..], &mut pointer_buf, "x", &clean_exts).unwrap();
 
         // Doesn't undo the clean extension, so its output won't match.
-        let wrong = vec![SmudgeExtension {
+        let wrong = vec![ExtensionCommands {
             name: "upper".into(),
             priority: 0,
-            command: "tr A-Z b-z".into(),
+            clean: String::new(),
+            smudge: "tr A-Z b-z".into(),
         }];
         let mut out = Vec::new();
         let err = smudge(&store, &mut pointer_buf.as_slice(), &mut out, "x", &wrong).unwrap_err();

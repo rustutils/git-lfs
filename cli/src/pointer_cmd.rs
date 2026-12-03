@@ -12,7 +12,7 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
-use git_lfs_filter::{CleanError, CleanExtension, build_pointer_with_extensions};
+use git_lfs_filter::{CleanError, ExtensionCommands, build_pointer_with_extensions};
 use git_lfs_pointer::{Oid, Pointer};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
@@ -37,8 +37,8 @@ pub struct Options {
     pub no_strict: bool,
     /// `--no-extensions`: build the `--file` pointer without extensions.
     pub no_extensions: bool,
-    /// The configured clean extensions. Empty outside a repository.
-    pub extensions: Vec<CleanExtension>,
+    /// The configured extensions. Empty outside a repository.
+    pub extensions: Vec<ExtensionCommands>,
 }
 
 /// Run the command and return the exit code.
@@ -59,7 +59,9 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
 
     let stderr = std::io::stderr();
 
-    let use_extensions = !opts.no_extensions && !opts.extensions.is_empty();
+    // Only extensions with a clean command change the pointer.
+    let use_extensions =
+        !opts.no_extensions && opts.extensions.iter().any(|e| !e.clean.trim().is_empty());
 
     if let Some(path) = &opts.file {
         something = true;

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use git_lfs_filter::{SmudgeError, SmudgeExtension, smudge_object_to};
+use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_object_to};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
@@ -52,7 +52,7 @@ pub fn checkout_entry(
     repo_root: &Path,
     rel: &Path,
     pointer: &Pointer,
-    smudge_extensions: &[SmudgeExtension],
+    smudge_extensions: &[ExtensionCommands],
     not_local: NotLocal,
 ) -> Result<Outcome, SmudgeError> {
     // An empty file is its own pointer. Rewriting it would change its

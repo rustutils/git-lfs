@@ -9,7 +9,7 @@ use git_lfs_store::{Store, StoreError};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::detect_pointer;
+use crate::{ExtensionCommands, detect_pointer};
 
 const COPY_BUFFER: usize = 64 * 1024;
 
@@ -40,22 +40,6 @@ impl CleanOutcome {
     pub fn was_passthrough(&self) -> bool {
         matches!(self, Self::Passthrough(_))
     }
-}
-
-/// The clean side of one pointer extension.
-#[derive(Debug, Clone)]
-pub struct CleanExtension {
-    /// Extension name, as configured under `lfs.extension.<name>`.
-    pub name: String,
-    /// Position in the chain, from 0 to 9.
-    ///
-    /// It's written into the pointer as the `N` in `ext-N-<name>`.
-    pub priority: u8,
-    /// Command from `lfs.extension.<name>.clean`.
-    ///
-    /// It's split on whitespace into a program and arguments, with no shell
-    /// involved. `%f` is replaced with the working-tree path.
-    pub command: String,
 }
 
 /// Things that can go wrong while running [`clean`].
@@ -98,9 +82,9 @@ pub fn clean<R: Read, W: Write>(
     input: &mut R,
     output: &mut W,
     path: &str,
-    extensions: &[CleanExtension],
+    extensions: &[ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
-    let outcome = clean_content(store, input, output, path, extensions)?;
+    let outcome = clean_content(store, input, output, path, &with_clean(extensions))?;
     if let CleanOutcome::Stored(pointer) = &outcome {
         crate::progress::log_file("clean", path, pointer.size);
     }
@@ -112,7 +96,7 @@ fn clean_content<R: Read, W: Write>(
     input: &mut R,
     output: &mut W,
     path: &str,
-    extensions: &[CleanExtension],
+    extensions: &[&ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
     let (head, maybe_pointer) = detect_pointer(input)?;
 
@@ -127,14 +111,6 @@ fn clean_content<R: Read, W: Write>(
         let pointer = Pointer::new(oid, size);
         output.write_all(pointer.encode().as_bytes())?;
         return Ok(CleanOutcome::Stored(pointer));
-    }
-
-    for ext in extensions {
-        if ext.command.trim().is_empty() {
-            return Err(CleanError::ExtensionMissingCommand {
-                name: ext.name.clone(),
-            });
-        }
     }
 
     let mut combined = head.as_slice().chain(input);
@@ -162,9 +138,10 @@ fn clean_content<R: Read, W: Write>(
 pub fn build_pointer_with_extensions<R: Read>(
     input: &mut R,
     path: &str,
-    extensions: &[CleanExtension],
+    extensions: &[ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Pointer, CleanError> {
+    let extensions = with_clean(extensions);
     if extensions.is_empty() {
         let mut hasher = Sha256::new();
         let mut buf = vec![0u8; COPY_BUFFER];
@@ -181,19 +158,11 @@ pub fn build_pointer_with_extensions<R: Read>(
         return Ok(Pointer::new(Oid::from_bytes(bytes), size));
     }
 
-    for ext in extensions {
-        if ext.command.trim().is_empty() {
-            return Err(CleanError::ExtensionMissingCommand {
-                name: ext.name.clone(),
-            });
-        }
-    }
-
-    let chain = run_chain(input, path, extensions, tmp_dir)?;
+    let chain = run_chain(input, path, &extensions, tmp_dir)?;
     Ok(Pointer {
         oid: chain.oid,
         size: chain.size,
-        extensions: build_pointer_extensions(extensions, &chain.input_oids),
+        extensions: build_pointer_extensions(&extensions, &chain.input_oids),
         canonical: true,
     })
 }
@@ -215,7 +184,7 @@ struct Chain {
 fn run_chain<R: Read>(
     input: &mut R,
     path: &str,
-    extensions: &[CleanExtension],
+    extensions: &[&ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Chain, CleanError> {
     std::fs::create_dir_all(tmp_dir)?;
@@ -225,7 +194,7 @@ fn run_chain<R: Read>(
 
     for ext in extensions {
         input_oids.push(oid);
-        let (prog, args) = crate::extension_command(&ext.command, path).ok_or_else(|| {
+        let (prog, args) = crate::extension_command(&ext.clean, path).ok_or_else(|| {
             CleanError::ExtensionMissingCommand {
                 name: ext.name.clone(),
             }
@@ -262,7 +231,18 @@ fn run_chain<R: Read>(
     })
 }
 
-fn build_pointer_extensions(extensions: &[CleanExtension], input_oids: &[Oid]) -> Vec<Extension> {
+/// The extensions with a clean command, which clean runs.
+fn with_clean(extensions: &[ExtensionCommands]) -> Vec<&ExtensionCommands> {
+    extensions
+        .iter()
+        .filter(|e| !e.clean.trim().is_empty())
+        .collect()
+}
+
+fn build_pointer_extensions(
+    extensions: &[&ExtensionCommands],
+    input_oids: &[Oid],
+) -> Vec<Extension> {
     extensions
         .iter()
         .enumerate()
@@ -442,10 +422,11 @@ mod tests {
     #[test]
     fn single_extension_records_input_oid() {
         let (_t, store) = fixture();
-        let exts = vec![CleanExtension {
+        let exts = vec![ExtensionCommands {
             name: "upper".into(),
             priority: 0,
-            command: "tr a-z A-Z".into(),
+            clean: "tr a-z A-Z".into(),
+            smudge: String::new(),
         }];
 
         let mut out = Vec::new();
@@ -485,11 +466,12 @@ mod tests {
         let (_t, store) = fixture();
         let oid_hex = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
         let pointer_text = format!("version {VERSION_LATEST}\noid sha256:{oid_hex}\nsize 12345\n");
-        let exts = vec![CleanExtension {
+        let exts = vec![ExtensionCommands {
             name: "fail".into(),
             priority: 0,
             // /bin/false would be invoked if we got past the passthrough check.
-            command: "false".into(),
+            clean: "false".into(),
+            smudge: String::new(),
         }];
         let mut out = Vec::new();
         let outcome = clean(&store, &mut pointer_text.as_bytes(), &mut out, "x", &exts).unwrap();
@@ -503,10 +485,11 @@ mod tests {
         // Prints its input, then fails.
         let script = tmp.path().join("ext.sh");
         std::fs::write(&script, "cat\nexit 3\n").unwrap();
-        let exts = vec![CleanExtension {
+        let exts = vec![ExtensionCommands {
             name: "fail".into(),
             priority: 0,
-            command: format!("sh {}", script.display()),
+            clean: format!("sh {}", script.display()),
+            smudge: String::new(),
         }];
         let mut out = Vec::new();
         let err = clean(&store, &mut &b"hello"[..], &mut out, "x", &exts).unwrap_err();
@@ -521,10 +504,11 @@ mod tests {
     #[test]
     fn extension_failure_is_propagated() {
         let (_t, store) = fixture();
-        let exts = vec![CleanExtension {
+        let exts = vec![ExtensionCommands {
             name: "fail".into(),
             priority: 0,
-            command: "false".into(),
+            clean: "false".into(),
+            smudge: String::new(),
         }];
         let mut out = Vec::new();
         let err = clean(&store, &mut &b"hello"[..], &mut out, "x", &exts).unwrap_err();

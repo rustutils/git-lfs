@@ -22,12 +22,9 @@
 //! `lfs.fetchexclude`). Skipped and filtered-out paths get the pointer back
 //! unchanged.
 //!
-//! Pointer extensions pipe content through external programs. Clean runs each
-//! [`CleanExtension`] in the order given (lowest priority first) and records
-//! each stage's input OID in the pointer. Smudge runs the matching
-//! [`SmudgeExtension`]s in reverse and checks each stage's output against
-//! the recorded OID. [`build_pointer_with_extensions`] computes the pointer
-//! without storing anything.
+//! Pointer extensions pipe content through external programs, as
+//! [`ExtensionCommands`] describes. [`build_pointer_with_extensions`]
+//! computes the pointer without storing anything.
 //!
 //! [filter-process]: https://git-scm.com/docs/gitattributes#_long_running_filter_process
 //! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
@@ -49,16 +46,16 @@ pub(crate) fn extension_command(command: &str, path: &str) -> Option<(String, Ve
 }
 
 mod clean;
+mod extension;
 mod filter_process;
 pub mod progress;
 mod smudge;
 mod spool;
 
-pub use clean::{CleanError, CleanExtension, CleanOutcome, build_pointer_with_extensions, clean};
+pub use clean::{CleanError, CleanOutcome, build_pointer_with_extensions, clean};
+pub use extension::ExtensionCommands;
 pub use filter_process::{FilterProcessError, SmudgeRequest, filter_process};
-pub use smudge::{
-    SmudgeError, SmudgeExtension, SmudgeOutcome, smudge, smudge_object_to, smudge_with_fetch,
-};
+pub use smudge::{SmudgeError, SmudgeOutcome, smudge, smudge_object_to, smudge_with_fetch};
 pub use spool::{Spooled, spool};
 
 /// Error returned by the fetch closure passed to [`smudge_with_fetch`] or

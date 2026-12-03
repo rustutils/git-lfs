@@ -15,7 +15,6 @@ use git_lfs_pointer::Pointer;
 
 use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
 use crate::fetch::{self, FetchCommandError};
-use crate::filter_cmd::collect_smudge_extensions;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PullCommandError {
@@ -94,7 +93,7 @@ fn checkout(
 
     let store = crate::open_store_with_alternates(repo)?;
     let repo_root = crate::work_tree(repo).map_err(PullCommandError::LsFiles)?;
-    let smudge_extensions = collect_smudge_extensions(repo.config());
+    let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
     // The index rather than HEAD's tree, so files outside a sparse
     // checkout are left alone.
     let pointers = scan_index_lfs(repo)?;

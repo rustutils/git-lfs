@@ -4,7 +4,7 @@
 use std::io::{self, BufWriter, Read, Write};
 use std::path::Path;
 
-use git_lfs_filter::{CleanExtension, SmudgeError, SmudgeExtension, smudge_with_fetch};
+use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_with_fetch};
 
 use crate::smudge_fetcher::SmudgeFetcher;
 use crate::{env, fetch, install};
@@ -22,7 +22,7 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
     let stdin = io::stdin().lock();
     let mut input: Box<dyn Read> = Box::new(stdin);
     let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
-    let extensions = collect_clean_extensions(repo.config());
+    let extensions = ExtensionCommands::from_config(repo.config());
     let path_str = path
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
@@ -47,7 +47,7 @@ pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outc
         io::copy(&mut input, &mut output)?;
     } else {
         let mut fetcher = SmudgeFetcher::new(repo, &store);
-        let smudge_extensions = collect_smudge_extensions(repo.config());
+        let smudge_extensions = ExtensionCommands::from_config(repo.config());
         let path_str = path
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -105,8 +105,7 @@ pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
     let mut fetcher = SmudgeFetcher::new(repo, &store);
     let stdin = io::stdin().lock();
     let stdout = io::stdout().lock();
-    let clean_extensions = collect_clean_extensions(repo.config());
-    let smudge_extensions = collect_smudge_extensions(repo.config());
+    let extensions = ExtensionCommands::from_config(repo.config());
     // Paths that `lfs.fetchinclude` or `lfs.fetchexclude`
     // filters out are smudged to the pointer, as upstream does.
     let include_set = fetch::build_pattern_set(repo.config(), &[], "lfs.fetchinclude")?;
@@ -122,8 +121,7 @@ pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
         |p, request| fetcher.fetch(p, request.treeish),
         skip || skip_smudge_env(),
         env::skip_download_errors(repo.config()),
-        &clean_extensions,
-        &smudge_extensions,
+        &extensions,
         &path_filter,
     )?;
     fetcher.persist_access_mode();
@@ -163,46 +161,4 @@ fn stdin_is_char_device() -> bool {
 /// pointers instead of content.
 fn skip_smudge_env() -> bool {
     git_lfs_git::config::env_bool("GIT_LFS_SKIP_SMUDGE", false)
-}
-
-/// The configured pointer extensions that have a clean command.
-///
-/// Extensions with a priority outside 0 to 9 are skipped, since a pointer
-/// can't record them.
-pub fn collect_clean_extensions(config: &git_lfs_git::Config) -> Vec<CleanExtension> {
-    git_lfs_git::extension::list_extensions(config)
-        .into_iter()
-        .filter_map(|ext| {
-            if ext.clean.trim().is_empty() {
-                return None;
-            }
-            let priority = u8::try_from(ext.priority).ok().filter(|&p| p <= 9)?;
-            Some(CleanExtension {
-                name: ext.name,
-                priority,
-                command: ext.clean,
-            })
-        })
-        .collect()
-}
-
-/// The configured pointer extensions that have a smudge command.
-///
-/// Extensions with a priority outside 0 to 9 are skipped, as in
-/// [`collect_clean_extensions`].
-pub fn collect_smudge_extensions(config: &git_lfs_git::Config) -> Vec<SmudgeExtension> {
-    git_lfs_git::extension::list_extensions(config)
-        .into_iter()
-        .filter_map(|ext| {
-            if ext.smudge.trim().is_empty() {
-                return None;
-            }
-            let priority = u8::try_from(ext.priority).ok().filter(|&p| p <= 9)?;
-            Some(SmudgeExtension {
-                name: ext.name,
-                priority,
-                command: ext.smudge,
-            })
-        })
-        .collect()
 }

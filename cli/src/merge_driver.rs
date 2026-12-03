@@ -16,7 +16,7 @@ use std::io::{self, BufWriter};
 use std::path::Path;
 use std::process::Command;
 
-use git_lfs_filter::{FetchError, SmudgeError, SmudgeExtension, clean, smudge_with_fetch};
+use git_lfs_filter::{ExtensionCommands, FetchError, SmudgeError, clean, smudge_with_fetch};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 use tempfile::NamedTempFile;
@@ -58,24 +58,16 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, M
         };
 
     let store = crate::open_store_with_alternates(repo)?;
-    let smudge_extensions = crate::filter_cmd::collect_smudge_extensions(repo.config());
-    let clean_extensions = crate::filter_cmd::collect_clean_extensions(repo.config());
+    let extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
     let fetcher = LfsFetcher::from_repo(repo, &store)?;
 
     let tmp_dir = store.tmp_dir();
     fs::create_dir_all(&tmp_dir)?;
 
     // The temporary files are deleted when these guards drop.
-    let a_tmp = resolve_input(&tmp_dir, "A", current, &store, &fetcher, &smudge_extensions)?;
-    let o_tmp = resolve_input(
-        &tmp_dir,
-        "O",
-        ancestor,
-        &store,
-        &fetcher,
-        &smudge_extensions,
-    )?;
-    let b_tmp = resolve_input(&tmp_dir, "B", other, &store, &fetcher, &smudge_extensions)?;
+    let a_tmp = resolve_input(&tmp_dir, "A", current, &store, &fetcher, &extensions)?;
+    let o_tmp = resolve_input(&tmp_dir, "O", ancestor, &store, &fetcher, &extensions)?;
+    let b_tmp = resolve_input(&tmp_dir, "B", other, &store, &fetcher, &extensions)?;
     let d_tmp = NamedTempFile::new_in(&tmp_dir)?;
 
     let mut specifiers: HashMap<char, String> = HashMap::new();
@@ -98,13 +90,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, M
     let mut output_writer = BufWriter::new(out_file);
     // Extensions get the `--current` path as `%f`, since that's the file
     // Git writes the result to.
-    clean(
-        &store,
-        &mut input,
-        &mut output_writer,
-        current,
-        &clean_extensions,
-    )?;
+    clean(&store, &mut input, &mut output_writer, current, &extensions)?;
     use std::io::Write;
     output_writer.flush()?;
 
@@ -119,7 +105,7 @@ fn resolve_input(
     path: &str,
     store: &Store,
     fetcher: &LfsFetcher,
-    smudge_extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
 ) -> Result<NamedTempFile, MergeDriverError> {
     let tmp = tempfile::Builder::new()
         .prefix(&format!("merge-driver-{tag}-"))
@@ -133,7 +119,7 @@ fn resolve_input(
         &mut src,
         &mut dst,
         path,
-        smudge_extensions,
+        extensions,
         |p: &Pointer| fetcher.fetch(p),
     );
     match res {

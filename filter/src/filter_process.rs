@@ -11,8 +11,7 @@ use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 use crate::{
-    CleanExtension, FetchError, SmudgeExtension, SmudgeOutcome, Spooled, clean, smudge_with_fetch,
-    spool,
+    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, smudge_with_fetch, spool,
 };
 
 /// Things that can go wrong while running [`filter_process`].
@@ -80,8 +79,7 @@ pub fn filter_process<R, W, F>(
     mut fetch: F,
     skip_smudge: bool,
     skip_download_errors: bool,
-    clean_extensions: &[CleanExtension],
-    smudge_extensions: &[SmudgeExtension],
+    extensions: &[ExtensionCommands],
     smudge_path_filter: &dyn Fn(&str) -> bool,
 ) -> Result<(), FilterProcessError>
 where
@@ -120,7 +118,7 @@ where
 
         match command.as_str() {
             "clean" => {
-                process_clean(store, &mut writer, &mut payload, pathname, clean_extensions)?;
+                process_clean(store, &mut writer, &mut payload, pathname, extensions)?;
             }
             "smudge" => {
                 let mut content = spool(&mut payload, &store.tmp_dir())?;
@@ -135,7 +133,7 @@ where
                     &mut writer,
                     &mut content,
                     &request,
-                    smudge_extensions,
+                    extensions,
                     &mut fetch,
                     skip_download_errors,
                 )?;
@@ -342,7 +340,7 @@ fn process_clean<R: Read, W: Write>(
     writer: &mut pktline::Writer<W>,
     payload: &mut Payload<'_, R>,
     pathname: &str,
-    extensions: &[CleanExtension],
+    extensions: &[ExtensionCommands],
 ) -> Result<(), FilterProcessError> {
     let mut pointer = Vec::new();
     let cleaned = clean(store, payload, &mut pointer, pathname, extensions);
@@ -376,7 +374,7 @@ fn process_smudge<W, F>(
     writer: &mut pktline::Writer<W>,
     payload: &mut Spooled,
     request: &SmudgeRequest,
-    smudge_extensions: &[SmudgeExtension],
+    smudge_extensions: &[ExtensionCommands],
     fetch: &mut F,
     skip_download_errors: bool,
 ) -> Result<Option<SmudgeOutcome>, FilterProcessError>
@@ -547,7 +545,6 @@ mod tests {
             false,
             skip_download_errors,
             &[],
-            &[],
             &|_| true,
         )
         .unwrap();
@@ -709,7 +706,6 @@ mod tests {
             false,
             false,
             &[],
-            &[],
             &|_| true,
         )
         .unwrap();
@@ -794,12 +790,16 @@ mod tests {
         for _ in 0..2 {
             input.extend(clean_request(&[&packet, &packet, &packet]).build());
         }
-        // An extension without a command fails once the content turns out
-        // not to be a pointer, after its first kilobyte.
-        let extension = CleanExtension {
-            name: "broken".into(),
+        // The extension's temporary files can't be made, which fails once
+        // the content turns out not to be a pointer, after its first
+        // kilobyte.
+        std::fs::create_dir_all(store.root()).unwrap();
+        std::fs::write(store.tmp_dir(), "").unwrap();
+        let extension = ExtensionCommands {
+            name: "upper".into(),
             priority: 0,
-            command: String::new(),
+            clean: "tr a-z A-Z".into(),
+            smudge: String::new(),
         };
 
         let mut output = Vec::new();
@@ -811,7 +811,6 @@ mod tests {
             false,
             false,
             &[extension],
-            &[],
             &|_| true,
         )
         .unwrap();
@@ -844,7 +843,6 @@ mod tests {
                 no_fetch,
                 false,
                 false,
-                &[],
                 &[],
                 &|_| true,
             );
