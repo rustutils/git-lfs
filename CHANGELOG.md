@@ -8,6 +8,15 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-03
+
+Fixes a number of ways to lose work: `git lfs prune` deleting the objects of
+staged files when an index is damaged, a push succeeding without an object the
+server left out of its answer, and `git lfs migrate` dropping lines of
+`.gitattributes` and commit signatures. File names, arguments and
+`.gitattributes` lines that aren't UTF-8 now work throughout. Commands also
+start far fewer Git processes.
+
 ### Added
 
 - `lfs.useragent` and the `GIT_LFS_USER_AGENT` environment variable set the
@@ -82,7 +91,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An argument or an environment variable that isn't UTF-8 no longer crashes
   `git lfs`. Before, any command with such an argument panicked, and so did
   `git lfs env` with such a `GIT_` variable.
-- Requests have a `User-Agent` header, such as `git-lfs-rs/0.13.0 (linux
+- Requests have a `User-Agent` header, such as `git-lfs-rs/0.14.0 (linux
   x86_64)`. Before, none was sent.
 - `git lfs lock` reads a gzipped response from the server. Before, it failed
   with a parse error.
@@ -1096,7 +1105,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.14.0...HEAD
+[0.14.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...v0.14.0
 [0.13.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...v0.13.0
 [0.12.1]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.0...v0.12.1
 [0.12.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.11.0...v0.12.0
