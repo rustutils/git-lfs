@@ -32,6 +32,7 @@ impl CreateLockRequest {
     }
 
     /// Set the ref the lock belongs to.
+    #[must_use]
     pub fn with_ref(mut self, r: Ref) -> Self {
         self.r#ref = Some(r);
         self

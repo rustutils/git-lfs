@@ -94,7 +94,7 @@ impl Client {
     /// `https://git-server.com/foo/bar.git/info/lfs`. Request paths like
     /// `objects/batch` and `locks` are joined onto it.
     pub fn new(endpoint: Url, auth: Auth) -> Self {
-        Self::with_http_client(endpoint, auth, crate::redirect::http_client())
+        Self::new_with_http_client(endpoint, auth, crate::redirect::http_client())
     }
 
     /// Like [`new`](Self::new), but with a caller-supplied `reqwest::Client`.
@@ -103,7 +103,7 @@ impl Client {
     /// default headers. The client must not follow redirects itself: build
     /// it with `redirect::Policy::none()`, as [`http_client`](crate::http_client)
     /// does, so this client can follow them with upstream's rules.
-    pub fn with_http_client(endpoint: Url, auth: Auth, http: reqwest::Client) -> Self {
+    pub fn new_with_http_client(endpoint: Url, auth: Auth, http: reqwest::Client) -> Self {
         Self {
             endpoint,
             http,

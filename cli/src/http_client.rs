@@ -14,6 +14,7 @@
 //! upstream's test server presents its self-signed CA.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use git_lfs_creds::{FillContext, Query};
@@ -176,7 +177,7 @@ fn warn_invalid_ssl_verify(value: &str) {
 ///
 /// Even an empty file gives a jar, which then keeps the cookies that
 /// responses set, as upstream does.
-fn load_netscape_cookies(path: &str) -> Option<Jar> {
+fn load_netscape_cookies(path: &Path) -> Option<Jar> {
     let bytes = std::fs::read(path).ok()?;
     let text = String::from_utf8_lossy(&bytes);
     let jar = Jar::default();
@@ -222,7 +223,7 @@ type Identity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
 ///
 /// Fails if `path` can't be read or has no certificates.
 fn pinned_cert_config(
-    path: &str,
+    path: &Path,
     identity: Option<Identity>,
 ) -> Result<rustls::ClientConfig, String> {
     let pem = std::fs::read(path)
@@ -297,8 +298,8 @@ fn pem_section(out: &mut Vec<u8>, label: &str, der: &[u8]) {
 /// only then is the certificate looked at.
 fn load_client_identity(
     config: &Config,
-    cert_path: &str,
-    key_path: &str,
+    cert_path: &Path,
+    key_path: &Path,
 ) -> Result<Identity, String> {
     let pem = std::fs::read(cert_path)
         .map_err(|e| format!("Error reading client cert file {cert_path:?}: {e}"))?;
@@ -324,8 +325,8 @@ fn parse_certs(pem: &[u8]) -> Vec<CertificateDer<'static>> {
 ///
 /// The key is kept for the rest of the process, since a command builds
 /// more than one client and the passphrase should be asked for once.
-fn load_client_key(config: &Config, path: &str) -> Result<PrivateKeyDer<'static>, String> {
-    type Cache = HashMap<String, Result<PrivateKeyDer<'static>, String>>;
+fn load_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, String> {
+    type Cache = HashMap<std::path::PathBuf, Result<PrivateKeyDer<'static>, String>>;
     static KEYS: OnceLock<Mutex<Cache>> = OnceLock::new();
     let mut keys = KEYS
         .get_or_init(Default::default)
@@ -339,7 +340,7 @@ fn load_client_key(config: &Config, path: &str) -> Result<PrivateKeyDer<'static>
         .map_err(Clone::clone)
 }
 
-fn read_client_key(config: &Config, path: &str) -> Result<PrivateKeyDer<'static>, String> {
+fn read_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, String> {
     let pem =
         std::fs::read(path).map_err(|e| format!("Error reading client key file {path:?}: {e}"))?;
     if !pem.windows(11).any(|w| w == b"-----BEGIN ") {
@@ -361,13 +362,13 @@ fn read_client_key(config: &Config, path: &str) -> Result<PrivateKeyDer<'static>
 /// works, and rejected if it doesn't.
 fn decrypt_client_key(
     config: &Config,
-    path: &str,
+    path: &Path,
     key: &EncryptedKey,
 ) -> Result<PrivateKeyDer<'static>, String> {
     let query = Query {
         protocol: "cert".to_owned(),
         host: String::new(),
-        path: path.replace('\\', "/"),
+        path: path.to_string_lossy().replace('\\', "/"),
     };
     let url = url::Url::parse(&format!("cert:///{}", query.path)).map_err(|e| e.to_string())?;
     let helpers = crate::fetcher::default_helper_chain(config, &url);
@@ -543,7 +544,7 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
         let dir = tempfile::tempdir().unwrap();
         let ca = dir.path().join("ca.pem");
         std::fs::write(&ca, ca_info).unwrap();
-        let client_config = pinned_cert_config(ca.to_str().unwrap(), None).unwrap();
+        let client_config = pinned_cert_config(&ca, None).unwrap();
 
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let key = rustls_pemfile::private_key(&mut server_key.as_bytes())

@@ -66,7 +66,7 @@ impl Repo {
     /// config it would read.
     ///
     /// If `git` can't be run, this is as outside a repository.
-    pub fn with_config(cwd: &Path, config: Config) -> Self {
+    pub fn open_with_config(cwd: &Path, config: Config) -> Self {
         Self {
             cwd: cwd.to_path_buf(),
             config,

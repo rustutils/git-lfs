@@ -426,7 +426,7 @@ fn build_retain_set(
         let Some(head) = wt.head.as_deref() else {
             continue;
         };
-        let other = git_lfs_git::Repo::with_config(&wt.dir, repo.config().clone());
+        let other = git_lfs_git::Repo::open_with_config(&wt.dir, repo.config().clone());
         for entry in scan_index_pointers(&other, head)? {
             keep(entry, &mut retained);
         }

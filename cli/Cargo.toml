@@ -103,3 +103,6 @@ assets = [
 "git-lfs" = "*"
 [package.metadata.generate-rpm.obsoletes]
 "git-lfs" = "*"
+
+[lints]
+workspace = true

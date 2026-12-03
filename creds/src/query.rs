@@ -41,6 +41,7 @@ impl Query {
     }
 
     /// The same query with the path cleared.
+    #[must_use]
     pub fn without_path(mut self) -> Self {
         self.path.clear();
         self

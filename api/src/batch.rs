@@ -73,12 +73,14 @@ impl BatchRequest {
     }
 
     /// Set the transfer adapters the client supports.
+    #[must_use]
     pub fn with_transfers(mut self, transfers: impl IntoIterator<Item = String>) -> Self {
         self.transfers = transfers.into_iter().collect();
         self
     }
 
     /// Set the ref the objects belong to.
+    #[must_use]
     pub fn with_ref(mut self, r: Ref) -> Self {
         self.r#ref = Some(r);
         self

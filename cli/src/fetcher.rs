@@ -168,7 +168,7 @@ impl LfsFetcher {
                 }
             }
             Some((_, SshMode::Never)) | None => api.clone().map(|c| {
-                Transfer::with_http_clients(c, store.clone(), transfer_config, action_clients)
+                Transfer::new_with_http_clients(c, store.clone(), transfer_config, action_clients)
             }),
         };
         // An upload names the ref a push updates, as a lock does.
@@ -533,7 +533,7 @@ fn build_api_client_with(
         "skipwwwauth",
         false,
     );
-    let mut client = ApiClient::with_http_client(url.clone(), initial_auth, http)
+    let mut client = ApiClient::new_with_http_client(url.clone(), initial_auth, http)
         .with_credential_helper(default_helper_chain(repo.config(), &cred_url_for_helper))
         .with_use_http_path(use_http_path)
         .with_skip_wwwauth(skip_wwwauth)

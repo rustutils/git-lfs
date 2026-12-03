@@ -17,6 +17,8 @@
 //! Other TLS settings, such as `http.sslCertPasswordProtected`, are not
 //! read.
 
+use std::path::PathBuf;
+
 use crate::Config;
 
 /// HTTP settings that apply to one URL.
@@ -25,7 +27,7 @@ use crate::Config;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub struct HttpOptions {
     /// `http.sslCAInfo`: path to a PEM bundle of trusted CAs.
-    pub ssl_ca_info: Option<String>,
+    pub ssl_ca_info: Option<PathBuf>,
     /// `http.sslVerify`: whether to verify the server's certificate.
     ///
     /// `None` when unset or not a boolean, which means verify. Only `false`,
@@ -40,12 +42,12 @@ pub struct HttpOptions {
     /// `http.sslCert`: path to a PEM client certificate, used with
     /// [`Self::ssl_key`]. A leading `~` is expanded here, as for the other
     /// paths.
-    pub ssl_cert: Option<String>,
+    pub ssl_cert: Option<PathBuf>,
     /// `http.sslKey`: path to the client certificate's PEM private key.
-    pub ssl_key: Option<String>,
+    pub ssl_key: Option<PathBuf>,
     /// `http.cookieFile`: path to a Netscape-format cookie file to send
     /// cookies from, such as a load balancer's session cookie.
-    pub cookie_file: Option<String>,
+    pub cookie_file: Option<PathBuf>,
 }
 
 /// The `http.*` TLS and cookie settings, read once, to look up per URL.
@@ -157,7 +159,7 @@ impl HttpConfig {
             (verify, invalid)
         };
         HttpOptions {
-            ssl_ca_info: get("sslcainfo"),
+            ssl_ca_info: get("sslcainfo").map(PathBuf::from),
             ssl_verify,
             ssl_verify_invalid,
             ssl_cert: get("sslcert").map(expand),
@@ -168,10 +170,8 @@ impl HttpConfig {
 }
 
 /// A path setting with `~` expanded, as upstream does for these.
-fn expand(path: String) -> String {
+fn expand(path: String) -> PathBuf {
     crate::path::expand_tilde(&path)
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// `http.extraHeader` settings, looked up per request URL.
@@ -411,6 +411,7 @@ fn parse_ssl_verify(s: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     /// A config with these entries, as git lists them.
     fn config(entries: &[(&str, &str)]) -> Config {
@@ -460,8 +461,14 @@ mod tests {
         assert!(config.url_bool("lfs", repo, "contenttype", false));
         assert_eq!(encoding(repo), Some("identity"));
         assert_eq!(http.options_for(repo).ssl_verify, Some(true));
-        assert_eq!(http.options_for(repo).ssl_ca_info.as_deref(), Some("/ca"));
-        assert_eq!(http.options_for(repo).ssl_cert.as_deref(), Some("/cert"));
+        assert_eq!(
+            http.options_for(repo).ssl_ca_info.as_deref(),
+            Some(Path::new("/ca"))
+        );
+        assert_eq!(
+            http.options_for(repo).ssl_cert.as_deref(),
+            Some(Path::new("/cert"))
+        );
         assert_eq!(
             headers.for_url(repo),
             pairs(&[("X-Repo", "b"), ("X-Repo", "c")])
@@ -607,11 +614,14 @@ mod tests {
         };
         let lfs = config.options_for("https://lfs.test/repo/info/lfs");
         assert_eq!(lfs.ssl_verify, Some(false));
-        assert_eq!(lfs.ssl_ca_info.as_deref(), Some("/ca.pem"));
+        assert_eq!(lfs.ssl_ca_info.as_deref(), Some(Path::new("/ca.pem")));
 
         let storage = config.options_for("https://storage.test/abc");
         assert_eq!(storage.ssl_verify, None);
-        assert_eq!(storage.ssl_ca_info.as_deref(), Some("/global.pem"));
+        assert_eq!(
+            storage.ssl_ca_info.as_deref(),
+            Some(Path::new("/global.pem"))
+        );
     }
 
     #[test]
@@ -621,7 +631,7 @@ mod tests {
             ("http.https://lfs.test.sslCAInfo", "/last.pem"),
         ]);
         let opts = HttpConfig::from_config(&config).options_for("https://lfs.test/x");
-        assert_eq!(opts.ssl_ca_info.as_deref(), Some("/last.pem"));
+        assert_eq!(opts.ssl_ca_info.as_deref(), Some(Path::new("/last.pem")));
     }
 
     #[test]

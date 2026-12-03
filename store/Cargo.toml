@@ -21,3 +21,6 @@ thiserror = { workspace = true }
 # `umask` syscall for honoring git's `core.sharedRepository` /
 # umask behavior when chmoding committed objects.
 libc = { workspace = true }
+
+[lints]
+workspace = true

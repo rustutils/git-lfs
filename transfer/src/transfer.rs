@@ -56,7 +56,7 @@ impl Transfer {
     /// Build an HTTP transfer queue with a new `reqwest::Client` for the
     /// action URLs.
     pub fn new(api: ApiClient, store: Store, config: TransferConfig) -> Self {
-        Self::with_http_client(api, store, config, git_lfs_api::http_client())
+        Self::new_with_http_client(api, store, config, git_lfs_api::http_client())
     }
 
     /// Build an HTTP transfer queue that uses `http` for the action URLs.
@@ -64,18 +64,18 @@ impl Transfer {
     /// Use this to share a client's TLS settings and connection pool. The
     /// client must not follow redirects itself, as with
     /// [`git_lfs_api::http_client`].
-    pub fn with_http_client(
+    pub fn new_with_http_client(
         api: ApiClient,
         store: Store,
         config: TransferConfig,
         http: reqwest::Client,
     ) -> Self {
-        Self::with_http_clients(api, store, config, HttpClients::single(http))
+        Self::new_with_http_clients(api, store, config, HttpClients::single(http))
     }
 
     /// Build an HTTP transfer queue that picks a client for each action
     /// URL, so each host can have its own TLS settings.
-    pub fn with_http_clients(
+    pub fn new_with_http_clients(
         api: ApiClient,
         store: Store,
         config: TransferConfig,

@@ -15,3 +15,6 @@ git-lfs        = { path = "../cli" }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+[lints]
+workspace = true

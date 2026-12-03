@@ -358,6 +358,7 @@ impl SshAuthClient {
     /// after `ttl`, like upstream's `lfs.defaulttokenttl`.
     ///
     /// Without it, such a response never expires.
+    #[must_use]
     pub fn with_default_ttl(mut self, ttl: Duration) -> Self {
         self.default_ttl = Some(ttl);
         self
@@ -367,12 +368,14 @@ impl SshAuthClient {
     /// `lfs.ssh.retries`. The default is 5.
     ///
     /// A server without `git-lfs-authenticate` isn't retried.
+    #[must_use]
     pub fn with_retries(mut self, retries: u32) -> Self {
         self.retries = retries;
         self
     }
 
     /// Use `variant` instead of the one detected from the program.
+    #[must_use]
     pub fn with_variant(mut self, variant: SshVariant) -> Self {
         self.variant = variant;
         self

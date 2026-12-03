@@ -48,21 +48,21 @@ impl GitCredentialHelper {
         Self::default()
     }
 
-    /// Build the helper around a custom `git`-compatible binary.
+    /// Run `git_program` in place of `git`.
     ///
     /// Used by the integration tests, which point at a shell script
     /// that fakes the protocol.
-    pub fn with_program(git_program: impl Into<String>) -> Self {
-        Self {
-            git_program: git_program.into(),
-            protect_protocol: true,
-        }
+    #[must_use]
+    pub fn with_program(mut self, git_program: impl Into<String>) -> Self {
+        self.git_program = git_program.into();
+        self
     }
 
     /// Set whether values containing a carriage return are refused.
     ///
     /// Mirrors `credential.protectProtocol`, which defaults to `true`.
     /// Pass `false` only when the user has set it to false.
+    #[must_use]
     pub fn with_protect_protocol(mut self, protect: bool) -> Self {
         self.protect_protocol = protect;
         self

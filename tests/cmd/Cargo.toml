@@ -20,3 +20,6 @@ sha2             = { workspace = true }
 reqwest          = { workspace = true }
 tempfile         = { workspace = true }
 tokio            = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true
