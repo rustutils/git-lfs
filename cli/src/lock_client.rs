@@ -16,7 +16,8 @@ use git_lfs_api::{
     ApiError, Client as ApiClient, CreateLockError, CreateLockRequest, DeleteLockRequest,
     ListLocksFilter, Lock, LockList, Owner, Ref, VerifyLocksRequest, VerifyLocksResponse,
 };
-use git_lfs_transfer::sshtransfer::connection::{ConnectionError, Operation as SshOperation};
+use git_lfs_creds::SshOperation;
+use git_lfs_transfer::sshtransfer::connection::ConnectionError;
 use git_lfs_transfer::sshtransfer::lock as ssh_lock;
 use git_lfs_transfer::sshtransfer::pool::Pool;
 use tokio::runtime::Runtime;

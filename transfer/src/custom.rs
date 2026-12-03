@@ -251,7 +251,11 @@ struct Worker {
 
 impl Worker {
     fn spawn(adapter: &CustomAdapter, id: usize) -> Result<Self, TransferError> {
-        let script = format!("{} {}", shell_quote(&adapter.path), adapter.args);
+        let script = format!(
+            "{} {}",
+            git_lfs_creds::shell_quote(&adapter.path),
+            adapter.args
+        );
         let mut child = Command::new("sh")
             .arg("-c")
             .arg(script)
@@ -475,19 +479,6 @@ fn into_custom(e: TransferError) -> TransferError {
     }
 }
 
-/// Quote `s` for `sh` unless it's a plain word, like upstream's
-/// `ShellQuoteSingle`.
-fn shell_quote(s: &str) -> String {
-    let plain = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_@/.-".contains(c));
-    if plain {
-        s.to_owned()
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
-}
-
 fn trace(args: std::fmt::Arguments) {
     log::trace!("{args}");
 }
@@ -496,20 +487,4 @@ fn trace(args: std::fmt::Arguments) {
 /// `GIT_TRANSFER_TRACE` or `GIT_CURL_VERBOSE` set as well.
 fn transfer_trace(args: std::fmt::Arguments) {
     log::trace!(target: crate::ADAPTER_LOG_TARGET, "{args}");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shell_quote_leaves_plain_words() {
-        assert_eq!(
-            shell_quote("lfstest-customadapter"),
-            "lfstest-customadapter"
-        );
-        assert_eq!(shell_quote("/usr/bin/x.y"), "/usr/bin/x.y");
-        assert_eq!(shell_quote("a b"), "'a b'");
-        assert_eq!(shell_quote("it's"), r"'it'\''s'");
-    }
 }

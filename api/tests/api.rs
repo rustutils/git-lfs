@@ -949,7 +949,7 @@ impl git_lfs_api::SshResolver for FixedHref {
     fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
         Ok(git_lfs_api::SshAuth {
             href: self.0.clone(),
-            headers: Default::default(),
+            ..Default::default()
         })
     }
 }
@@ -978,7 +978,8 @@ impl git_lfs_api::SshResolver for SshToken {
     fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
         Ok(git_lfs_api::SshAuth {
             href: self.0.clone(),
-            headers: [("Authorization".to_owned(), "Bearer ssh-token".to_owned())].into(),
+            header: [("Authorization".to_owned(), "Bearer ssh-token".to_owned())].into(),
+            expires_at: None,
         })
     }
 }

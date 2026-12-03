@@ -38,31 +38,7 @@ const MAX_CHUNK: usize = 65515;
 
 /// The operation a connection is opened for, passed to the remote
 /// `git-lfs-transfer` command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Operation {
-    /// `upload`, for pushing objects.
-    Upload,
-    /// `download`, for fetching objects.
-    Download,
-}
-
-impl Operation {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Upload => "upload",
-            Self::Download => "download",
-        }
-    }
-}
-
-impl From<git_lfs_api::Operation> for Operation {
-    fn from(op: git_lfs_api::Operation) -> Self {
-        match op {
-            git_lfs_api::Operation::Upload => Self::Upload,
-            git_lfs_api::Operation::Download => Self::Download,
-        }
-    }
-}
+pub use git_lfs_creds::SshOperation as Operation;
 
 /// Endpoint addressing for the SSH command.
 #[derive(Debug, Clone)]

@@ -222,59 +222,10 @@ impl Action {
                 now.checked_add(Duration::from_secs(secs as u64))
                     .unwrap_or(SystemTime::UNIX_EPOCH)
             }),
-            (_, Some(s)) => parse_rfc3339(s),
+            (_, Some(s)) => git_lfs_creds::parse_rfc3339(s),
             _ => None,
         }
     }
-}
-
-/// Parse an RFC 3339 timestamp of the form
-/// `YYYY-MM-DDThh:mm:ss[.fff](Z|±hh:mm)`.
-///
-/// Returns `None` for malformed input and for times before the Unix epoch.
-fn parse_rfc3339(s: &str) -> Option<SystemTime> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-    let year: i32 = s.get(0..4)?.parse().ok()?;
-    let month: u32 = s.get(5..7)?.parse().ok()?;
-    let day: u32 = s.get(8..10)?.parse().ok()?;
-    let hour: u32 = s.get(11..13)?.parse().ok()?;
-    let min: u32 = s.get(14..16)?.parse().ok()?;
-    let sec: u32 = s.get(17..19)?.parse().ok()?;
-
-    let mut idx = 19;
-    if bytes.get(idx) == Some(&b'.') {
-        idx += 1;
-        while bytes.get(idx).is_some_and(|b| b.is_ascii_digit()) {
-            idx += 1;
-        }
-    }
-    let tz_secs: i64 = match bytes.get(idx) {
-        Some(b'Z') | Some(b'z') => 0,
-        Some(b'+') | Some(b'-') => {
-            let sign = if bytes[idx] == b'+' { 1 } else { -1 };
-            let h: i64 = s.get(idx + 1..idx + 3)?.parse().ok()?;
-            let m: i64 = s.get(idx + 4..idx + 6)?.parse().ok()?;
-            sign * (h * 3600 + m * 60)
-        }
-        _ => return None,
-    };
-
-    let days = days_from_civil(year, month, day);
-    let secs_of_day = (hour as i64) * 3600 + (min as i64) * 60 + (sec as i64);
-    let unix = days * 86400 + secs_of_day - tz_secs;
-    if unix < 0 {
-        return None;
-    }
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(unix as u64))
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date.
@@ -298,10 +249,7 @@ impl Client {
     pub async fn batch(&self, req: &BatchRequest) -> Result<BatchResponse, ApiError> {
         // Over SSH, an upload batch needs upload-scoped auth and a download
         // batch needs download-scoped auth.
-        let op = match req.operation {
-            Operation::Upload => crate::ssh::SshOperation::Upload,
-            Operation::Download => crate::ssh::SshOperation::Download,
-        };
+        let op = req.operation.into();
         self.post_json("objects/batch", req, op, self.batch_retries)
             .await
     }

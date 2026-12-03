@@ -36,5 +36,5 @@ pub use netrc::NetrcCredentialHelper;
 pub use query::Query;
 pub use ssh::{
     SshAuth, SshAuthClient, SshAuthError, SshOperation, SshProgram, SshVariant, exec_trace,
-    shell_quote,
+    parse_rfc3339, shell_quote,
 };

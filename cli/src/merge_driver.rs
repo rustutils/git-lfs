@@ -165,28 +165,13 @@ fn format_percent_sequences(pattern: &str, replacements: &HashMap<char, String>)
             if c == '%' {
                 out.push('%');
             } else if let Some(val) = replacements.get(&c) {
-                out.push_str(&shell_quote_single(val));
+                out.push_str(&git_lfs_creds::shell_quote(val));
             }
             continue;
         }
         out.push(c);
     }
     out
-}
-
-/// Quote `s` for sh, unless it only has characters in `[A-Za-z0-9_@/.-]`.
-///
-/// Like upstream's `ShellQuoteSingle`.
-fn shell_quote_single(s: &str) -> String {
-    let is_simple = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '@' | '/' | '.' | '-'));
-    if is_simple {
-        s.to_owned()
-    } else {
-        let escaped = s.replace('\'', "'\\''");
-        format!("'{escaped}'")
-    }
 }
 
 #[cfg(test)]
@@ -233,13 +218,16 @@ mod tests {
 
     #[test]
     fn shell_quote_simple_passes_through() {
-        assert_eq!(shell_quote_single("simple_word.txt"), "simple_word.txt");
-        assert_eq!(shell_quote_single("/tmp/x"), "/tmp/x");
+        assert_eq!(
+            git_lfs_creds::shell_quote("simple_word.txt"),
+            "simple_word.txt"
+        );
+        assert_eq!(git_lfs_creds::shell_quote("/tmp/x"), "/tmp/x");
     }
 
     #[test]
     fn shell_quote_complex_is_quoted() {
-        assert_eq!(shell_quote_single("a b"), "'a b'");
-        assert_eq!(shell_quote_single(""), "''");
+        assert_eq!(git_lfs_creds::shell_quote("a b"), "'a b'");
+        assert_eq!(git_lfs_creds::shell_quote(""), "''");
     }
 }

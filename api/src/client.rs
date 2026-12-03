@@ -278,7 +278,7 @@ impl Client {
     }
 
     /// Build a request with the `Accept` header and the current auth, then
-    /// add `ssh.headers`.
+    /// add `ssh.header`.
     ///
     /// An SSH `Authorization` header replaces the current auth, as in
     /// upstream. Pass `&SshAuth::default()` for non-SSH calls.
@@ -306,7 +306,7 @@ impl Client {
         if !ssh.has_authorization() {
             req = auth.apply(req);
         }
-        for (k, v) in &ssh.headers {
+        for (k, v) in &ssh.header {
             if let (Ok(name), Ok(value)) = (
                 HeaderName::try_from(k.as_str()),
                 HeaderValue::try_from(v.as_str()),

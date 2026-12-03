@@ -9,56 +9,18 @@
 //! Caching is up to the resolver. [`git_lfs_creds::SshAuthClient`] runs the
 //! command and caches the responses.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::error::ApiError;
 
-/// The operation passed to `git-lfs-authenticate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SshOperation {
-    /// Write access: uploads and lock changes.
-    Upload,
-    /// Read access: downloads and lock listing.
-    Download,
-}
+pub use git_lfs_creds::{SshAuth, SshOperation};
 
-impl SshOperation {
-    /// The operation for an HTTP method.
-    ///
-    /// GET and HEAD map to download, anything else to upload, like
-    /// upstream's `endpointOperation`.
-    pub fn from_http_method(method: &reqwest::Method) -> Self {
-        if matches!(*method, reqwest::Method::GET | reqwest::Method::HEAD) {
-            Self::Download
-        } else {
-            Self::Upload
+impl From<crate::Operation> for SshOperation {
+    fn from(op: crate::Operation) -> Self {
+        match op {
+            crate::Operation::Upload => Self::Upload,
+            crate::Operation::Download => Self::Download,
         }
-    }
-}
-
-/// Response from `git-lfs-authenticate`.
-#[derive(Debug, Clone, Default)]
-pub struct SshAuth {
-    /// Endpoint URL to use instead of the configured one.
-    ///
-    /// Empty means keep the configured endpoint.
-    pub href: String,
-    /// Headers to add to the request.
-    ///
-    /// Usually a single `Authorization` header.
-    pub headers: HashMap<String, String>,
-}
-
-impl SshAuth {
-    /// Whether the headers include `Authorization`.
-    ///
-    /// Such a request carries its own credentials, so the credential
-    /// helpers aren't asked for it, as in upstream.
-    pub fn has_authorization(&self) -> bool {
-        self.headers
-            .keys()
-            .any(|k| k.eq_ignore_ascii_case("authorization"))
     }
 }
 

@@ -57,7 +57,8 @@ pub enum SshOperation {
 }
 
 impl SshOperation {
-    fn as_str(self) -> &'static str {
+    /// The word sent to the server: `upload` or `download`.
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Upload => "upload",
             Self::Download => "download",
@@ -66,7 +67,10 @@ impl SshOperation {
 }
 
 /// A parsed `git-lfs-authenticate` response.
-#[derive(Debug, Clone)]
+///
+/// The default is an empty response, which changes nothing about a
+/// request.
+#[derive(Debug, Clone, Default)]
 pub struct SshAuth {
     /// LFS API endpoint to use instead of the remote's URL.
     ///
@@ -79,6 +83,18 @@ pub struct SshAuth {
     /// `None` means no expiry: the response stays cached for the life of the
     /// [`SshAuthClient`].
     pub expires_at: Option<SystemTime>,
+}
+
+impl SshAuth {
+    /// Whether the headers include `Authorization`.
+    ///
+    /// Such a request carries its own credentials, so the credential
+    /// helpers aren't asked for it, as in upstream.
+    pub fn has_authorization(&self) -> bool {
+        self.header
+            .keys()
+            .any(|k| k.eq_ignore_ascii_case("authorization"))
+    }
 }
 
 /// Error from [`SshAuthClient::resolve`].
@@ -487,7 +503,7 @@ fn is_expired_within(expires_at: Option<SystemTime>, buffer: Duration) -> bool {
 /// encodes an unset `time.Time` as `0001-01-01T00:00:00Z`, and
 /// `lfs-ssh-echo` sends that, so it has to mean no expiry rather than
 /// expired. Field ranges aren't checked.
-fn parse_rfc3339(s: &str) -> Option<SystemTime> {
+pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
     let bytes = s.as_bytes();
     if bytes.len() < 20 {
         return None;

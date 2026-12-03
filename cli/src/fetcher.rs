@@ -17,12 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use git_lfs_api::{
-    Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver,
-    SshAuth as ApiSshAuth, SshOperation as ApiSshOperation, SshResolver,
+    Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver, SshAuth,
+    SshOperation, SshResolver,
 };
 use git_lfs_creds::{
     AskpassHelper, CachingHelper, GitCredentialHelper, Helper, HelperChain, NetrcCredentialHelper,
-    SshAuthClient, SshAuthError, SshOperation as CredsSshOperation, SshProgram, SshVariant,
+    SshAuthClient, SshAuthError, SshProgram, SshVariant,
 };
 use git_lfs_filter::FetchError;
 use git_lfs_git::endpoint::{Operation as EndpointOperation, SshInfo};
@@ -30,9 +30,7 @@ use git_lfs_git::{Config, ConfigScope};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 use git_lfs_transfer::backend::{HttpTransport, SshBackend};
-use git_lfs_transfer::sshtransfer::connection::{
-    ConnectionError, Metadata as PoolMetadata, Operation as SshOperation,
-};
+use git_lfs_transfer::sshtransfer::connection::{ConnectionError, Metadata as PoolMetadata};
 use git_lfs_transfer::sshtransfer::pool::{Pool, PoolConfig};
 use git_lfs_transfer::{CustomAdapter, HttpClients, Report, Transfer, TransferConfig};
 use tokio::runtime::Runtime;
@@ -621,7 +619,7 @@ fn ssh_trace(args: std::fmt::Arguments) {
 struct DisabledSshResolver;
 
 impl SshResolver for DisabledSshResolver {
-    fn resolve(&self, _op: ApiSshOperation) -> Result<ApiSshAuth, git_lfs_api::ApiError> {
+    fn resolve(&self, _op: SshOperation) -> Result<SshAuth, git_lfs_api::ApiError> {
         Err(git_lfs_api::ApiError::SshAuth(
             "git-lfs-authenticate has been disabled by request".into(),
         ))
@@ -792,18 +790,14 @@ struct SshAuthAdapter {
 }
 
 impl SshResolver for SshAuthAdapter {
-    fn resolve(&self, op: ApiSshOperation) -> Result<ApiSshAuth, git_lfs_api::ApiError> {
-        let creds_op = match op {
-            ApiSshOperation::Upload => CredsSshOperation::Upload,
-            ApiSshOperation::Download => CredsSshOperation::Download,
-        };
-        let resolved = match self.client.resolve(
+    fn resolve(&self, op: SshOperation) -> Result<SshAuth, git_lfs_api::ApiError> {
+        match self.client.resolve(
             &self.ssh.user_and_host,
             self.ssh.port.as_deref(),
             &self.ssh.path,
-            creds_op,
+            op,
         ) {
-            Ok(resolved) => resolved,
+            Ok(resolved) => Ok(resolved),
             // The server discovery spec says to use the guessed endpoint,
             // which an empty href keeps.
             Err(SshAuthError::Unavailable(_)) => {
@@ -811,19 +805,10 @@ impl SshResolver for SshAuthAdapter {
                     "ssh: {} does not provide git-lfs-authenticate, falling back to guessed LFS endpoint",
                     self.ssh.user_and_host
                 ));
-                return Ok(ApiSshAuth {
-                    href: String::new(),
-                    headers: HashMap::new(),
-                });
+                Ok(SshAuth::default())
             }
-            Err(e) => {
-                return Err(git_lfs_api::ApiError::SshAuth(e.to_string()));
-            }
-        };
-        Ok(ApiSshAuth {
-            href: resolved.href,
-            headers: resolved.header,
-        })
+            Err(e) => Err(git_lfs_api::ApiError::SshAuth(e.to_string())),
+        }
     }
 }
 
