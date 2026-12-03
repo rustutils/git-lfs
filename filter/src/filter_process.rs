@@ -180,6 +180,7 @@ fn handshake<R: Read, W: Write>(
 ) -> Result<(), FilterProcessError> {
     let welcome = reader
         .read_text()?
+        .into_text()?
         .ok_or_else(|| FilterProcessError::Handshake("expected welcome, got flush".into()))?;
     if welcome != "git-filter-client" {
         return Err(FilterProcessError::Handshake(format!(
@@ -187,7 +188,7 @@ fn handshake<R: Read, W: Write>(
         )));
     }
     let mut versions = Vec::new();
-    while let Some(line) = reader.read_text()? {
+    while let Some(line) = reader.read_text()?.into_text()? {
         versions.push(line);
     }
     if !versions.iter().any(|v| v == "version=2") {
@@ -208,7 +209,7 @@ fn handshake<R: Read, W: Write>(
     writer.flush()?;
 
     let mut caps = Vec::new();
-    while let Some(line) = reader.read_text()? {
+    while let Some(line) = reader.read_text()?.into_text()? {
         caps.push(line);
     }
     for required in ["capability=clean", "capability=smudge"] {
@@ -245,7 +246,7 @@ fn read_headers<R: Read>(
 /// shown in messages, matched against the fetch filters, and given to
 /// extensions.
 fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<String>> {
-    let Some(mut bytes) = reader.read_packet()? else {
+    let Some(mut bytes) = reader.read_packet()?.into_data()? else {
         return Ok(None);
     };
     if bytes.last() == Some(&b'\n') {
@@ -289,7 +290,11 @@ impl<'a, R: Read> Payload<'a, R> {
             return Err(io::Error::new(*kind, message.clone()));
         }
         while self.position == self.packet.len() && !self.ended {
-            match self.reader.read_packet() {
+            match self
+                .reader
+                .read_packet()
+                .and_then(pktline::Packet::into_data)
+            {
                 Ok(Some(packet)) => {
                     self.packet = packet;
                     self.position = 0;
@@ -501,7 +506,7 @@ mod tests {
         let mut r = pktline::Reader::new(Cursor::new(bytes));
         let mut out = Vec::new();
         loop {
-            match r.read_packet() {
+            match r.read_packet().and_then(pktline::Packet::into_data) {
                 Ok(Some(p)) => match String::from_utf8(p.clone()) {
                     Ok(s) => out.push(Tok::Text(s.trim_end_matches('\n').to_owned())),
                     Err(_) => out.push(Tok::Bin(p)),

@@ -779,6 +779,7 @@ dependencies = [
  "futures",
  "git-lfs-api",
  "git-lfs-creds",
+ "git-lfs-git",
  "git-lfs-pointer",
  "git-lfs-store",
  "log",

@@ -28,7 +28,13 @@ use std::time::{Duration, Instant};
 
 use git_lfs_creds::{SshProgram, SshVariant, exec_trace, shell_quote};
 
-use crate::sshtransfer::pktline::{self, Packet, Reader, TextPacket, Writer};
+use git_lfs_git::pktline::{Packet, Reader, TextPacket, Writer};
+
+/// The most object data sent in one packet.
+///
+/// The protocol caps a packet at 65519 bytes with its 4 length bytes,
+/// one byte under what Git allows.
+const MAX_CHUNK: usize = 65515;
 
 /// The operation a connection is opened for, passed to the remote
 /// `git-lfs-transfer` command.
@@ -194,7 +200,7 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
     /// read from `data`, and a flush packet.
     ///
     /// This is the shape of a `put-object` request. `data` is read until
-    /// EOF into packets of at most [`pktline::MAX_DATA`] bytes. An empty
+    /// EOF into packets of at most 65515 bytes. An empty
     /// `data` sends the delim and flush with nothing between.
     ///
     /// If reading `data` fails, the request is left half sent.
@@ -209,7 +215,7 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             self.writer.write_text(arg)?;
         }
         self.writer.write_delim()?;
-        let mut buf = vec![0u8; pktline::MAX_DATA];
+        let mut buf = vec![0u8; MAX_CHUNK];
         loop {
             let n = data.read(&mut buf)?;
             if n == 0 {
@@ -859,7 +865,7 @@ mod tests {
 
     fn into_writer_bytes(stream: TestStream) -> Vec<u8> {
         // Reach into the writer and steal its captured Vec. Avoids
-        // touching pktline::Writer's API surface for a test helper.
+        // touching the pkt-line writer's API for a test helper.
         let mut writer = stream.writer;
         std::mem::take(writer.get_mut())
     }
