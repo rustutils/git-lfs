@@ -134,6 +134,16 @@ pub enum TransferError {
     #[error("refusing insecure redirect: HTTPS to HTTP")]
     InsecureRedirect,
 
+    /// The transfer stopped at `error`, such as a failed batch request,
+    /// after the objects in `report` were done.
+    ///
+    /// Only returned when `report` isn't empty. Displays as `error`.
+    #[error("{error}")]
+    Partial {
+        error: Box<TransferError>,
+        report: Report,
+    },
+
     /// A download or verify request was redirected from HTTPS to HTTP, or
     /// too many times.
     #[error("{0}")]
@@ -217,6 +227,19 @@ fn format_rfc822(time: SystemTime) -> String {
 }
 
 impl TransferError {
+    /// `error`, as [`Partial`](Self::Partial) with `report` if any object
+    /// was done before it.
+    pub(crate) fn partial(error: TransferError, report: Report) -> Self {
+        if report.succeeded.is_empty() && report.failed.is_empty() {
+            error
+        } else {
+            TransferError::Partial {
+                error: Box::new(error),
+                report,
+            }
+        }
+    }
+
     /// Whether the failed attempt is worth repeating.
     ///
     /// True for transport errors, action statuses 408, 429, and 5xx, and
@@ -263,6 +286,7 @@ impl TransferError {
             | TransferError::Task(_)
             | TransferError::BatchRequest(_) => false,
             TransferError::BatchResponse(e) => e.is_retryable(),
+            TransferError::Partial { error, .. } => error.is_retryable(),
         }
     }
 
@@ -322,6 +346,12 @@ pub struct Report {
 }
 
 impl Report {
+    /// Add the objects of `other`.
+    pub fn extend(&mut self, other: Report) {
+        self.succeeded.extend(other.succeeded);
+        self.failed.extend(other.failed);
+    }
+
     /// Whether no object failed.
     pub fn is_complete_success(&self) -> bool {
         self.failed.is_empty()

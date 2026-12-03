@@ -17,6 +17,8 @@ const CONTENT_HANDLERS: &[&str] = &[
     "status-batch-410",
     "status-batch-422",
     "status-batch-500",
+    // Not in upstream's server: fails the whole batch request.
+    "status-batch-request-422",
     "status-storage-403",
     "status-storage-404",
     "status-storage-410",

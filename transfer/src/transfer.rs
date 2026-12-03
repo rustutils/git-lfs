@@ -175,9 +175,14 @@ impl Transfer {
                 .run_rounds(dir, chunk, r#ref.clone(), events.clone(), &mut session)
                 .await
             {
-                Ok(chunk_report) => {
-                    report.succeeded.extend(chunk_report.succeeded);
-                    report.failed.extend(chunk_report.failed);
+                Ok(chunk_report) => report.extend(chunk_report),
+                Err(TransferError::Partial {
+                    error: e,
+                    report: done,
+                }) => {
+                    report.extend(done);
+                    error = Some(*e);
+                    break;
                 }
                 Err(e) => {
                     error = Some(e);
@@ -190,7 +195,7 @@ impl Transfer {
         }
         basic::close_zstd_slots(&session.zstd_slots);
         match error {
-            Some(e) => Err(e),
+            Some(e) => Err(TransferError::partial(e, report)),
             None => Ok(report),
         }
     }
@@ -213,9 +218,13 @@ impl Transfer {
         let mut waiting: Vec<(Instant, ObjectSpec)> = Vec::new();
         let mut next = objects;
         loop {
-            let results = self
+            let results = match self
                 .run_batch(dir, next, r#ref.clone(), events.clone(), session)
-                .await?;
+                .await
+            {
+                Ok(results) => results,
+                Err(e) => return Err(TransferError::partial(e, report)),
+            };
             for (spec, result) in results {
                 match result {
                     Ok(()) => {

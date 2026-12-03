@@ -423,6 +423,20 @@ fn batch(state: &State, req: &Request, repo: &str) -> Resp {
         return with_cookie(respond(429, &[], "rate limit reached"));
     }
 
+    // A batch request with this object fails as a whole, so a test can
+    // fail one batch of several.
+    let objects = request.objects.as_deref().unwrap_or_default();
+    if objects
+        .iter()
+        .any(|o| state.handler(o.oid.as_deref().unwrap_or_default()) == "status-batch-request-422")
+    {
+        return with_cookie(respond(
+            422,
+            &[],
+            json_line(&serde_json::json!({ "message": "batch request failed" })),
+        ));
+    }
+
     let search_for = if repo.starts_with("batch-storage-upload-tus") {
         "tus"
     } else if repo.starts_with("custom-transfer-") {

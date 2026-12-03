@@ -976,3 +976,33 @@ fn push_all_sends_each_refs_name() {
     run.has(r#"Expected ref "refs/heads/main", got "refs/heads/other""#);
     t.assert_server_objects(name, &[&oid("push a\n")], &[&oid("push b\n")]);
 }
+
+/// Not in t-push: when a batch request fails after others succeeded, the
+/// summary counts the objects those uploaded.
+#[test]
+fn push_counts_objects_uploaded_before_a_failed_batch() {
+    let t = Test::new();
+    let name = "push-failed-batch";
+    let repo = t.remote_and_clone(name);
+    set_locksverify(&t, &repo, name, false);
+    repo.git(["config", "lfs.transfer.batchSize", "1"]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    // One commit, so both orders objects by path. The request for the
+    // last one fails.
+    repo.write("a.dat", "push a\n");
+    repo.write("b.dat", "push b\n");
+    repo.write("c.dat", "status-batch-request-422");
+    repo.commit_all("add three objects");
+
+    let run = repo.lfs(["push", "origin", "main"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(
+        run.lines_with(&["Uploading LFS objects:", "(2/3)"]).len() == 1,
+        "{run}"
+    );
+    t.assert_server_objects(
+        name,
+        &[&oid("push a\n"), &oid("push b\n")],
+        &[&oid("status-batch-request-422")],
+    );
+}

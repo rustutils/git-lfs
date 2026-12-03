@@ -16,6 +16,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- When a batch request fails partway through `git lfs push` or a `git push`,
+  the progress line counts the objects uploaded before it, like upstream.
+  Before, it showed none.
 - URL-scoped settings, such as `http.<url>.sslVerify`, `lfs.<url>.access`
   and `credential.<url>.helper`, match URLs as upstream and Git do. A `*` in
   the host matches one part of a host name, as in `https://*.example.com`,

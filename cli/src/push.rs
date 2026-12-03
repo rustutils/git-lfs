@@ -217,7 +217,10 @@ fn push_by_oid(
     // progress line is still printed, like upstream's meter.
     let uploaded = fetcher.upload_many(to_upload);
     fetcher.persist_access_mode();
-    let done = uploaded.as_ref().map_or(&[][..], |r| &r.succeeded[..]);
+    let done = match &uploaded {
+        Ok(report) => &report.succeeded[..],
+        Err(e) => uploaded_before(e),
+    };
 
     let succeeded = done.len();
     let succeeded_bytes: u64 = done
@@ -241,6 +244,15 @@ fn push_by_oid(
         report,
         aborted: false,
     })
+}
+
+/// The objects an upload that failed had uploaded, as when a later batch
+/// request failed.
+fn uploaded_before(e: &git_lfs_filter::FetchError) -> &[String] {
+    match e.downcast_ref::<git_lfs_transfer::TransferError>() {
+        Some(git_lfs_transfer::TransferError::Partial { report, .. }) => &report.succeeded,
+        _ => &[],
+    }
 }
 
 /// Parse an OID argument, with the error messages t-push.sh checks.
@@ -620,6 +632,7 @@ pub(crate) fn upload_in_range_with_args(
                     report.failed.extend(r.failed);
                 }
                 Err(e) => {
+                    report.succeeded.extend(uploaded_before(&e).iter().cloned());
                     upload_error.get_or_insert(e);
                 }
             }
