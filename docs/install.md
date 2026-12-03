@@ -17,8 +17,8 @@ Add the signing key, register the repository, and install:
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
-sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://rustutils.gitlab.io/apt/rustutils.asc
-echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://rustutils.gitlab.io/apt stable main" \
+sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://pkg.rustutils.com/rustutils.asc
+echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://pkg.rustutils.com/apt stable main" \
   | sudo tee /etc/apt/sources.list.d/rustutils.list
 sudo apt update
 sudo apt install git-lfs-rs
@@ -29,10 +29,10 @@ Go `git-lfs` package in Debian. The binary is still called `git-lfs`, and
 installing it will replace `git-lfs` if you have it installed (but you can
 always install `git-lfs` to go back to it).
 
-## RPM (Fedora, RHEL, Rocky, AlmaLinux)
+## RPM (Fedora, RHEL and openSUSE)
 
 ```sh
-sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://rustutils.gitlab.io/rpm/rustutils.repo
+sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://pkg.rustutils.com/rpm/rustutils.repo
 sudo dnf install git-lfs-rs
 ```
 

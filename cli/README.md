@@ -8,12 +8,11 @@ output and a clean split into libraries.
 
 ## Status
 
-Work in progress, but usable day to day. About 91% of upstream's tests pass
-(see the [scoreboard] for details). For production use, upstream Git LFS is
-still the safer choice.
+Not at 1.0 yet, but usable day to day. All of upstream's tests pass except
+one that checks the help output (see the [scoreboard]). For production use,
+upstream Git LFS is still the safer choice.
 
-The main gaps are custom transfer adapters, tus uploads, `git lfs dedup`,
-encrypted client certificate keys, and NTLM and Negotiate authentication.
+The main gap is NTLM and Negotiate authentication.
 
 ## Installing
 
@@ -25,15 +24,15 @@ encrypted client certificate keys, and NTLM and Negotiate authentication.
 **APT** (Debian and Ubuntu):
 
     sudo install -d -m 0755 /etc/apt/keyrings
-    sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://rustutils.gitlab.io/apt/rustutils.asc
-    echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://rustutils.gitlab.io/apt stable main" \
+    sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://pkg.rustutils.com/rustutils.asc
+    echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://pkg.rustutils.com/apt stable main" \
       | sudo tee /etc/apt/sources.list.d/rustutils.list
     sudo apt update
     sudo apt install git-lfs-rs
 
-**RPM** (Fedora, RHEL, Rocky, AlmaLinux):
+**RPM** (Fedora, RHEL and openSUSE):
 
-    sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://rustutils.gitlab.io/rpm/rustutils.repo
+    sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://pkg.rustutils.com/rpm/rustutils.repo
     sudo dnf install git-lfs-rs
 
 **Cargo** (any platform with a Rust toolchain):

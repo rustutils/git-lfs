@@ -1,40 +1,59 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/branding/banner-dark.svg">
-  <img alt="git-lfs" src="docs/branding/banner-light.svg">
-</picture>
-
 # Git Large File Storage
 
-A from-scratch Rust port of [Git LFS](https://github.com/git-lfs/git-lfs).  The
-goal is feature parity with the upstream Go binary at the CLI and protocol
-level, with better help output and a clean split into libraries.
+Git LFS lets you keep large files in a Git repository without making every
+clone carry every version of them. Git stores a small pointer file in place of
+each large file, with the file's hash and size, and the content goes to a
+separate LFS server. A filter swaps the pointer for the real file on checkout,
+so the working tree looks as if the files were in Git, while clones and fetches
+stay fast.
 
-## Status
+Git LFS was created at GitHub, announced in 2015, and is written in Go. The
+original implementation lives at [git-lfs/git-lfs][upstream], along with the
+specification, and is the reference. This repository is a compatible
+implementation in Rust, called git-lfs-rs where the two need telling apart.
 
-It targets [Git LFS v3.8.1](https://github.com/git-lfs/git-lfs/tree/v3.8.1),
-whose specs and shell tests are included here.
+## Compatibility
 
-Work in progress, but most of upstream's functionality is implemented and works
-end to end. All of upstream's tests pass except one that checks the help
-output, which differs on purpose (see the [scoreboard](tests/SCOREBOARD.md)).
+git-lfs-rs targets [Git LFS v3.8.1][v3.8.1]. Its specifications and shell tests
+are included here, and all of the tests pass except one that checks the help
+output (see the [scoreboard](tests/SCOREBOARD.md)). The differences you are
+most likely to notice:
+
+- The help output is different, and more detailed.
+- Progress lines go to stderr, as Git's own do, not to stdout.
+- Requests send `User-Agent: git-lfs-rs/<version>`. `lfs.useragent` changes it,
+  for servers that only accept upstream's.
+- `git lfs env` hides passwords in endpoint URLs.
+- NTLM and Negotiate authentication aren't supported.
+
+[NOTES.md](NOTES.md#deliberate-differences-from-upstream) lists every
+deliberate difference, and why.
 
 ## Why
 
-To be completely honest, the reason I started this was that I didn't like how
-the help output of `git-lfs` looks, and I felt I could do better. Naturally,
-instead of opening a pull request, I started reimplementing the whole thing, as
-one does. And now that I've started, quitting isn't an option. So Rust is
-gaining a native git-lfs.
+A Rust codebase split into libraries makes new functionality easier to add.
+Where git-lfs-rs takes a different approach:
 
-Jokes aside, implementing git-lfs has been quite a learning exercise.  It's
-more complex than I would have imagined, but it's also well-scoped, and the
-upstream test suite is genuinely good. The aim is reasonably clean Rust code
-that can serve as a basis for future experimentation.
+- Better help output.
+- A large, fast test suite. Upstream's shell tests are ported to Rust and run
+  in parallel with `cargo test`, which makes changing the code quicker and
+  safer.
 
-Down the line that could mean using gitoxide, or adding Git LFS extensions such
-as content-defined chunking, which uploads less data when large files change.
+Planned:
+
+- Translations into the languages Git supports.
+- An extension that uses content-defined chunking, so that changing part of a
+  large file uploads only the changed part.
+- Library crates that use gitoxide, so they don't need the `git` binary.
 
 ## Installing
+
+> [!WARNING]
+> git-lfs-rs is not at 1.0 yet. Expect rough edges, and keep upstream Git
+> LFS at hand for anything important.
+
+Packages are published at [pkg.rustutils.com][pkg] and in a Homebrew tap. The
+package is called `git-lfs-rs`, and installs the `git-lfs` command.
 
 **Homebrew** (Linux and macOS):
 
@@ -44,38 +63,50 @@ as content-defined chunking, which uploads less data when large files change.
 **APT** (Debian and Ubuntu):
 
     sudo install -d -m 0755 /etc/apt/keyrings
-    sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://rustutils.gitlab.io/apt/rustutils.asc
-    echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://rustutils.gitlab.io/apt stable main" \
+    sudo curl -fsSLo /etc/apt/keyrings/rustutils.asc https://pkg.rustutils.com/rustutils.asc
+    echo "deb [signed-by=/etc/apt/keyrings/rustutils.asc] https://pkg.rustutils.com/apt stable main" \
       | sudo tee /etc/apt/sources.list.d/rustutils.list
     sudo apt update
     sudo apt install git-lfs-rs
 
-**RPM** (Fedora, RHEL, Rocky, AlmaLinux):
+**RPM** (Fedora, RHEL and openSUSE):
 
-    sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://rustutils.gitlab.io/rpm/rustutils.repo
+    sudo curl -fsSLo /etc/yum.repos.d/rustutils.repo https://pkg.rustutils.com/rpm/rustutils.repo
     sudo dnf install git-lfs-rs
+
+**Binaries** (Linux, macOS and Windows): each [release][releases] has
+archives with the binary and the man pages. The Linux binaries are static, so
+they run on any distribution. To install the latest into `~/.local`:
+
+    curl -fsSL https://github.com/rustutils/git-lfs/releases/latest/download/git-lfs-x86_64-linux.tar.zst \
+      | tar --zstd -x --strip-components=1 -C ~/.local
 
 **Cargo** (any platform with a Rust toolchain):
 
     cargo install git-lfs
 
-After installing, run `git lfs install` once per machine to register the clean,
-smudge, and process filters in your global git config. See
-[docs/install.md](docs/install.md) for more details.
+Installing with Cargo is not recommended, because it will not come with the man
+pages.
+
+After installing, run `git lfs install` once per machine to register the
+filters in your global Git config. See [docs/install.md](docs/install.md) for
+more details.
 
 ## Building and testing
 
-Build with cargo:
+Build with Cargo:
 
     cargo build --release
 
-There are two sets of tests. The Rust tests run with cargo:
+Run the tests with Cargo, or with [cargo-nextest][nextest]:
 
-    cargo test
+    cargo test --workspace
+    cargo nextest run --workspace
 
-The repository also includes upstream's shell test suite, which needs Go,
-`prove`, and Perl (see the [tests README](tests/README.md) for setup). This
-runs it and prints a summary per suite:
+The repository also includes upstream's shell tests, which run the binary
+against a test Git and LFS server. They need Go, `prove`, and Perl (see the
+[tests README](tests/README.md)). This runs them all and prints a summary per
+suite:
 
     cargo xtask test
 
@@ -83,3 +114,9 @@ runs it and prints a summary per suite:
 
 MIT, with attribution to the upstream Git LFS contributors. See
 [LICENSE.md](LICENSE.md).
+
+[upstream]: https://github.com/git-lfs/git-lfs
+[v3.8.1]: https://github.com/git-lfs/git-lfs/tree/v3.8.1
+[pkg]: https://pkg.rustutils.com
+[releases]: https://gitlab.com/rustutils/git-lfs/-/releases
+[nextest]: https://nexte.st
