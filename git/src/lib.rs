@@ -40,9 +40,7 @@ mod wildmatch;
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
 pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
-pub use path::{
-    expand_tilde, git_common_dir, git_dir, lfs_alternate_dirs, lfs_dir, work_tree_root,
-};
+pub use path::{expand_tilde, git_common_dir, git_dir, lfs_alternate_dirs, work_tree_root};
 pub use repo::Repo;
 
 /// An error from running `git`.

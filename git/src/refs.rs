@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::Repo;
 use crate::{Config, Error};
 
 /// The ref to send with download requests: the branch that the current
@@ -11,9 +12,9 @@ use crate::{Config, Error};
 ///
 /// This is the current branch's `branch.<name>.merge` if set, or else
 /// `refs/heads/<name>`. Returns `None` on a detached HEAD.
-pub fn current_refspec(cwd: &Path, config: &Config) -> Option<String> {
-    let branch = current_branch(cwd)?;
-    Some(tracking_ref(config, &branch))
+pub fn current_refspec(repo: &Repo) -> Option<String> {
+    let branch = repo.current_branch()?;
+    Some(tracking_ref(repo.config(), branch))
 }
 
 /// The ref to send with lock and upload requests: the one that pushing
@@ -21,9 +22,9 @@ pub fn current_refspec(cwd: &Path, config: &Config) -> Option<String> {
 ///
 /// Without `remote`, that's the remote pushes go to. Returns `None` on a
 /// detached HEAD.
-pub fn push_refspec(cwd: &Path, config: &Config, remote: Option<&str>) -> Option<String> {
-    let branch = current_branch(cwd)?;
-    Some(push_refspec_for(cwd, config, remote, &branch))
+pub fn push_refspec(repo: &Repo, remote: Option<&str>) -> Option<String> {
+    let branch = repo.current_branch()?;
+    Some(push_refspec_for(repo, remote, branch))
 }
 
 /// The ref that pushing `branch` to `remote` updates, by `push.default`.
@@ -31,22 +32,22 @@ pub fn push_refspec(cwd: &Path, config: &Config, remote: Option<&str>) -> Option
 /// As in upstream, `upstream` gives the branch it merges from, and so
 /// does `simple`, the default, when `remote` is the one the branch pulls
 /// from. Anything else gives the branch of the same name.
-pub fn push_refspec_for(cwd: &Path, config: &Config, remote: Option<&str>, branch: &str) -> String {
+pub fn push_refspec_for(repo: &Repo, remote: Option<&str>, branch: &str) -> String {
     let same_name = format!("refs/heads/{branch}");
-    match config_value(config, "push.default") {
+    match config_value(repo.config(), "push.default") {
         None | Some("simple") => {
             let remote = remote
                 .map(str::to_owned)
-                .or_else(|| crate::endpoint::push_remote(cwd, config))
-                .or_else(|| crate::endpoint::default_remote(cwd, config).ok());
-            let pulls_from = config_value(config, &format!("branch.{branch}.remote"));
+                .or_else(|| crate::endpoint::push_remote(repo))
+                .or_else(|| crate::endpoint::default_remote(repo).ok());
+            let pulls_from = config_value(repo.config(), &format!("branch.{branch}.remote"));
             if pulls_from.is_some() && pulls_from == remote.as_deref() {
-                tracking_ref(config, branch)
+                tracking_ref(repo.config(), branch)
             } else {
                 same_name
             }
         }
-        Some("upstream" | "tracking") => tracking_ref(config, branch),
+        Some("upstream" | "tracking") => tracking_ref(repo.config(), branch),
         Some(_) => same_name,
     }
 }
@@ -56,21 +57,6 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
     config_value(config, &format!("branch.{branch}.merge"))
         .map(str::to_owned)
         .unwrap_or_else(|| format!("refs/heads/{branch}"))
-}
-
-/// Short name of the current branch, or `None` on a detached HEAD.
-pub(crate) fn current_branch(cwd: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["symbolic-ref", "--short", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
 }
 
 /// The value of `key`, if it's set and not empty.
@@ -272,7 +258,7 @@ mod tests {
         commit_helper::commit_file(&tmp, "a.txt", b"hi");
         // init_repo uses --initial-branch=main.
         assert_eq!(
-            current_refspec(tmp.path(), &Config::load(tmp.path()).unwrap()).as_deref(),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap()).as_deref(),
             Some("refs/heads/main"),
         );
     }
@@ -288,7 +274,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            current_refspec(tmp.path(), &Config::load(tmp.path()).unwrap()).as_deref(),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap()).as_deref(),
             Some("refs/heads/tracked"),
         );
     }
@@ -375,7 +361,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            current_refspec(tmp.path(), &Config::load(tmp.path()).unwrap()),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap()),
             None
         );
     }

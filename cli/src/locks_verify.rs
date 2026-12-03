@@ -54,13 +54,12 @@ pub enum Outcome {
 /// which `t-batch-transfer.sh` expects.
 pub fn run(
     client: &LockClient,
-    cwd: &Path,
-    config: &Config,
+    repo: &git_lfs_git::Repo,
     remote_label: &str,
     endpoint: &str,
     refspec: Option<&Ref>,
 ) -> Result<Outcome, PushCommandError> {
-    let setting = read_setting(config, endpoint);
+    let setting = read_setting(repo.config(), endpoint);
     if matches!(setting, Setting::Disabled) {
         return Ok(Outcome::Skipped);
     }
@@ -72,7 +71,15 @@ pub fn run(
 
     let resp = match client.verify_locks(&req) {
         Ok(resp) => resp,
-        Err(e) => return Ok(handle_error(&e, setting, cwd, remote_label, endpoint)),
+        Err(e) => {
+            return Ok(handle_error(
+                &e,
+                setting,
+                repo.cwd(),
+                remote_label,
+                endpoint,
+            ));
+        }
     };
     if matches!(setting, Setting::Unset) {
         eprintln!(

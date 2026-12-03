@@ -31,8 +31,8 @@ pub enum LogsError {
 }
 
 /// List the log names, oldest first.
-pub fn list(cwd: &Path, config: &git_lfs_git::Config) -> Result<u8, LogsError> {
-    let dir = log_dir(cwd, config)?;
+pub fn list(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
+    let dir = log_dir(repo)?;
     for name in sorted_logs(&dir) {
         println!("{name}");
     }
@@ -40,22 +40,22 @@ pub fn list(cwd: &Path, config: &git_lfs_git::Config) -> Result<u8, LogsError> {
 }
 
 /// Print the newest log.
-pub fn last(cwd: &Path, config: &git_lfs_git::Config) -> Result<u8, LogsError> {
-    let dir = log_dir(cwd, config)?;
+pub fn last(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
+    let dir = log_dir(repo)?;
     let logs = sorted_logs(&dir);
     let Some(name) = logs.last() else {
         println!("No logs to show");
         return Ok(0);
     };
-    show(cwd, config, name)
+    show(repo, name)
 }
 
 /// Print the log called `name`.
 ///
 /// A missing or unreadable log is a [`LogsError::Read`], which exits 1.
 /// Upstream exits 2.
-pub fn show(cwd: &Path, config: &git_lfs_git::Config, name: &str) -> Result<u8, LogsError> {
-    let dir = log_dir(cwd, config)?;
+pub fn show(repo: &git_lfs_git::Repo, name: &str) -> Result<u8, LogsError> {
+    let dir = log_dir(repo)?;
     let bytes = fs::read(dir.join(name)).map_err(|_| LogsError::Read(name.to_owned()))?;
     use std::io::Write;
     std::io::stdout().write_all(&bytes)?;
@@ -63,8 +63,8 @@ pub fn show(cwd: &Path, config: &git_lfs_git::Config, name: &str) -> Result<u8, 
 }
 
 /// Delete the log directory.
-pub fn clear(cwd: &Path, config: &git_lfs_git::Config) -> Result<u8, LogsError> {
-    let dir = log_dir(cwd, config)?;
+pub fn clear(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
+    let dir = log_dir(repo)?;
     if dir.exists() {
         fs::remove_dir_all(&dir)?;
     }
@@ -75,12 +75,8 @@ pub fn clear(cwd: &Path, config: &git_lfs_git::Config) -> Result<u8, LogsError> 
 /// Write a sample crash log and return exit code 2.
 ///
 /// `argv` is the command line without the program name.
-pub fn boomtown(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    argv: &[String],
-) -> Result<u8, LogsError> {
-    let dir = log_dir(cwd, config)?;
+pub fn boomtown(repo: &git_lfs_git::Repo, argv: &[String]) -> Result<u8, LogsError> {
+    let dir = log_dir(repo)?;
     fs::create_dir_all(&dir)?;
     let filename = format!("{}.log", panic_timestamp());
     let path = dir.join(&filename);
@@ -118,8 +114,8 @@ pub fn boomtown(
 }
 
 /// The log directory, which may not exist.
-fn log_dir(cwd: &Path, config: &git_lfs_git::Config) -> Result<PathBuf, LogsError> {
-    Ok(git_lfs_git::lfs_dir(cwd, config)?.join("logs"))
+fn log_dir(repo: &git_lfs_git::Repo) -> Result<PathBuf, LogsError> {
+    Ok(repo.lfs_dir()?.join("logs"))
 }
 
 /// The names of the files in `dir`, sorted, or none if it can't be read.

@@ -75,50 +75,45 @@ struct JsonFile {
 }
 
 /// List the pointers for `refs`, which has at most two refs.
-pub fn run(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    refs: &[String],
-    opts: &Options,
-) -> Result<(), LsFilesError> {
+pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<(), LsFilesError> {
     let refspec = refs.first().map(String::as_str);
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
+    let store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
 
     let pointers = if opts.all {
         // `scan_pointers` passes refs on stdin, where `--all` doesn't
         // work, so list them here.
-        let refs = enumerate_refs(cwd)?;
+        let refs = enumerate_refs(repo.cwd())?;
         if refs.is_empty() {
             Vec::new()
         } else {
             let r: Vec<&str> = refs.iter().map(String::as_str).collect();
-            scan_pointers(cwd, &r, &[])?
+            scan_pointers(repo.cwd(), &r, &[])?
         }
     } else if let [from, to] = refs {
-        scan_pointers(cwd, &[to], &[from])?
+        scan_pointers(repo.cwd(), &[to], &[from])?
     } else if opts.deleted {
         let r = refspec.unwrap_or("HEAD");
-        scan_pointers(cwd, &[r], &[])?
+        scan_pointers(repo.cwd(), &[r], &[])?
     } else if let Some(r) = refspec {
-        scan_tree(cwd, r)?
+        scan_tree(repo.cwd(), r)?
     } else {
         // The index, then HEAD. Before the first commit, only the index.
-        let has_head = head_exists(cwd);
+        let has_head = head_exists(repo.cwd());
         // Git's empty tree stands in for HEAD before the first commit.
         let ref_or_empty = if has_head {
             "HEAD".to_owned()
         } else {
-            git_lfs_git::path::empty_tree(cwd)?
+            git_lfs_git::path::empty_tree(repo.cwd())?
         };
         let tree = if has_head {
-            scan_tree(cwd, "HEAD")?
+            scan_tree(repo.cwd(), "HEAD")?
         } else {
             Vec::new()
         };
         // `scan_index_pointers` gives one entry per OID with all its
         // paths. Split it into one entry per path.
-        let index_raw = scan_index_pointers(cwd, &ref_or_empty).unwrap_or_default();
+        let index_raw = scan_index_pointers(repo.cwd(), &ref_or_empty).unwrap_or_default();
         let mut index: Vec<PointerEntry> = Vec::new();
         for e in index_raw {
             if e.paths.is_empty() {
@@ -149,7 +144,7 @@ pub fn run(
         .collect();
 
     // Paths are repo-relative, so check for the files from the root.
-    let working_dir = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+    let working_dir = repo_root(repo.cwd()).unwrap_or_else(|| repo.cwd().to_path_buf());
     emit(&pointers, &store, &working_dir, opts)
 }
 

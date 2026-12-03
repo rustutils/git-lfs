@@ -25,8 +25,7 @@ use crate::push::{PushCommandError, PushOutcome, remote_tracking_refs, upload_in
 /// Any value of `GIT_LFS_SKIP_PUSH` other than empty or `0` skips the
 /// upload. Upstream parses it as a boolean, so `false` doesn't skip there.
 pub fn pre_push<R: BufRead>(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: &str,
     stdin: R,
     dry_run: bool,
@@ -35,7 +34,7 @@ pub fn pre_push<R: BufRead>(
         return Ok(PushOutcome::default());
     }
 
-    if !is_acceptable_remote(cwd, config, remote) {
+    if !is_acceptable_remote(repo, remote) {
         return Err(PushCommandError::Usage(format!(
             "Invalid remote name {remote:?}"
         )));
@@ -67,7 +66,7 @@ pub fn pre_push<R: BufRead>(
         // `git rev-list` fail. t-pre-push.sh checks this.
         if is_zero_oid(remote_sha) {
             needs_remote_tracking = true;
-        } else if object_exists(cwd, remote_sha) {
+        } else if object_exists(repo.cwd(), remote_sha) {
             excludes.push(remote_sha.to_owned());
         }
     }
@@ -76,7 +75,7 @@ pub fn pre_push<R: BufRead>(
         return Ok(PushOutcome::default());
     }
 
-    let resolved_remote_name = matching_remote_name(cwd, config, remote);
+    let resolved_remote_name = matching_remote_name(repo, remote);
 
     let mut extra_args: Vec<String> = Vec::new();
     if let Some(name) = &resolved_remote_name {
@@ -87,7 +86,7 @@ pub fn pre_push<R: BufRead>(
     } else if needs_remote_tracking {
         // `remote` isn't a configured remote here, so this rarely finds
         // any refs.
-        excludes.extend(remote_tracking_refs(cwd, remote)?);
+        excludes.extend(remote_tracking_refs(repo.cwd(), remote)?);
     }
 
     // Some servers need the destination ref in the batch request. A
@@ -103,18 +102,18 @@ pub fn pre_push<R: BufRead>(
     let inc: Vec<&str> = includes.iter().map(String::as_str).collect();
     let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
     let extra: Vec<&str> = extra_args.iter().map(String::as_str).collect();
-    upload_in_range_with_args(cwd, config, remote, &inc, &exc, &extra, refspec, dry_run)
+    upload_in_range_with_args(repo, remote, &inc, &exc, &extra, refspec, dry_run)
 }
 
 /// The configured remote named `value`, or whose `remote.<name>.url` is
 /// `value`.
-fn matching_remote_name(cwd: &Path, config: &git_lfs_git::Config, value: &str) -> Option<String> {
+fn matching_remote_name(repo: &git_lfs_git::Repo, value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
     let out = std::process::Command::new("git")
         .arg("-C")
-        .arg(cwd)
+        .arg(repo.cwd())
         .args(["remote"])
         .output()
         .ok()?;
@@ -129,7 +128,7 @@ fn matching_remote_name(cwd: &Path, config: &git_lfs_git::Config, value: &str) -
         if name == value {
             return Some(name.to_owned());
         }
-        if config.get(&format!("remote.{name}.url")) == Some(value) {
+        if repo.config().get(&format!("remote.{name}.url")) == Some(value) {
             return Some(name.to_owned());
         }
     }
@@ -156,7 +155,7 @@ fn object_exists(cwd: &Path, oid: &str) -> bool {
 
 /// Whether `remote` is a URL, an SCP-style `host:path`, a name with an LFS
 /// endpoint, or a local directory.
-fn is_acceptable_remote(cwd: &Path, config: &git_lfs_git::Config, remote: &str) -> bool {
+fn is_acceptable_remote(repo: &git_lfs_git::Repo, remote: &str) -> bool {
     if remote.is_empty() {
         return false;
     }
@@ -168,7 +167,7 @@ fn is_acceptable_remote(cwd: &Path, config: &git_lfs_git::Config, remote: &str) 
         // allows.
         return true;
     }
-    if git_lfs_git::endpoint::endpoint_for_remote(cwd, config, Some(remote)).is_ok() {
+    if git_lfs_git::endpoint::endpoint_for_remote(repo, Some(remote)).is_ok() {
         return true;
     }
     std::path::Path::new(remote).is_dir()

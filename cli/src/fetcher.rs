@@ -12,7 +12,7 @@
 //! store works without an endpoint.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,9 +53,8 @@ pub struct LfsFetcher {
     /// branch itself. Servers that scope objects by branch reject requests
     /// without it.
     refspec: Option<Ref>,
-    /// Where to write `lfs.<url>.access`.
-    cwd: PathBuf,
-    config: Config,
+    /// Where `lfs.<url>.access` is read and written.
+    repo: git_lfs_git::Repo,
     /// The pure-SSH pools, shared with the lock check. `None` for an HTTP
     /// endpoint.
     ssh_pools: Option<Arc<SshPools>>,
@@ -71,8 +70,8 @@ impl LfsFetcher {
     ///
     /// Only fails if the runtime can't be built. An endpoint error is
     /// returned later, by the first method that needs the endpoint.
-    pub fn from_repo(cwd: &Path, config: &Config, store: &Store) -> std::io::Result<Self> {
-        Self::from_repo_with_remote(cwd, config, store, None, EndpointOperation::Download)
+    pub fn from_repo(repo: &git_lfs_git::Repo, store: &Store) -> std::io::Result<Self> {
+        Self::from_repo_with_remote(repo, store, None, EndpointOperation::Download)
     }
 
     /// Build a fetcher for the `operation` endpoint of `remote`.
@@ -80,8 +79,7 @@ impl LfsFetcher {
     /// push and pre-push pass the remote being pushed to and
     /// [`Upload`](EndpointOperation::Upload), so its push endpoint is used.
     pub fn from_repo_with_remote(
-        cwd: &Path,
-        config: &Config,
+        repo: &git_lfs_git::Repo,
         store: &Store,
         remote: Option<&str>,
         operation: EndpointOperation,
@@ -89,26 +87,25 @@ impl LfsFetcher {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let endpoint_info =
-            git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, remote, operation);
+        let endpoint_info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation);
         let endpoint_url = endpoint_info.as_ref().ok().map(|i| i.url.clone());
         // The API client takes its `http.*` settings from the endpoint URL.
         // For an SSH endpoint that's the SSH URL, so only the global
         // settings match. Transfers look them up for each action URL.
-        let clients = Arc::new(crate::http_client::Clients::load(config));
+        let clients = Arc::new(crate::http_client::Clients::load(repo.config()));
         let http = endpoint_url
             .as_deref()
             .map(|u| clients.for_url(u))
             .unwrap_or_default();
         let action_clients = HttpClients::per_url(move |url| clients.for_url(url));
-        let api = build_api_client_with(cwd, config, remote, operation, http.clone());
-        let mut transfer_config = transfer_config_for(config, endpoint_url.as_deref());
+        let api = build_api_client_with(repo, remote, operation, http.clone());
+        let mut transfer_config = transfer_config_for(repo.config(), endpoint_url.as_deref());
         transfer_config.remote = match remote {
             Some(remote) => remote.to_owned(),
-            None => default_remote(cwd, config),
+            None => default_remote(repo),
         };
         transfer_config.standalone = standalone_agent(
-            config,
+            repo.config(),
             endpoint_url.as_deref(),
             operation,
             &transfer_config.custom_adapters,
@@ -116,7 +113,7 @@ impl LfsFetcher {
         let standalone = transfer_config.standalone.is_some();
         transfer_config.action_auth = endpoint_url
             .as_deref()
-            .and_then(|url| storage_auth(cwd, config, url, remote, operation));
+            .and_then(|url| storage_auth(repo, url, remote, operation));
 
         // SSH endpoints pick a backend from `lfs.<url>.sshtransfer`.
         // `always` uses only pure SSH, `never` uses only HTTP with
@@ -129,7 +126,7 @@ impl LfsFetcher {
             .ok()
             .and_then(|info| info.ssh.as_ref().map(|ssh| (info.url.clone(), ssh.clone())))
             .map(|(url, ssh)| {
-                let mode = match read_sshtransfer_for(config, &url).as_deref() {
+                let mode = match read_sshtransfer_for(repo.config(), &url).as_deref() {
                     Some("always") => SshMode::Always,
                     Some("never") => SshMode::Never,
                     _ => SshMode::Negotiate,
@@ -138,7 +135,7 @@ impl LfsFetcher {
             });
         let ssh_pools = ssh_mode
             .as_ref()
-            .map(|(ssh, _)| Arc::new(SshPools::new(config, ssh.clone())));
+            .map(|(ssh, _)| Arc::new(SshPools::new(repo.config(), ssh.clone())));
         let transfer = match ssh_mode {
             Some((_, SshMode::Always)) => {
                 let pools = ssh_pools.clone().expect("SSH endpoint has pools");
@@ -179,8 +176,8 @@ impl LfsFetcher {
         };
         // An upload names the ref a push updates, as a lock does.
         let refspec = match operation {
-            EndpointOperation::Upload => git_lfs_git::refs::push_refspec(cwd, config, remote),
-            EndpointOperation::Download => git_lfs_git::refs::current_refspec(cwd, config),
+            EndpointOperation::Upload => git_lfs_git::refs::push_refspec(repo, remote),
+            EndpointOperation::Download => git_lfs_git::refs::current_refspec(repo),
         }
         .map(Ref::new);
         Ok(Self {
@@ -188,8 +185,7 @@ impl LfsFetcher {
             transfer,
             api,
             refspec,
-            cwd: cwd.to_path_buf(),
-            config: config.clone(),
+            repo: repo.clone(),
             ssh_pools,
             standalone,
             progress_names: Mutex::new(HashMap::new()),
@@ -267,12 +263,12 @@ impl LfsFetcher {
         }
         let url = api.endpoint().as_str();
         let key = format!("lfs.{url}.access");
-        if let Some(existing) = self.config.get(&key)
+        if let Some(existing) = self.repo.config().get(&key)
             && existing.eq_ignore_ascii_case("basic")
         {
             return;
         }
-        let _ = git_lfs_git::config::set(&self.cwd, ConfigScope::Local, &key, "basic");
+        let _ = git_lfs_git::config::set(self.repo.cwd(), ConfigScope::Local, &key, "basic");
     }
 
     /// Replace the ref sent with batch and lock requests.
@@ -349,7 +345,6 @@ impl LfsFetcher {
     /// so ssh isn't run a second time (the same test counts those runs).
     pub fn preflight_verify_locks(
         &self,
-        cwd: &Path,
         remote: Option<&str>,
         remote_label: &str,
         endpoint: &str,
@@ -374,8 +369,7 @@ impl LfsFetcher {
             .map_err(crate::push::PushCommandError::Fetch)?
             .clone();
         let client = crate::lock_client::build_lock_client_with_api(
-            cwd,
-            &self.config,
+            &self.repo,
             remote,
             rt,
             api,
@@ -384,8 +378,7 @@ impl LfsFetcher {
         .map_err(|e| crate::push::PushCommandError::Fetch(e.into()))?;
         crate::locks_verify::run(
             &client,
-            cwd,
-            &self.config,
+            &self.repo,
             remote_label,
             endpoint,
             self.refspec.as_ref(),
@@ -455,25 +448,23 @@ impl LfsFetcher {
 /// commands and the lockable hooks use this. [`LfsFetcher`] builds the same
 /// client.
 pub fn build_api_client(
-    cwd: &Path,
-    config: &Config,
+    repo: &git_lfs_git::Repo,
     remote: Option<&str>,
 ) -> Result<ApiClient, String> {
     let endpoint =
-        git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, remote, EndpointOperation::Upload)
+        git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, EndpointOperation::Upload)
             .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
-    let http = crate::http_client::build(config, &endpoint.url);
-    build_api_client_with(cwd, config, remote, EndpointOperation::Upload, http)
+    let http = crate::http_client::build(repo.config(), &endpoint.url);
+    build_api_client_with(repo, remote, EndpointOperation::Upload, http)
 }
 
 fn build_api_client_with(
-    cwd: &Path,
-    config: &Config,
+    repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     operation: EndpointOperation,
     http: reqwest::Client,
 ) -> Result<ApiClient, String> {
-    let info = git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, remote, operation)
+    let info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation)
         .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
     // An SSH endpoint gets its HTTPS form as the base URL. The href from
     // git-lfs-authenticate replaces it on each request.
@@ -489,21 +480,23 @@ fn build_api_client_with(
     // Requests go out without the username, which would otherwise be
     // sent as Basic auth with an empty password.
     let _ = url.set_username("");
-    let use_http_path = read_bool_default(config, "credential.useHttpPath", false);
+    let use_http_path = read_bool_default(repo.config(), "credential.useHttpPath", false);
     // Credential queries use the Git remote's URL when it has the same
     // scheme, host, and port as the endpoint, else the endpoint. The
     // remote is the one named or the default one. The API client uses
     // this URL in prompts and the credentials-not-found error too.
     let mut resolved_cred_url = None;
     if matches!(initial_auth, Auth::None) {
-        let default = default_remote(cwd, config);
+        let default = default_remote(repo);
         let remote_name = remote.unwrap_or(&default);
         let pushurl = match operation {
-            EndpointOperation::Upload => config.get(&format!("remote.{remote_name}.pushurl")),
+            EndpointOperation::Upload => {
+                repo.config().get(&format!("remote.{remote_name}.pushurl"))
+            }
             EndpointOperation::Download => None,
         };
         let mut git_url = pushurl
-            .or_else(|| git_lfs_git::endpoint::remote_url(config, remote_name))
+            .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
             .and_then(|raw| url::Url::parse(raw).ok())
             .filter(|gu| {
                 gu.scheme() == url.scheme()
@@ -523,21 +516,22 @@ fn build_api_client_with(
     let mut cred_url_for_helper = resolved_cred_url.clone().unwrap_or_else(|| url.clone());
     let _ = cred_url_for_helper.set_username("");
     // `private` is upstream's older name for `basic`.
-    let basic_access = config
+    let basic_access = repo
+        .config()
         .url_get("lfs", url.as_str(), "access")
         .is_some_and(|v| {
             let v = v.trim().to_ascii_lowercase();
             v == "basic" || v == "private"
         });
     let skip_wwwauth =
-        url_scoped_credential_bool(config, &cred_url_for_helper, "skipwwwauth", false);
+        url_scoped_credential_bool(repo.config(), &cred_url_for_helper, "skipwwwauth", false);
     let mut client = ApiClient::with_http_client(url.clone(), initial_auth, http)
-        .with_credential_helper(default_helper_chain(config, &cred_url_for_helper))
+        .with_credential_helper(default_helper_chain(repo.config(), &cred_url_for_helper))
         .with_use_http_path(use_http_path)
         .with_skip_wwwauth(skip_wwwauth)
         .with_basic_access(basic_access)
-        .with_batch_retries(positive_setting(config, "lfs.transfer.maxretries").unwrap_or(8))
-        .with_extra_headers(extra_header_source(config));
+        .with_batch_retries(positive_setting(repo.config(), "lfs.transfer.maxretries").unwrap_or(8))
+        .with_extra_headers(extra_header_source(repo.config()));
     if let Some(git_url) = resolved_cred_url {
         client = client.with_cred_url(git_url);
     }
@@ -546,7 +540,7 @@ fn build_api_client_with(
         // API call fails instead of running git-lfs-authenticate. Upstream
         // does this for any value other than `negotiate` and `never`. The
         // trace lines are upstream's.
-        let sshtransfer = read_sshtransfer_for(config, &info.url);
+        let sshtransfer = read_sshtransfer_for(repo.config(), &info.url);
         match sshtransfer.as_deref() {
             Some("always") => {
                 ssh_trace(format_args!(
@@ -556,10 +550,10 @@ fn build_api_client_with(
             }
             Some("never") => {
                 ssh_trace(format_args!("skipping pure SSH protocol"));
-                client = client.with_ssh_resolver(build_ssh_resolver(config, ssh_info));
+                client = client.with_ssh_resolver(build_ssh_resolver(repo.config(), ssh_info));
             }
             _ => {
-                client = client.with_ssh_resolver(build_ssh_resolver(config, ssh_info));
+                client = client.with_ssh_resolver(build_ssh_resolver(repo.config(), ssh_info));
             }
         }
     }
@@ -569,20 +563,19 @@ fn build_api_client_with(
 /// Credentials for storage requests that answer 401. See
 /// [`crate::action_auth`].
 fn storage_auth(
-    cwd: &Path,
-    config: &Config,
+    repo: &git_lfs_git::Repo,
     endpoint_url: &str,
     remote: Option<&str>,
     operation: EndpointOperation,
 ) -> Option<Arc<dyn git_lfs_transfer::ActionAuth>> {
     let endpoint = url::Url::parse(&http_compatible_endpoint(endpoint_url).ok()?).ok()?;
-    let default = default_remote(cwd, config);
+    let default = default_remote(repo);
     let remote_name = remote.unwrap_or(&default);
     let remote_url = match operation {
-        EndpointOperation::Upload => config.get(&format!("remote.{remote_name}.pushurl")),
+        EndpointOperation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
         EndpointOperation::Download => None,
     }
-    .or_else(|| git_lfs_git::endpoint::remote_url(config, remote_name))
+    .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
     .and_then(|u| url::Url::parse(u).ok());
     let mut helper_url = remote_url
         .clone()
@@ -591,12 +584,11 @@ fn storage_auth(
     let _ = helper_url.set_username("");
     let _ = helper_url.set_password(None);
     Some(Arc::new(crate::action_auth::StorageAuth::new(
-        cwd,
-        config,
+        repo,
         endpoint,
         remote_url,
-        default_helper_chain(config, &helper_url),
-        read_bool_default(config, "credential.useHttpPath", false),
+        default_helper_chain(repo.config(), &helper_url),
+        read_bool_default(repo.config(), "credential.useHttpPath", false),
     )))
 }
 
@@ -1243,8 +1235,8 @@ fn read_bool_default(config: &Config, key: &str, default: bool) -> bool {
 
 /// The remote to use when none is named, or `origin` if the config can't
 /// be read.
-fn default_remote(cwd: &Path, config: &Config) -> String {
-    git_lfs_git::endpoint::default_remote(cwd, config).unwrap_or_else(|_| "origin".to_owned())
+fn default_remote(repo: &git_lfs_git::Repo) -> String {
+    git_lfs_git::endpoint::default_remote(repo).unwrap_or_else(|_| "origin".to_owned())
 }
 
 #[cfg(test)]

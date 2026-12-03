@@ -61,12 +61,11 @@ pub struct PushOptions<'a> {
 
 /// Run `git lfs push`.
 pub fn push(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: &str,
     opts: &PushOptions<'_>,
 ) -> Result<PushOutcome, PushCommandError> {
-    if !is_remote_or_url(cwd, config, remote) {
+    if !is_remote_or_url(repo, remote) {
         return Err(PushCommandError::Usage(format!(
             "Invalid remote name: {remote:?}"
         )));
@@ -86,27 +85,19 @@ pub fn push(
     };
 
     if opts.object_id {
-        return push_by_oid(cwd, config, remote, effective_args, opts);
+        return push_by_oid(repo, remote, effective_args, opts);
     }
 
     if opts.all {
         let walk_refs = if effective_args.is_empty() {
-            all_local_refs(cwd)?
+            all_local_refs(repo.cwd())?
         } else {
             effective_args.to_vec()
         };
         let ref_strs: Vec<&str> = walk_refs.iter().map(String::as_str).collect();
-        let excludes_owned = remote_tracking_refs(cwd, remote)?;
+        let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
         let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-        return upload_in_range(
-            cwd,
-            config,
-            remote,
-            &ref_strs,
-            &excludes,
-            None,
-            opts.dry_run,
-        );
+        return upload_in_range(repo, remote, &ref_strs, &excludes, None, opts.dry_run);
     }
 
     if effective_args.is_empty() {
@@ -118,7 +109,7 @@ pub fn push(
     // Check refs first so a typo gets `Invalid ref argument` instead of
     // an error from `git rev-list`.
     for r in effective_args {
-        if !is_resolvable_ref(cwd, r) {
+        if !is_resolvable_ref(repo.cwd(), r) {
             return Err(PushCommandError::Usage(format!(
                 "Invalid ref argument: {r:?}"
             )));
@@ -126,18 +117,10 @@ pub fn push(
     }
 
     let ref_strs: Vec<&str> = effective_args.iter().map(String::as_str).collect();
-    let excludes_owned = remote_tracking_refs(cwd, remote)?;
+    let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
     let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-    let refspec = remote_ref_for(cwd, config, remote, effective_args);
-    upload_in_range(
-        cwd,
-        config,
-        remote,
-        &ref_strs,
-        &excludes,
-        refspec,
-        opts.dry_run,
-    )
+    let refspec = remote_ref_for(repo, remote, effective_args);
+    upload_in_range(repo, remote, &ref_strs, &excludes, refspec, opts.dry_run)
 }
 
 /// The ref to send with the upload of `refs`, if pushing them to `remote`
@@ -146,18 +129,13 @@ pub fn push(
 /// A batch carries one ref. Upstream uploads each ref on its own, with
 /// its own. `None` leaves it to the current branch, as for several refs
 /// and for arguments that aren't a branch or a tag.
-fn remote_ref_for(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    remote: &str,
-    refs: &[String],
-) -> Option<String> {
+fn remote_ref_for(repo: &git_lfs_git::Repo, remote: &str, refs: &[String]) -> Option<String> {
     let mut targets = refs
         .iter()
         .map(|name| {
             let out = Command::new("git")
                 .arg("-C")
-                .arg(cwd)
+                .arg(repo.cwd())
                 .args(["rev-parse", "--symbolic-full-name", name, "--"])
                 .output()
                 .ok()?;
@@ -165,8 +143,7 @@ fn remote_ref_for(
             let full = full.lines().next()?;
             match full.strip_prefix("refs/heads/") {
                 Some(branch) => Some(git_lfs_git::refs::push_refspec_for(
-                    cwd,
-                    config,
+                    repo,
                     Some(remote),
                     branch,
                 )),
@@ -188,8 +165,7 @@ fn remote_ref_for(
 /// Locks aren't verified, since there are no paths to check, like
 /// upstream.
 fn push_by_oid(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: &str,
     oids: &[String],
     opts: &PushOptions<'_>,
@@ -204,8 +180,8 @@ fn push_by_oid(
         ));
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
+    let store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
     let mut to_upload: Vec<ObjectSpec> = Vec::with_capacity(oids.len());
     for raw in oids {
         let oid = parse_oid(raw)?;
@@ -230,8 +206,7 @@ fn push_by_oid(
     }
 
     let fetcher = LfsFetcher::from_repo_with_remote(
-        cwd,
-        config,
+        repo,
         &store,
         Some(remote),
         git_lfs_git::endpoint::Operation::Upload,
@@ -287,16 +262,16 @@ fn parse_oid(raw: &str) -> Result<Oid, PushCommandError> {
 /// endpoint.
 ///
 /// The last case lets a repository without remotes push to `lfs.url`.
-fn is_remote_or_url(cwd: &Path, config: &git_lfs_git::Config, name: &str) -> bool {
+fn is_remote_or_url(repo: &git_lfs_git::Repo, name: &str) -> bool {
     if name.contains("://") || name.starts_with("git@") || std::path::Path::new(name).is_absolute()
     {
         return true;
     }
     let key = format!("remote.{name}.url");
-    if config.get(&key).is_some() {
+    if repo.config().get(&key).is_some() {
         return true;
     }
-    git_lfs_git::endpoint::endpoint_for_remote(cwd, config, Some(name)).is_ok()
+    git_lfs_git::endpoint::endpoint_for_remote(repo, Some(name)).is_ok()
 }
 
 /// Whether `r` resolves to a commit.
@@ -347,24 +322,14 @@ fn all_local_refs(cwd: &Path) -> Result<Vec<String>, PushCommandError> {
 /// it, after the others are uploaded. `refspec` is sent with the batch
 /// requests. With `dry_run`, only print what would be uploaded.
 pub(crate) fn upload_in_range(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: &str,
     includes: &[&str],
     excludes: &[&str],
     refspec: Option<String>,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
-    upload_in_range_with_args(
-        cwd,
-        config,
-        remote,
-        includes,
-        excludes,
-        &[],
-        refspec,
-        dry_run,
-    )
+    upload_in_range_with_args(repo, remote, includes, excludes, &[], refspec, dry_run)
 }
 
 /// Like [`upload_in_range`], with extra arguments for `git rev-list`.
@@ -375,8 +340,7 @@ pub(crate) fn upload_in_range(
 /// a remote-tracking ref is stale.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_in_range_with_args(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: &str,
     includes: &[&str],
     excludes: &[&str],
@@ -384,10 +348,10 @@ pub(crate) fn upload_in_range_with_args(
     refspec: Option<String>,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
+    let store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
     let pointers = git_lfs_git::scanner::scan_pointers_with_args(
-        cwd,
+        repo.cwd(),
         includes,
         excludes,
         extra_rev_list_args,
@@ -431,7 +395,8 @@ pub(crate) fn upload_in_range_with_args(
             .chain(corrupt.iter().map(|(s, _)| s))
             .filter_map(|s| s.oid.parse().ok())
             .collect();
-        let full = git_lfs_git::scanner::scan_pointers_with_args(cwd, includes, excludes, &[])?;
+        let full =
+            git_lfs_git::scanner::scan_pointers_with_args(repo.cwd(), includes, excludes, &[])?;
         for entry in full {
             if known.contains(&entry.oid) {
                 continue;
@@ -473,8 +438,7 @@ pub(crate) fn upload_in_range_with_args(
     }
 
     let mut fetcher = LfsFetcher::from_repo_with_remote(
-        cwd,
-        config,
+        repo,
         &store,
         Some(remote),
         git_lfs_git::endpoint::Operation::Upload,
@@ -487,16 +451,16 @@ pub(crate) fn upload_in_range_with_args(
     // for every path changed in the range, not only LFS files, since a
     // file can be lockable without being in LFS.
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
-        cwd,
-        config,
+        repo,
         Some(remote),
         git_lfs_git::endpoint::Operation::Upload,
     )
     .map_err(|e| std::io::Error::other(e.to_string()))?
     .url;
-    let changed_paths = changed_paths_in_range(cwd, includes, excludes, extra_rev_list_args)?;
+    let changed_paths =
+        changed_paths_in_range(repo.cwd(), includes, excludes, extra_rev_list_args)?;
     let theirs_blockers: Vec<git_lfs_api::Lock> =
-        match fetcher.preflight_verify_locks(cwd, Some(remote), remote, &endpoint)? {
+        match fetcher.preflight_verify_locks(Some(remote), remote, &endpoint)? {
             crate::locks_verify::Outcome::Aborted => {
                 return Ok(PushOutcome {
                     report: Report::default(),
@@ -567,7 +531,7 @@ pub(crate) fn upload_in_range_with_args(
         };
 
     if !truly_missing.is_empty() {
-        let allow = allow_incomplete_push(config);
+        let allow = allow_incomplete_push(repo.config());
         if !allow {
             for (spec, _) in &truly_missing {
                 eprintln!(
@@ -629,7 +593,7 @@ pub(crate) fn upload_in_range_with_args(
         Ok(Report::default())
     } else {
         fetcher.set_progress_names(&paths);
-        crate::fetch::print_starting_progress(config, "Uploading", total);
+        crate::fetch::print_starting_progress(repo.config(), "Uploading", total);
         let uploaded = fetcher.upload_many(to_upload);
         fetcher.persist_access_mode();
         uploaded

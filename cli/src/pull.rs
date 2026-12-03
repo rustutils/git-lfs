@@ -39,8 +39,7 @@ pub enum PullCommandError {
 /// Run `git lfs pull` with the given arguments and include and exclude
 /// patterns.
 pub fn pull_with_filter(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     args: &[String],
     include: &[String],
     exclude: &[String],
@@ -59,10 +58,10 @@ pub fn pull_with_filter(
         exclude,
         announce_refs: false,
     };
-    let outcome = fetch::fetch(cwd, config, &opts)?;
+    let outcome = fetch::fetch(repo, &opts)?;
     // Like upstream, the objects that did download are checked out before
     // the failures are reported.
-    checkout(cwd, config, include, exclude)?;
+    checkout(repo, include, exclude)?;
     if !outcome.report.failed.is_empty() {
         return Err(PullCommandError::FetchFailures(outcome.endpoint));
     }
@@ -72,14 +71,13 @@ pub fn pull_with_filter(
 /// Replace the pointer files whose objects are in the store with their
 /// content.
 fn checkout(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     include: &[String],
     exclude: &[String],
 ) -> Result<(), PullCommandError> {
     // Like upstream's `newSingleCheckout`, which checks
     // `filter.lfs.clean`. The objects are already fetched.
-    if !smudge_filter_installed(config) {
+    if !smudge_filter_installed(repo.config()) {
         println!(
             "Skipping object checkout, Git LFS is not installed for this repository.\n\
              Consider installing it with 'git lfs install'."
@@ -87,22 +85,22 @@ fn checkout(
         return Ok(());
     }
 
-    if is_bare_repo(cwd) {
+    if is_bare_repo(repo.cwd()) {
         return Ok(());
     }
 
     // Filter like fetch did, so an excluded file isn't written even if
     // its object happens to be in the store.
-    let include_set = fetch::build_pattern_set(config, include, "lfs.fetchinclude")?;
-    let exclude_set = fetch::build_pattern_set(config, exclude, "lfs.fetchexclude")?;
+    let include_set = fetch::build_pattern_set(repo.config(), include, "lfs.fetchinclude")?;
+    let exclude_set = fetch::build_pattern_set(repo.config(), exclude, "lfs.fetchexclude")?;
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(config) {
+    let mut store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
-    let repo_root = repo_root(cwd)?;
-    let smudge_extensions = collect_smudge_extensions(config);
+    let repo_root = repo_root(repo.cwd())?;
+    let smudge_extensions = collect_smudge_extensions(repo.config());
     // The index rather than HEAD's tree, so files outside a sparse
     // checkout are left alone.
     let pointers = scan_index_lfs(&repo_root)?;

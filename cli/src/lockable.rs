@@ -36,10 +36,10 @@ impl HeldLocks {
     ///
     /// Only if the cache can't be read is the server asked, as upstream
     /// does too.
-    pub fn load(cwd: &Path, config: &git_lfs_git::Config) -> Self {
-        match crate::lock_cache::read_checked(cwd, config) {
+    pub fn load(repo: &git_lfs_git::Repo) -> Self {
+        match crate::lock_cache::read_checked(repo) {
             Some(locks) => Self::from_paths(locks.into_iter().map(|l| l.path).collect()),
-            None => Self::from_server(cwd, config),
+            None => Self::from_server(repo),
         }
     }
 
@@ -57,7 +57,7 @@ impl HeldLocks {
     /// Any failure stops the query and keeps the locks found so far, so a
     /// hook never fails because of it. A failure on the first page gives
     /// `Empty`, which makes every lockable file read-only.
-    fn from_server(cwd: &Path, config: &git_lfs_git::Config) -> Self {
+    fn from_server(repo: &git_lfs_git::Repo) -> Self {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -65,7 +65,7 @@ impl HeldLocks {
             return Self::Empty;
         };
         let Ok(client) =
-            crate::lock_client::build_lock_client(cwd, config, None, std::sync::Arc::new(runtime))
+            crate::lock_client::build_lock_client(repo, None, std::sync::Arc::new(runtime))
         else {
             return Self::Empty;
         };
@@ -118,17 +118,17 @@ pub fn enforce_readonly_if_lockable(cwd: &Path, attrs: &AttrSet, path: &str) -> 
 ///
 /// The post-checkout, post-commit, and post-merge hooks call this. The
 /// locks are only looked up if some file is lockable.
-pub fn enforce_workdir(cwd: &Path, config: &git_lfs_git::Config) -> io::Result<()> {
-    if !lockable_readonly_enabled(config) {
+pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
+    if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    let attrs = AttrSet::from_workdir(cwd)?;
-    let files = ls_files(cwd)?;
+    let attrs = AttrSet::from_workdir(repo.cwd())?;
+    let files = ls_files(repo.cwd())?;
     if !files.iter().any(|f| attrs.is_lockable(f)) {
         return Ok(());
     }
-    let held = HeldLocks::load(cwd, config);
-    apply_modes(cwd, files, &attrs, &held)
+    let held = HeldLocks::load(repo);
+    apply_modes(repo.cwd(), files, &attrs, &held)
 }
 
 /// Whether lockable files should be made read-only.

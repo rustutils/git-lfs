@@ -69,22 +69,21 @@ pub struct Options {
 /// The code is 0 if everything is fine, 1 if a problem was found, and 128
 /// outside a repository.
 pub fn run(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     refspec: Option<&str>,
     opts: &Options,
 ) -> Result<i32, FsckError> {
     // t-fsck.sh expects this on stdout.
-    if !is_in_git_repo(cwd) {
+    if !is_in_git_repo(repo.cwd()) {
         println!("Not in a Git repository.");
         return Ok(128);
     }
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
+    let store = Store::new(repo.lfs_dir()?);
     let r = refspec.unwrap_or("HEAD");
 
     // Check the ref first so a typo gets upstream's message rather than a
     // failed rev-list.
-    if !crate::fetch::is_resolvable_ref(cwd, r) {
+    if !crate::fetch::is_resolvable_ref(repo.cwd(), r) {
         return Err(FsckError::Other(format!("Git can't resolve ref: {r:?}")));
     }
 
@@ -95,8 +94,8 @@ pub fn run(
         // Objects that fetch wouldn't download aren't expected locally.
         // Upstream only applies `lfs.fetchexclude` here, and reports
         // what `lfs.fetchinclude` leaves out as missing. See NOTES.md.
-        let include_set = fetch_filter_set(config, "lfs.fetchinclude")?;
-        let exclude_set = fetch_filter_set(config, "lfs.fetchexclude")?;
+        let include_set = fetch_filter_set(repo.config(), "lfs.fetchinclude")?;
+        let exclude_set = fetch_filter_set(repo.config(), "lfs.fetchexclude")?;
         // Like upstream's `ScanRef`, a single ref is checked without its
         // history. Only a range walks the commits in it.
         let walk: &[&str] = if r.contains("..") {
@@ -104,7 +103,7 @@ pub fn run(
         } else {
             &["--no-walk"]
         };
-        let pointers = scan_pointers_with_args(cwd, &[r], &[], walk)?;
+        let pointers = scan_pointers_with_args(repo.cwd(), &[r], &[], walk)?;
         let check = |entry: &PointerEntry, corrupt_oids: &mut Vec<Oid>| -> std::io::Result<()> {
             if !crate::fetch::path_passes_filter(entry.path.as_deref(), &include_set, &exclude_set)
             {
@@ -147,7 +146,7 @@ pub fn run(
         if refspec.is_none() {
             let seen: std::collections::HashSet<_> =
                 pointers.iter().map(|e| (e.oid, e.path.clone())).collect();
-            for entry in scan_index_pointers(cwd, "HEAD")? {
+            for entry in scan_index_pointers(repo.cwd(), "HEAD")? {
                 if !seen.contains(&(entry.oid, entry.path.clone())) {
                     check(&entry, &mut corrupt_oids)?;
                 }
@@ -157,8 +156,8 @@ pub fn run(
 
     let mut unexpected: usize = 0;
     if matches!(opts.mode, Mode::Pointers | Mode::Both) {
-        let blobs = scan_tree_blobs(cwd, r)?;
-        let mut batch = CatFileBatch::spawn(cwd)?;
+        let blobs = scan_tree_blobs(repo.cwd(), r)?;
+        let mut batch = CatFileBatch::spawn(repo.cwd())?;
         // Read attributes from the tree, not the working tree, which may
         // be empty or out of date.
         let attrs = build_tree_attrs(&blobs, &mut batch)?;

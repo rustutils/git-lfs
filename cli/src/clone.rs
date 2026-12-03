@@ -91,7 +91,8 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
     // Like upstream, work from inside the clone. Child processes, such as
     // a custom transfer adapter for a local remote, start there too.
     std::env::set_current_dir(&clonedir)?;
-    let config = &crate::load_config(&clonedir);
+    let repo = &crate::open_repo(&clonedir);
+    let _config = repo.config();
 
     // An empty repository has no HEAD commit. Upstream skips the pull
     // then too.
@@ -115,9 +116,9 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
                 exclude: &decoded.exclude,
                 announce_refs: false,
             };
-            fetch::fetch(&clonedir, config, &opts)?;
+            fetch::fetch(repo, &opts)?;
         } else {
-            pull::pull_with_filter(&clonedir, config, &[], &decoded.include, &decoded.exclude)?;
+            pull::pull_with_filter(repo, &[], &decoded.include, &decoded.exclude)?;
             if decoded.recurse_submodules {
                 // Git passes the `-c` options on to submodules, so they
                 // have pointer files too.
@@ -141,7 +142,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
             skip_repo: false,
             skip_smudge: false,
         };
-        install::install_all_hooks(&clonedir, config, &opts)?;
+        install::install_all_hooks(repo, &opts)?;
     }
 
     Ok(())

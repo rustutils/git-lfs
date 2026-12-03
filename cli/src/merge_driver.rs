@@ -50,22 +50,18 @@ pub struct MergeDriverOpts<'a> {
     pub marker_size: u32,
 }
 
-pub fn run(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &MergeDriverOpts<'_>,
-) -> Result<u8, MergeDriverError> {
+pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, MergeDriverError> {
     let (ancestor, current, other, output) =
         match (opts.ancestor, opts.current, opts.other, opts.output) {
             (Some(o), Some(a), Some(b), Some(out)) => (o, a, b, out),
             _ => return Err(MergeDriverError::MissingOptions),
         };
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    let smudge_extensions = crate::collect_smudge_extensions(config);
-    let clean_extensions = crate::collect_clean_extensions(config);
-    let fetcher = LfsFetcher::from_repo(cwd, config, &store)?;
+    let store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    let smudge_extensions = crate::collect_smudge_extensions(repo.config());
+    let clean_extensions = crate::collect_clean_extensions(repo.config());
+    let fetcher = LfsFetcher::from_repo(repo, &store)?;
 
     let tmp_dir = store.tmp_dir();
     fs::create_dir_all(&tmp_dir)?;

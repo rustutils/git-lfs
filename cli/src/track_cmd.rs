@@ -17,8 +17,7 @@ use crate::lockable::{self, HeldLocks};
 use crate::track::{self, LockableMode, TrackOptions, TrackResult, unescape_attr_pattern};
 
 pub struct Args<'a> {
-    pub cwd: &'a Path,
-    pub config: &'a git_lfs_git::Config,
+    pub repo: &'a git_lfs_git::Repo,
     pub patterns: &'a [String],
     pub lockable: bool,
     pub not_lockable: bool,
@@ -41,26 +40,26 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // `.gitattributes` in the current directory is the one edited, or the
     // one at the root when run from outside the work tree with
     // `GIT_WORK_TREE` set.
-    let work_tree = match check_repo_context(args.cwd) {
+    let work_tree = match check_repo_context(args.repo.cwd()) {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
-    if let Err(code) = verify_repository_version(args.cwd) {
+    if let Err(code) = verify_repository_version(args.repo.cwd()) {
         return Ok(code);
     }
-    let attrs_dir = if git_bool(args.cwd, "--is-inside-work-tree") == Some(true) {
-        args.cwd.to_path_buf()
+    let attrs_dir = if git_bool(args.repo.cwd(), "--is-inside-work-tree") == Some(true) {
+        args.repo.cwd().to_path_buf()
     } else {
         work_tree.clone()
     };
 
     // Best effort, like upstream.
     if !git_lfs_git::config::env_bool("GIT_LFS_TRACK_NO_INSTALL_HOOKS", false) {
-        let _ = install::try_install_hooks(args.cwd, args.config);
+        let _ = install::try_install_hooks(args.repo);
     }
 
     if args.patterns.is_empty() {
-        return list(args.cwd, args.config, args.json, args.no_excluded);
+        return list(args.repo, args.json, args.no_excluded);
     }
 
     // A pattern that matches a forbidden file is left out, as in
@@ -68,7 +67,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // the message.
     let mut allowed: Vec<String> = Vec::new();
     for pat in args.patterns {
-        let forbidden = track::forbidden_matches(args.cwd, pat);
+        let forbidden = track::forbidden_matches(args.repo.cwd(), pat);
         for file in &forbidden {
             println!(
                 "Pattern '{pat}' matches forbidden file '{file}'. If you would like \
@@ -93,12 +92,12 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
     // has it for the same path, so `git lfs track x` run in `a` finds
     // `a/x` in the root file. With `--lockable` or `--not-lockable`, the
     // entry must also have the requested state.
-    let cwd_prefix = git_rev_parse_show_prefix(args.cwd).unwrap_or_default();
+    let cwd_prefix = git_rev_parse_show_prefix(args.repo.cwd()).unwrap_or_default();
     // The work tree's root isn't always next to the Git directory: not in
     // a linked worktree or a submodule.
-    let known_full: Vec<(String, bool)> = match git_lfs_git::path::work_tree_root(args.cwd)
+    let known_full: Vec<(String, bool)> = match git_lfs_git::path::work_tree_root(args.repo.cwd())
         .ok()
-        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root, args.config).ok())
+        .and_then(|root| git_lfs_git::attr::list_lfs_patterns(&root, args.repo.config()).ok())
     {
         Some(listing) => listing
             .tracked()
@@ -145,7 +144,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
                 .collect(),
         }
     } else {
-        track::track(&attrs_dir, args.config, &to_track, opts)?
+        track::track(&attrs_dir, args.repo.config(), &to_track, opts)?
     };
 
     // Report in argument order. `outcome.patterns` holds the arguments
@@ -185,7 +184,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
 
     for p in &outcome.patterns {
         let restage = !matches!(p.result, TrackResult::AlreadyTracked);
-        let matches = lockable::ls_files_matching(args.cwd, &p.pattern)?;
+        let matches = lockable::ls_files_matching(args.repo.cwd(), &p.pattern)?;
         if restage {
             if args.verbose {
                 println!(
@@ -199,7 +198,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
                     println!("Touching \"{path}\"");
                 }
                 if !args.dry_run
-                    && let Err(e) = touch_mtime(args.cwd, path)
+                    && let Err(e) = touch_mtime(args.repo.cwd(), path)
                 {
                     eprintln!("Error marking {} modified: {e}", go_quote(path));
                     saw_error = true;
@@ -213,13 +212,13 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
         match lockable {
             LockableMode::Yes => {
                 if attrs.is_none() {
-                    attrs = Some(git_lfs_git::AttrSet::from_workdir(args.cwd)?);
+                    attrs = Some(git_lfs_git::AttrSet::from_workdir(args.repo.cwd())?);
                 }
                 if held.is_none() {
-                    held = Some(HeldLocks::load(args.cwd, args.config));
+                    held = Some(HeldLocks::load(args.repo));
                 }
                 lockable::apply_modes(
-                    args.cwd,
+                    args.repo.cwd(),
                     matches,
                     attrs.as_ref().unwrap(),
                     held.as_ref().unwrap(),
@@ -227,7 +226,7 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
             }
             LockableMode::No => {
                 for path in &matches {
-                    lockable::force_writable(args.cwd, path)?;
+                    lockable::force_writable(args.repo.cwd(), path)?;
                 }
             }
             LockableMode::Default => {}
@@ -248,12 +247,11 @@ pub fn run(args: Args<'_>) -> Result<u8, Box<dyn std::error::Error>> {
 
 /// List the tracked and excluded patterns, for `track` with no patterns.
 fn list(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     json: bool,
     no_excluded: bool,
 ) -> Result<u8, Box<dyn std::error::Error>> {
-    let listing = git_lfs_git::attr::list_lfs_patterns(cwd, config)?;
+    let listing = git_lfs_git::attr::list_lfs_patterns(repo.cwd(), repo.config())?;
     if json {
         // t-track.sh compares this with upstream's output, so the key
         // order and single-space indent matter.

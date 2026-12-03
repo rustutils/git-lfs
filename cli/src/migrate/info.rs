@@ -60,11 +60,7 @@ struct Entry {
 
 const LFS_GROUP: &str = "LFS Objects";
 
-pub fn info(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &InfoOptions,
-) -> Result<(), MigrateError> {
+pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateError> {
     if opts.everything && (!opts.include_ref.is_empty() || !opts.exclude_ref.is_empty()) {
         return Err(MigrateError::Usage(
             "Cannot use --everything with --include-ref or --exclude-ref".into(),
@@ -94,7 +90,7 @@ pub fn info(
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(cwd, &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());
@@ -105,9 +101,9 @@ pub fn info(
             exclude_refs.push(r.clone());
         }
     }
-    super::validate_refs(cwd, &include_refs, &exclude_refs)?;
+    super::validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
     super::exclude_remote_refs(
-        cwd,
+        repo,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
         opts.skip_fetch,
@@ -116,23 +112,23 @@ pub fn info(
     if include_refs.is_empty() {
         return Ok(());
     }
-    if super::export::any_attrs_symlink(cwd, &include_refs) {
+    if super::export::any_attrs_symlink(repo.cwd(), &include_refs) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
     }
     if opts.fixup {
-        return info_fixup(cwd, config, opts, &include_refs, &exclude_refs);
+        return info_fixup(repo, opts, &include_refs, &exclude_refs);
     }
 
-    let include = build_patterns(config, &opts.include);
-    let exclude = build_patterns(config, &opts.exclude);
+    let include = build_patterns(repo.config(), &opts.include);
+    let exclude = build_patterns(repo.config(), &opts.exclude);
 
     let include_strs: Vec<&str> = include_refs.iter().map(String::as_str).collect();
     let exclude_strs: Vec<&str> = exclude_refs.iter().map(String::as_str).collect();
-    let entries = rev_list(cwd, &include_strs, &exclude_strs)?;
+    let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;
 
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+    let mut bcheck = CatFileBatchCheck::spawn(repo.cwd())?;
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
     let mut lfs_entry = Entry::default();
 
@@ -168,7 +164,7 @@ pub fn info(
     drop(bcheck);
 
     if !pointer_candidates.is_empty() {
-        let mut batch = CatFileBatch::spawn(cwd)?;
+        let mut batch = CatFileBatch::spawn(repo.cwd())?;
         for (oid, name, blob_size) in pointer_candidates {
             let Some(blob) = batch.read(&oid)? else {
                 continue;
@@ -198,15 +194,14 @@ pub fn info(
 /// `.gitattributes` files, plus `info/attributes` and the global
 /// attributes file. Each path and blob is counted once.
 fn info_fixup(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &InfoOptions,
     include_refs: &[String],
     exclude_refs: &[String],
 ) -> Result<(), MigrateError> {
-    let info_attrs = super::pipeline::read_info_attrs(cwd).unwrap_or_default();
-    let global_attrs = super::pipeline::read_global_attrs(config).unwrap_or_default();
-    let mut batch = CatFileBatch::spawn(cwd)?;
+    let info_attrs = super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default();
+    let global_attrs = super::pipeline::read_global_attrs(repo.config()).unwrap_or_default();
+    let mut batch = CatFileBatch::spawn(repo.cwd())?;
     // Contents of `.gitattributes` blobs, and which blobs are pointers,
     // by blob ID, since most commits share them.
     let mut attrs_blobs: HashMap<String, Vec<u8>> = HashMap::new();
@@ -214,9 +209,9 @@ fn info_fixup(
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
 
-    for commit in commits_in_range(cwd, include_refs, exclude_refs)? {
+    for commit in commits_in_range(repo.cwd(), include_refs, exclude_refs)? {
         let blobs =
-            scan_tree_blobs(cwd, &commit).map_err(|e| MigrateError::Other(e.to_string()))?;
+            scan_tree_blobs(repo.cwd(), &commit).map_err(|e| MigrateError::Other(e.to_string()))?;
 
         // The last list added takes precedence, so add from lowest to
         // highest: the global file, `.gitattributes` from shallow to

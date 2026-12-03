@@ -42,11 +42,7 @@ pub struct ExportOptions {
     pub yes: bool,
 }
 
-pub fn export(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &ExportOptions,
-) -> Result<Stats, MigrateError> {
+pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, MigrateError> {
     // Before the dirty check: t-migrate-export expects this error even
     // on a dirty tree.
     if opts.include.is_empty() {
@@ -55,7 +51,7 @@ pub fn export(
         ));
     }
     if let Some(remote) = opts.remote.as_deref()
-        && !remote_exists(cwd, remote)
+        && !remote_exists(repo.cwd(), remote)
     {
         return Err(MigrateError::Other(format!(
             "Invalid remote {remote} provided"
@@ -64,19 +60,19 @@ pub fn export(
 
     // Before the dirty check, since Git reports a symlinked
     // `.gitattributes` as modified. Only HEAD is checked.
-    if any_attrs_symlink(cwd, &["HEAD".to_owned()]) {
+    if any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
     }
 
-    ensure_working_copy_clean(cwd, opts.yes)?;
+    ensure_working_copy_clean(repo.cwd(), opts.yes)?;
 
     let sel = RefSelection {
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(cwd, &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());
@@ -87,9 +83,9 @@ pub fn export(
             exclude_refs.push(r.clone());
         }
     }
-    super::validate_refs(cwd, &include_refs, &exclude_refs)?;
+    super::validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
     super::exclude_remote_refs(
-        cwd,
+        repo,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
         opts.skip_fetch,
@@ -101,15 +97,14 @@ pub fn export(
         ));
     }
 
-    print_pre_migrate_refs(cwd, &include_refs);
+    print_pre_migrate_refs(repo.cwd(), &include_refs);
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    let include = build_patterns(config, &opts.include);
-    let exclude = build_patterns(config, &opts.exclude);
+    let store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    let include = build_patterns(repo.config(), &opts.include);
+    let exclude = build_patterns(repo.config(), &opts.exclude);
     download_missing(
-        cwd,
-        config,
+        repo,
         &store,
         (&include_refs, &exclude_refs),
         (&include, &exclude),
@@ -126,7 +121,7 @@ pub fn export(
     let mut object_map = create_object_map(opts.object_map.as_deref())?;
 
     let stats = run_pipeline(
-        cwd,
+        repo.cwd(),
         &include_refs,
         &exclude_refs,
         super::transform::Options {
@@ -149,19 +144,19 @@ pub fn export(
     // fast-import only updates the refs that were walked. Move the
     // others that pointed at a rewritten commit, as upstream does.
     if !oid_map.is_empty() {
-        update_local_refs(cwd, &oid_map)?;
+        update_local_refs(repo.cwd(), &oid_map)?;
     }
 
     if let Some(out) = &mut object_map {
         write_object_map(out, &oid_map, &stats.commit_marks).map_err(MigrateError::Io)?;
     }
 
-    refresh_working_tree(cwd)?;
+    refresh_working_tree(repo.cwd())?;
 
     // Upstream prunes here too, and t-migrate-export checks that the
     // exported objects are gone. It comes after the checkout, so the
     // index no longer has the exported pointers.
-    prune_unreferenced(cwd, config, &store)?;
+    prune_unreferenced(repo, &store)?;
 
     println!(
         "Expanded {} pointer(s) ({}). Untracked {} pattern(s).",
@@ -174,16 +169,12 @@ pub fn export(
 
 /// Delete the local objects that `git lfs prune` would, with no days of
 /// recent refs, like upstream. Errors deleting a file are ignored.
-fn prune_unreferenced(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    store: &Store,
-) -> Result<(), MigrateError> {
+fn prune_unreferenced(repo: &git_lfs_git::Repo, store: &Store) -> Result<(), MigrateError> {
     let local = store.each_object().map_err(MigrateError::Io)?;
     if local.is_empty() {
         return Ok(());
     }
-    let retained = crate::prune::retained_after_export(cwd, config)
+    let retained = crate::prune::retained_after_export(repo)
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     for (oid, _) in local {
         if !retained.contains(&oid) && oid != git_lfs_pointer::Oid::EMPTY {
@@ -481,8 +472,7 @@ fn rewrite_tag(
 /// path the patterns match. A repository whose remote has no LFS endpoint
 /// skips this, and its objects must already be local.
 fn download_missing(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     store: &Store,
     (include_refs, exclude_refs): (&[String], &[String]),
     (include, exclude): (&Option<PathPatterns>, &Option<PathPatterns>),
@@ -490,14 +480,12 @@ fn download_missing(
 ) -> Result<(), MigrateError> {
     use git_lfs_git::endpoint::Operation;
 
-    if git_lfs_git::endpoint::resolve_endpoint_for(cwd, config, remote, Operation::Download)
-        .is_err()
-    {
+    if git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Download).is_err() {
         return Ok(());
     }
     let inc: Vec<&str> = include_refs.iter().map(String::as_str).collect();
     let exc: Vec<&str> = exclude_refs.iter().map(String::as_str).collect();
-    let pointers = git_lfs_git::scanner::scan_pointers(cwd, &inc, &exc)
+    let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     let specs: Vec<git_lfs_api::ObjectSpec> = pointers
         .into_iter()
@@ -516,14 +504,9 @@ fn download_missing(
         return Ok(());
     }
 
-    let fetcher = crate::fetcher::LfsFetcher::from_repo_with_remote(
-        cwd,
-        config,
-        store,
-        remote,
-        Operation::Download,
-    )
-    .map_err(MigrateError::Io)?;
+    let fetcher =
+        crate::fetcher::LfsFetcher::from_repo_with_remote(repo, store, remote, Operation::Download)
+            .map_err(MigrateError::Io)?;
     let report = fetcher
         .download_many(specs)
         .map_err(|e| MigrateError::Other(e.to_string()))?;

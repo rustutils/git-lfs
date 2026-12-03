@@ -29,37 +29,37 @@ pub enum EnvError {
     Io(#[from] std::io::Error),
 }
 
-pub fn run(cwd: &Path, config: &Config) -> Result<(), EnvError> {
-    warn_clashes(config);
+pub fn run(repo: &git_lfs_git::Repo) -> Result<(), EnvError> {
+    warn_clashes(repo.config());
     println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
     println!("{}", git_version());
     println!();
 
-    let git_dir = git_lfs_git::git_dir(cwd).ok();
-    let common_dir = git_lfs_git::git_common_dir(cwd).ok();
+    let git_dir = git_lfs_git::git_dir(repo.cwd()).ok();
+    let common_dir = git_lfs_git::git_common_dir(repo.cwd()).ok();
 
     if let Some(git_dir) = git_dir.as_ref() {
-        emit_endpoints(cwd, config);
+        emit_endpoints(repo);
         // The two only differ in linked worktrees.
         let common = common_dir.as_deref().unwrap_or(git_dir);
-        emit_paths_in_repo(cwd, config, git_dir, common);
+        emit_paths_in_repo(repo, git_dir, common);
     } else {
         emit_paths_outside_repo();
     }
 
-    emit_settings(config);
+    emit_settings(repo.config());
     match git_dir.as_ref() {
         Some(_) => {
-            let lfs_dir = git_lfs_git::lfs_dir(cwd, config).unwrap_or_default();
+            let lfs_dir = repo.lfs_dir().unwrap_or_default();
             println!("LfsStorageDir={}", lfs_dir.display());
         }
         None => println!("LfsStorageDir=lfs"),
     }
-    println!("AccessDownload={}", endpoint_access(cwd, config, false));
-    println!("AccessUpload={}", endpoint_access(cwd, config, true));
-    let tus = bool_config(config, "lfs.tustransfers");
-    let basic_only = bool_config(config, "lfs.basictransfersonly");
-    let customs = custom_transfer_methods(config);
+    println!("AccessDownload={}", endpoint_access(repo, false));
+    println!("AccessUpload={}", endpoint_access(repo, true));
+    let tus = bool_config(repo.config(), "lfs.tustransfers");
+    let basic_only = bool_config(repo.config(), "lfs.basictransfersonly");
+    let customs = custom_transfer_methods(repo.config());
     println!(
         "DownloadTransfers={}",
         transfer_list(&customs, false, basic_only)
@@ -73,12 +73,12 @@ pub fn run(cwd: &Path, config: &Config) -> Result<(), EnvError> {
         ("FetchExclude", "lfs.fetchexclude"),
         ("FetchInclude", "lfs.fetchinclude"),
     ] {
-        let paths = clean_paths(config, key);
+        let paths = clean_paths(repo.config(), key);
         if !paths.is_empty() {
             println!("{name}={}", paths.join(", "));
         }
     }
-    for ext in git_lfs_git::extension::list_extensions(config) {
+    for ext in git_lfs_git::extension::list_extensions(repo.config()) {
         println!("Extension[{}]={}", ext.priority, ext.name);
     }
 
@@ -109,7 +109,7 @@ pub fn run(cwd: &Path, config: &Config) -> Result<(), EnvError> {
     // Outside a repository this still finds global and system values. A
     // config that can't be read prints `""`.
     for key in FILTER_KEYS {
-        let value = config.get(key).unwrap_or_default();
+        let value = repo.config().get(key).unwrap_or_default();
         println!("git config {key} = {value:?}");
     }
 
@@ -185,18 +185,18 @@ fn without_password(url: &str) -> String {
 /// `GIT_LFS_URL` is set. With another default remote, such as the only
 /// one or the one the branch tracks, every remote gets a line with its
 /// name.
-fn emit_endpoints(cwd: &Path, config: &Config) {
-    let remotes = remotes(cwd);
+fn emit_endpoints(repo: &git_lfs_git::Repo) {
+    let remotes = remotes(repo.cwd());
     let default_is_origin =
-        git_lfs_git::endpoint::default_remote(cwd, config).is_ok_and(|remote| remote == "origin");
+        git_lfs_git::endpoint::default_remote(repo).is_ok_and(|remote| remote == "origin");
     let has_origin = remotes.iter().any(|r| r == "origin");
     let has_default_url =
-        std::env::var_os("GIT_LFS_URL").is_some() || config.get("lfs.url").is_some();
+        std::env::var_os("GIT_LFS_URL").is_some() || repo.config().get("lfs.url").is_some();
     if default_is_origin
         && (has_origin || has_default_url)
-        && let Ok(info) = resolve_endpoint(cwd, config, None)
+        && let Ok(info) = resolve_endpoint(repo, None)
     {
-        let auth = access_for(config, &info.url);
+        let auth = access_for(repo.config(), &info.url);
         println!("Endpoint={} (auth={auth})", without_password(&info.url));
         print_ssh_line(&info.ssh);
     }
@@ -204,8 +204,8 @@ fn emit_endpoints(cwd: &Path, config: &Config) {
         if default_is_origin && r == "origin" {
             continue;
         }
-        if let Ok(info) = resolve_endpoint(cwd, config, Some(r)) {
-            let auth = access_for(config, &info.url);
+        if let Ok(info) = resolve_endpoint(repo, Some(r)) {
+            let auth = access_for(repo.config(), &info.url);
             println!(
                 "Endpoint ({r})={} (auth={auth})",
                 without_password(&info.url)
@@ -232,11 +232,11 @@ fn print_ssh_line(ssh: &Option<SshInfo>) {
     }
 }
 
-fn emit_paths_in_repo(cwd: &Path, config: &Config, git_dir: &Path, common_dir: &Path) {
-    let lfs_dir = git_lfs_git::lfs_dir(cwd, config).unwrap_or_else(|_| common_dir.join("lfs"));
+fn emit_paths_in_repo(repo: &git_lfs_git::Repo, git_dir: &Path, common_dir: &Path) {
+    let lfs_dir = repo.lfs_dir().unwrap_or_else(|_| common_dir.join("lfs"));
     let media_dir = lfs_dir.join("objects");
     let tmp_dir = lfs_dir.join("tmp");
-    let working_dir = working_dir(cwd);
+    let working_dir = working_dir(repo.cwd());
 
     if let Some(wd) = working_dir {
         println!("LocalWorkingDir={}", wd.display());
@@ -250,7 +250,7 @@ fn emit_paths_in_repo(cwd: &Path, config: &Config, git_dir: &Path, common_dir: &
     // `.git`.
     println!("LocalGitStorageDir={}", common_dir.display());
     println!("LocalMediaDir={}", media_dir.display());
-    let references: Vec<String> = git_lfs_git::lfs_alternate_dirs(cwd)
+    let references: Vec<String> = git_lfs_git::lfs_alternate_dirs(repo.cwd())
         .unwrap_or_default()
         .iter()
         .map(|dir| dir.display().to_string())
@@ -379,15 +379,15 @@ fn access_for(config: &Config, url: &str) -> String {
 
 /// The access mode of the default remote's endpoint for downloads, or
 /// of the push remote's for uploads if `upload`.
-fn endpoint_access(cwd: &Path, config: &Config, upload: bool) -> String {
+fn endpoint_access(repo: &git_lfs_git::Repo, upload: bool) -> String {
     let (operation, remote) = if upload {
-        let remote = git_lfs_git::endpoint::push_remote(cwd, config);
+        let remote = git_lfs_git::endpoint::push_remote(repo);
         (Operation::Upload, remote)
     } else {
         (Operation::Download, None)
     };
-    match resolve_endpoint_for(cwd, config, remote.as_deref(), operation) {
-        Ok(info) => access_for(config, &info.url),
+    match resolve_endpoint_for(repo, remote.as_deref(), operation) {
+        Ok(info) => access_for(repo.config(), &info.url),
         Err(_) => "none".to_owned(),
     }
 }

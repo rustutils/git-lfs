@@ -11,12 +11,8 @@ use git_lfs_store::Store;
 ///
 /// Messages and their order of checks follow upstream, whose shell tests
 /// match them. Refusals exit 2.
-pub fn run(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    test: bool,
-) -> Result<u8, Box<dyn std::error::Error>> {
-    let lfs_dir = git_lfs_git::lfs_dir(cwd, config)?;
+pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, Box<dyn std::error::Error>> {
+    let lfs_dir = repo.lfs_dir()?;
     let store = Store::new(&lfs_dir);
 
     if test {
@@ -25,7 +21,7 @@ pub fn run(
             eprintln!("This system does not support de-duplication: {e}");
             return Ok(2);
         }
-        if extensions_configured(config) {
+        if extensions_configured(repo.config()) {
             eprintln!("{EXTENSIONS_CONFIGURED}");
             return Ok(2);
         }
@@ -33,22 +29,22 @@ pub fn run(
         return Ok(0);
     }
 
-    if check_clone_support(&git_lfs_git::git_dir(cwd)?).is_err() {
+    if check_clone_support(&git_lfs_git::git_dir(repo.cwd())?).is_err() {
         eprintln!("This system does not support de-duplication.");
         return Ok(2);
     }
-    if extensions_configured(config) {
+    if extensions_configured(repo.config()) {
         eprintln!("{EXTENSIONS_CONFIGURED}");
         return Ok(2);
     }
-    if crate::migrate::working_tree_dirty(cwd)? {
+    if crate::migrate::working_tree_dirty(repo.cwd())? {
         eprintln!("Working tree is dirty. Please commit or reset your change.");
         return Ok(2);
     }
 
-    let root = git_lfs_git::work_tree_root(cwd)?;
+    let root = git_lfs_git::work_tree_root(repo.cwd())?;
     let (mut count, mut bytes) = (0u64, 0u64);
-    for entry in git_lfs_git::scanner::scan_tree(cwd, "HEAD")? {
+    for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), "HEAD")? {
         for path in &entry.paths {
             let name = path.display();
             match dedup_file(&store, entry.oid, entry.size, &root.join(path)) {

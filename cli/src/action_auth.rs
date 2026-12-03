@@ -15,7 +15,6 @@
 //!    URL.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use git_lfs_api::Auth;
@@ -25,8 +24,7 @@ use git_lfs_transfer::ActionAuth;
 use url::Url;
 
 pub struct StorageAuth {
-    cwd: PathBuf,
-    config: git_lfs_git::Config,
+    repo: git_lfs_git::Repo,
     /// The LFS endpoint, with any credentials in it.
     endpoint: Url,
     /// The Git remote's URL, with any credentials in it.
@@ -41,16 +39,14 @@ pub struct StorageAuth {
 
 impl StorageAuth {
     pub fn new(
-        cwd: &Path,
-        config: &git_lfs_git::Config,
+        repo: &git_lfs_git::Repo,
         endpoint: Url,
         remote: Option<Url>,
         helper: Arc<dyn Helper>,
         use_http_path: bool,
     ) -> Self {
         Self {
-            cwd: cwd.to_path_buf(),
-            config: config.clone(),
+            repo: repo.clone(),
             endpoint,
             remote,
             helper,
@@ -63,7 +59,8 @@ impl StorageAuth {
     fn is_basic(&self, access_url: &str) -> bool {
         let mut cache = self.basic.lock().unwrap();
         *cache.entry(access_url.to_owned()).or_insert_with(|| {
-            self.config
+            self.repo
+                .config()
                 .url_get("lfs", access_url, "access")
                 .is_some_and(|v| v.eq_ignore_ascii_case("basic"))
         })
@@ -114,7 +111,7 @@ impl ActionAuth for StorageAuth {
         if !self.is_basic(access_url) {
             trace("setting repository access to basic");
             let key = format!("lfs.{access_url}.access");
-            let _ = git_lfs_git::config::set(&self.cwd, ConfigScope::Local, &key, "basic");
+            let _ = git_lfs_git::config::set(self.repo.cwd(), ConfigScope::Local, &key, "basic");
             self.basic
                 .lock()
                 .unwrap()

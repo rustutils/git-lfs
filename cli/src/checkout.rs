@@ -66,33 +66,33 @@ pub struct Options {
     pub base: bool,
 }
 
-pub fn run(cwd: &Path, config: &git_lfs_git::Config, opts: &Options) -> Result<(), CheckoutError> {
+pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError> {
     let stage = which_stage(opts)?;
     if opts.to.is_some() || stage.is_some() {
-        return run_to_conflict(cwd, config, opts, stage);
+        return run_to_conflict(repo, opts, stage);
     }
 
-    if !is_in_git_repo(cwd) {
+    if !is_in_git_repo(repo.cwd()) {
         return Err(CheckoutError::NotInRepo);
     }
 
-    if is_bare_repo(cwd) {
+    if is_bare_repo(repo.cwd()) {
         return Err(CheckoutError::NotInWorkTree);
     }
 
     // Upstream prints the same message when the filter isn't installed.
-    if !smudge_installed(config) {
+    if !smudge_installed(repo.config()) {
         println!("Cannot checkout LFS objects, Git LFS is not installed.");
         return Ok(());
     }
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(config) {
+    let mut store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
-    let repo_root = repo_root(cwd)?;
-    let smudge_extensions = collect_smudge_extensions(config);
+    let repo_root = repo_root(repo.cwd())?;
+    let smudge_extensions = collect_smudge_extensions(repo.config());
 
     // One entry per OID, possibly with several paths.
     let pointers = scan_index_lfs(&repo_root)?;
@@ -102,7 +102,7 @@ pub fn run(cwd: &Path, config: &git_lfs_git::Config, opts: &Options) -> Result<(
     } else {
         let mut builder = GlobSetBuilder::new();
         for pat in &opts.paths {
-            let glob_pats = resolve_user_pattern(cwd, &repo_root, pat).ok_or_else(|| {
+            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, pat).ok_or_else(|| {
                 CheckoutError::Other(format!("path is outside the repository: {pat}"))
             })?;
             for gp in glob_pats {
@@ -480,8 +480,7 @@ fn which_stage(opts: &Options) -> Result<Option<u8>, CheckoutError> {
 /// at that path is removed first, so a symlink or hard link there is
 /// replaced rather than written through.
 fn run_to_conflict(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &Options,
     stage: Option<u8>,
 ) -> Result<(), CheckoutError> {
@@ -497,17 +496,17 @@ fn run_to_conflict(
     }
     let file_arg = &opts.paths[0];
 
-    if !is_in_git_repo(cwd) {
+    if !is_in_git_repo(repo.cwd()) {
         return Err(CheckoutError::NotInRepo);
     }
-    if is_bare_repo(cwd) {
+    if is_bare_repo(repo.cwd()) {
         return Err(CheckoutError::NotInWorkTree);
     }
 
     let to_path = if Path::new(to).is_absolute() {
         PathBuf::from(to)
     } else {
-        cwd.join(to)
+        repo.cwd().join(to)
     };
     if let Some(parent) = to_path.parent()
         && !parent.as_os_str().is_empty()
@@ -516,10 +515,10 @@ fn run_to_conflict(
     }
 
     // `:<stage>:<path>` takes a path from the repository root.
-    let repo_root_for_path = repo_root(cwd)?;
-    let lookup_path = repo_relative_path(cwd, &repo_root_for_path, file_arg);
+    let repo_root_for_path = repo_root(repo.cwd())?;
+    let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let ref_str = format!(":{stage}:{lookup_path}");
-    let blob_oid = match resolve_index_blob(cwd, &ref_str) {
+    let blob_oid = match resolve_index_blob(repo.cwd(), &ref_str) {
         Some(oid) => oid,
         None => {
             return Err(CheckoutError::Other(format!(
@@ -529,7 +528,7 @@ fn run_to_conflict(
         }
     };
 
-    let blob = read_blob(cwd, &blob_oid)?;
+    let blob = read_blob(repo.cwd(), &blob_oid)?;
     let pointer = match Pointer::parse(&blob) {
         Ok(p) => p,
         Err(e) => {
@@ -539,13 +538,13 @@ fn run_to_conflict(
         }
     };
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(config) {
+    let mut store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
     if !store.contains_with_size(pointer.oid, pointer.size) {
-        let fetcher = LfsFetcher::from_repo(cwd, config, &store)?;
+        let fetcher = LfsFetcher::from_repo(repo, &store)?;
         fetcher.fetch(&pointer).map_err(|e| {
             CheckoutError::Other(format!(
                 "Error checking out {} to {:?}: {e}",
@@ -565,7 +564,7 @@ fn run_to_conflict(
     let mut out = std::fs::File::create(&to_path)?;
     // Extensions run from the repository root and get the repo-relative
     // path as `%f`, wherever checkout was run from.
-    let smudge_extensions = collect_smudge_extensions(config);
+    let smudge_extensions = collect_smudge_extensions(repo.config());
     smudge_object_to(
         &store,
         &pointer,

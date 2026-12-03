@@ -162,17 +162,13 @@ pub enum InstallError {
 ///
 /// Writes the filter settings, then the hooks unless `skip_repo` is set
 /// or there's no repository.
-pub fn install(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &InstallOptions,
-) -> Result<(), InstallError> {
-    set_filter_config(cwd, opts)?;
+pub fn install(repo: &git_lfs_git::Repo, opts: &InstallOptions) -> Result<(), InstallError> {
+    set_filter_config(repo.cwd(), opts)?;
 
-    let in_repo = git_dir(cwd).is_ok();
+    let in_repo = git_dir(repo.cwd()).is_ok();
     let install_hooks_too = !opts.skip_repo && (opts.scope.is_repo_scope() || in_repo);
     if install_hooks_too {
-        install_all_hooks(cwd, config, opts)?;
+        install_all_hooks(repo, opts)?;
     }
     Ok(())
 }
@@ -299,11 +295,10 @@ fn scoped_unset(cwd: &Path, scope: &InstallScope, key: &str) -> Result<(), Insta
 }
 
 pub(crate) fn install_all_hooks(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &InstallOptions,
 ) -> Result<(), InstallError> {
-    let hooks_dir = effective_hooks_dir(cwd, config)?;
+    let hooks_dir = effective_hooks_dir(repo)?;
     fs::create_dir_all(&hooks_dir)?;
     // Check every hook before writing any, so a conflict leaves them all
     // as they were. Upstream writes the hooks before the conflicting one.
@@ -345,24 +340,21 @@ pub fn print_hook_conflict(hook: &str, existing: &str) {
 /// `HookDir`, or else `hooks` in the common Git directory. A relative
 /// `core.hooksPath` is resolved the way Git does: against the working tree
 /// root, or against the Git directory in a bare repository.
-pub fn effective_hooks_dir(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-) -> Result<std::path::PathBuf, InstallError> {
-    if let Some(hookspath) = config.get("core.hookspath")
+pub fn effective_hooks_dir(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, InstallError> {
+    if let Some(hookspath) = repo.config().get("core.hookspath")
         && !hookspath.is_empty()
     {
         let hp = git_lfs_git::expand_tilde(hookspath);
         if hp.is_absolute() {
             return Ok(hp);
         }
-        let base = match git_lfs_git::work_tree_root(cwd) {
+        let base = match git_lfs_git::work_tree_root(repo.cwd()) {
             Ok(root) => root,
-            Err(_) => git_dir(cwd)?,
+            Err(_) => git_dir(repo.cwd())?,
         };
         return Ok(base.join(hp));
     }
-    Ok(git_common_dir(cwd)?.join("hooks"))
+    Ok(git_common_dir(repo.cwd())?.join("hooks"))
 }
 
 /// Install the hooks that are missing or ours, leaving any other hook as
@@ -370,10 +362,10 @@ pub fn effective_hooks_dir(
 ///
 /// Commands such as `clean`, `smudge`, and `track` call this on every
 /// run and ignore its errors, as upstream does.
-pub fn try_install_hooks(cwd: &Path, config: &git_lfs_git::Config) -> Result<(), InstallError> {
+pub fn try_install_hooks(repo: &git_lfs_git::Repo) -> Result<(), InstallError> {
     // Without `core.hooksPath`, hooks from a linked worktree go in the
     // main `.git/hooks`, as t-worktree.sh checks.
-    let hooks_dir = effective_hooks_dir(cwd, config)?;
+    let hooks_dir = effective_hooks_dir(repo)?;
     fs::create_dir_all(&hooks_dir)?;
     for hook in HOOKS {
         let path = hooks_dir.join(hook);
@@ -544,26 +536,22 @@ pub struct UninstallOptions {
 ///
 /// A setting that can't be unset prints a warning, and the hooks are
 /// still removed, as in upstream. Returns whether the hooks were removed.
-pub fn uninstall(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &UninstallOptions,
-) -> Result<bool, InstallError> {
+pub fn uninstall(repo: &git_lfs_git::Repo, opts: &UninstallOptions) -> Result<bool, InstallError> {
     // A config that can't be changed is a warning, and the hooks are
     // still removed, as in upstream.
     if !opts.hooks_only {
-        match unset_filter_config(cwd, opts) {
+        match unset_filter_config(repo.cwd(), opts) {
             Ok(()) => {}
             Err(e @ InstallError::ConfigCommandFailed { .. }) => println!("warning: {e}"),
             Err(e) => return Err(e),
         }
     }
 
-    let in_repo = git_dir(cwd).is_ok();
+    let in_repo = git_dir(repo.cwd()).is_ok();
     let touch_hooks =
         opts.hooks_only || (!opts.skip_repo && (opts.scope.is_repo_scope() || in_repo));
     if touch_hooks {
-        uninstall_all_hooks(cwd, config)?;
+        uninstall_all_hooks(repo)?;
     }
     Ok(touch_hooks)
 }
@@ -580,8 +568,8 @@ fn unset_filter_config(cwd: &Path, opts: &UninstallOptions) -> Result<(), Instal
     first_error.map_or(Ok(()), Err)
 }
 
-fn uninstall_all_hooks(cwd: &Path, config: &git_lfs_git::Config) -> Result<(), InstallError> {
-    let hooks_dir = effective_hooks_dir(cwd, config)?;
+fn uninstall_all_hooks(repo: &git_lfs_git::Repo) -> Result<(), InstallError> {
+    let hooks_dir = effective_hooks_dir(repo)?;
     for hook in HOOKS {
         uninstall_one_hook(&hooks_dir, hook)?;
     }

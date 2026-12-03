@@ -79,20 +79,6 @@ pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
     buf
 }
 
-/// The LFS directory: `lfs` in the [`git_common_dir`], or the directory
-/// that `lfs.storage` names.
-///
-/// A relative `lfs.storage` is taken from the [`git_common_dir`]. All
-/// worktrees share the directory. It is not created.
-pub fn lfs_dir(cwd: &Path, config: &crate::Config) -> Result<PathBuf, Error> {
-    let common = git_common_dir(cwd)?;
-    let storage = config.get("lfs.storage").filter(|s| !s.is_empty());
-    Ok(match storage {
-        Some(storage) => clean_curdir(&common.join(storage)),
-        None => common.join("lfs"),
-    })
-}
-
 /// The ID of the empty tree in the repository's hash algorithm.
 ///
 /// It stands in for `HEAD` before the first commit. Git knows it without
@@ -252,7 +238,7 @@ mod tests {
     #[test]
     fn lfs_dir_under_git_dir() {
         let tmp = init_repo();
-        let dir = lfs_dir(tmp.path(), &crate::Config::load(tmp.path()).unwrap()).unwrap();
+        let dir = crate::Repo::open(tmp.path()).unwrap().lfs_dir().unwrap();
         assert!(dir.ends_with(".git/lfs"));
     }
 
@@ -397,8 +383,8 @@ mod tests {
             .unwrap();
         assert!(status.success(), "git worktree add failed");
 
-        let main_lfs = lfs_dir(main.path(), &crate::Config::load(main.path()).unwrap()).unwrap();
-        let wt_lfs = lfs_dir(&wt_dir, &crate::Config::load(&wt_dir).unwrap()).unwrap();
+        let main_lfs = crate::Repo::open(main.path()).unwrap().lfs_dir().unwrap();
+        let wt_lfs = crate::Repo::open(&wt_dir).unwrap().lfs_dir().unwrap();
         std::fs::create_dir_all(&main_lfs).unwrap();
         let canon = |p: PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::new());
         assert_eq!(canon(main_lfs), canon(wt_lfs));

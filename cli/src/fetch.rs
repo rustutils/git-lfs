@@ -77,14 +77,13 @@ pub struct FetchOutcome {
 
 /// Run `git lfs fetch`.
 pub fn fetch(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &FetchOptions<'_>,
 ) -> Result<FetchOutcome, FetchCommandError> {
     // The dispatcher matches this message and exits 128, like upstream.
     // `--git-dir` also succeeds in a bare repository and when
     // `GIT_WORK_TREE` points away from the current directory.
-    if !is_in_git_repo(cwd) {
+    if !is_in_git_repo(repo.cwd()) {
         return Err(FetchCommandError::Usage("Not in a Git repository.".into()));
     }
 
@@ -108,15 +107,15 @@ pub fn fetch(
         let remote = opts
             .args
             .first()
-            .filter(|s| is_remote_or_url(config, s))
+            .filter(|s| is_remote_or_url(repo.config(), s))
             .cloned();
         (remote, effective_args.to_vec())
     } else {
         match effective_args.split_first() {
-            Some((first, rest)) if is_remote_or_url(config, first) => {
+            Some((first, rest)) if is_remote_or_url(repo.config(), first) => {
                 (Some(first.clone()), rest.to_vec())
             }
-            Some((first, rest)) if rest.is_empty() && !is_resolvable_ref(cwd, first) => {
+            Some((first, rest)) if rest.is_empty() && !is_resolvable_ref(repo.cwd(), first) => {
                 return Err(FetchCommandError::Usage(format!(
                     "Invalid remote name: {first:?}"
                 )));
@@ -128,7 +127,7 @@ pub fn fetch(
     // Check refs first so a typo gets upstream's `Invalid ref argument`
     // message, which t-fetch.sh checks.
     for r in &ref_args {
-        if !is_resolvable_ref(cwd, r) {
+        if !is_resolvable_ref(repo.cwd(), r) {
             return Err(FetchCommandError::Usage(format!(
                 "Invalid ref argument: {r:?}"
             )));
@@ -153,7 +152,7 @@ pub fn fetch(
     }
 
     if opts.all {
-        let set = |key| config.get(key).is_some_and(|v| !v.is_empty());
+        let set = |key| repo.config().get(key).is_some_and(|v| !v.is_empty());
         if set("lfs.fetchinclude") || set("lfs.fetchexclude") {
             eprintln!("Ignoring global include / exclude paths to fulfil --all");
         }
@@ -169,22 +168,22 @@ pub fn fetch(
             &ref_args[..]
         };
         for name in names {
-            if let Some(full) = full_ref_name(cwd, name) {
+            if let Some(full) = full_ref_name(repo.cwd(), name) {
                 eprintln!("Fetching reference {full}");
             }
         }
     }
 
-    let mut store = Store::new(git_lfs_git::lfs_dir(cwd, config)?)
-        .with_references(git_lfs_git::lfs_alternate_dirs(cwd).unwrap_or_default());
-    if let Some(v) = crate::shared_repo_config(config) {
+    let mut store = Store::new(repo.lfs_dir()?)
+        .with_references(git_lfs_git::lfs_alternate_dirs(repo.cwd()).unwrap_or_default());
+    if let Some(v) = crate::shared_repo_config(repo.config()) {
         store = store.with_shared_repository(&v);
     }
 
     let walk_refs: Vec<String> = if !ref_args.is_empty() {
         ref_args
     } else if opts.all {
-        all_local_refs(cwd)?
+        all_local_refs(repo.cwd())?
     } else {
         Vec::new()
     };
@@ -194,9 +193,9 @@ pub fn fetch(
         // Like upstream with Git 2.42 and later, which reads the index:
         // this respects sparse checkout and avoids walking history in a
         // partial clone.
-        git_lfs_git::scanner::scan_index_lfs(cwd)?
+        git_lfs_git::scanner::scan_index_lfs(repo.cwd())?
     } else if opts.all {
-        scan_pointers(cwd, &ref_strs, &[])?
+        scan_pointers(repo.cwd(), &ref_strs, &[])?
     } else {
         // Like upstream's `fetchRef`, only each ref's tree. Merge the
         // paths of an object found in several refs, keeping the order objects
@@ -205,7 +204,7 @@ pub fn fetch(
         let mut entries: Vec<PointerEntry> = Vec::new();
         let mut index: HashMap<git_lfs_pointer::Oid, usize> = HashMap::new();
         for r in &walk_refs {
-            for e in git_lfs_git::scanner::scan_tree(cwd, r)? {
+            for e in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
                 match index.get(&e.oid) {
                     Some(&i) => {
                         let existing = &mut entries[i];
@@ -233,7 +232,7 @@ pub fn fetch(
         use std::collections::HashMap;
         let mut extra_paths: HashMap<git_lfs_pointer::Oid, Vec<PathBuf>> = HashMap::new();
         for r in &walk_refs {
-            let Ok(entries) = git_lfs_git::scanner::scan_tree(cwd, r) else {
+            let Ok(entries) = git_lfs_git::scanner::scan_tree(repo.cwd(), r) else {
                 continue;
             };
             for e in entries {
@@ -256,7 +255,7 @@ pub fn fetch(
     }
 
     // `--all` already walks the whole history.
-    let fp_cfg = git_lfs_git::fetch_prune::FetchPruneConfig::from_config(config);
+    let fp_cfg = git_lfs_git::fetch_prune::FetchPruneConfig::from_config(repo.config());
     let want_recent = (opts.recent || fp_cfg.fetch_recent_always) && !opts.all;
     if want_recent {
         // Without refs, start from HEAD like upstream.
@@ -266,8 +265,7 @@ pub fn fetch(
             walk_refs.clone()
         };
         recent_walk(
-            cwd,
-            config,
+            repo,
             &fp_cfg,
             remote.as_deref(),
             &anchors,
@@ -281,8 +279,8 @@ pub fn fetch(
         (None, None)
     } else {
         (
-            build_pattern_set(config, opts.include, "lfs.fetchinclude")?,
-            build_pattern_set(config, opts.exclude, "lfs.fetchexclude")?,
+            build_pattern_set(repo.config(), opts.include, "lfs.fetchinclude")?,
+            build_pattern_set(repo.config(), opts.exclude, "lfs.fetchexclude")?,
         )
     };
     let filtered: Vec<PointerEntry> = pointers
@@ -311,13 +309,13 @@ pub fn fetch(
         if opts.json {
             print_json_transfers(&store, &[], &paths, None)?;
         }
-        prune_after_fetch(cwd, config, opts)?;
+        prune_after_fetch(repo, opts)?;
         return Ok(FetchOutcome::default());
     }
 
     if opts.dry_run {
         let outcome = if opts.json {
-            run_dry_run_with_json(cwd, config, remote.as_deref(), to_fetch, paths, &store)?
+            run_dry_run_with_json(repo, remote.as_deref(), to_fetch, paths, &store)?
         } else {
             for spec in &to_fetch {
                 if let Some(p) = paths.get(&spec.oid) {
@@ -326,7 +324,7 @@ pub fn fetch(
             }
             FetchOutcome::default()
         };
-        prune_after_fetch(cwd, config, opts)?;
+        prune_after_fetch(repo, opts)?;
         return Ok(outcome);
     }
 
@@ -334,14 +332,13 @@ pub fn fetch(
     // message, like upstream's `getClientCertForHost`. The key is the one
     // requests to the endpoint use, when a certificate is set as well.
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
-        cwd,
-        config,
+        repo,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
     )
     .map(|info| info.url)
     .unwrap_or_default();
-    let http = git_lfs_git::HttpConfig::from_config(config).options_for(&endpoint);
+    let http = git_lfs_git::HttpConfig::from_config(repo.config()).options_for(&endpoint);
     if let (Some(path), Some(_)) = (http.ssl_key.filter(|p| !p.is_empty()), http.ssl_cert) {
         match std::fs::read(&path) {
             Ok(bytes) if bytes.windows(11).any(|w| w == b"-----BEGIN ") => {}
@@ -371,8 +368,7 @@ pub fn fetch(
     }
 
     let fetcher = LfsFetcher::from_repo_with_remote(
-        cwd,
-        config,
+        repo,
         &store,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
@@ -386,9 +382,7 @@ pub fn fetch(
         if opts.json {
             use git_lfs_api::{BatchRequest, Operation};
             let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-            if let Some(r) =
-                git_lfs_git::refs::current_refspec(cwd, config).map(git_lfs_api::Ref::new)
-            {
+            if let Some(r) = git_lfs_git::refs::current_refspec(repo).map(git_lfs_api::Ref::new) {
                 req = req.with_ref(r);
             }
             let api = fetcher.api_client().map_err(FetchCommandError::Fetch)?;
@@ -401,7 +395,7 @@ pub fn fetch(
 
     fetcher.set_progress_names(&paths);
     if !opts.json {
-        print_starting_progress(config, "Downloading", total);
+        print_starting_progress(repo.config(), "Downloading", total);
     }
     let report = match fetcher.download_many(to_fetch.clone()) {
         Ok(report) => report,
@@ -440,11 +434,10 @@ pub fn fetch(
         eprintln!("[{oid}] {err}");
     }
 
-    prune_after_fetch(cwd, config, opts)?;
+    prune_after_fetch(repo, opts)?;
 
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(
-        cwd,
-        config,
+        repo,
         remote.as_deref(),
         git_lfs_git::endpoint::Operation::Download,
     )
@@ -460,8 +453,7 @@ pub fn fetch(
 /// follow `lfs.pruneverifyremotealways` and
 /// `lfs.pruneverifyunreachablealways`.
 fn prune_after_fetch(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &FetchOptions<'_>,
 ) -> Result<(), FetchCommandError> {
     if !opts.prune {
@@ -478,14 +470,13 @@ fn prune_after_fetch(
         no_verify_unreachable: false,
         continue_when_unverified: false,
     };
-    crate::prune::run(cwd, config, &prune_opts).map_err(|e| FetchCommandError::Prune(Box::new(e)))
+    crate::prune::run(repo, &prune_opts).map_err(|e| FetchCommandError::Prune(Box::new(e)))
 }
 
 /// Print the `--dry-run --json` output, which needs a batch request for
 /// the actions.
 fn run_dry_run_with_json(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     to_fetch: Vec<ObjectSpec>,
     paths: std::collections::HashMap<String, PathBuf>,
@@ -493,12 +484,11 @@ fn run_dry_run_with_json(
 ) -> Result<FetchOutcome, FetchCommandError> {
     use git_lfs_api::{BatchRequest, Operation};
     let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-    if let Some(r) = git_lfs_git::refs::current_refspec(cwd, config).map(git_lfs_api::Ref::new) {
+    if let Some(r) = git_lfs_git::refs::current_refspec(repo).map(git_lfs_api::Ref::new) {
         req = req.with_ref(r);
     }
     let fetcher = LfsFetcher::from_repo_with_remote(
-        cwd,
-        config,
+        repo,
         store,
         remote,
         git_lfs_git::endpoint::Operation::Download,
@@ -803,8 +793,7 @@ pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
 /// changed on any of them within `lfs.fetchrecentcommitsdays` of that
 /// ref's tip. Objects already in `pointers` aren't added again.
 fn recent_walk(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     cfg: &git_lfs_git::fetch_prune::FetchPruneConfig,
     remote: Option<&str>,
     named_refs: &[String],
@@ -822,12 +811,12 @@ fn recent_walk(
         let since = now - day * cfg.fetch_recent_refs_days as u32;
         // Only remote refs of the remote named on the command line, or
         // of the default remote.
-        let default = git_lfs_git::endpoint::default_remote(cwd, config)?;
+        let default = git_lfs_git::endpoint::default_remote(repo)?;
         let only_remote = cfg
             .fetch_recent_refs_include_remotes
             .then(|| remote.unwrap_or(&default));
         let refs = git_lfs_git::refs::recent_branches(
-            cwd,
+            repo.cwd(),
             since,
             cfg.fetch_recent_refs_include_remotes,
             only_remote,
@@ -841,7 +830,7 @@ fn recent_walk(
         // already covers.
         let mut seen: HashSet<String> = named_refs
             .iter()
-            .filter_map(|r| commit_id(cwd, r))
+            .filter_map(|r| commit_id(repo.cwd(), r))
             .collect();
         for r in refs {
             if !seen.insert(r.oid.clone()) {
@@ -871,7 +860,7 @@ fn recent_walk(
         }
     }
     for r in &all_anchors {
-        for entry in git_lfs_git::scanner::scan_tree(cwd, r)? {
+        for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
             if have_oids.insert(entry.oid) {
                 pointers.push(entry);
             }
@@ -881,20 +870,21 @@ fn recent_walk(
     // The window ends at each ref's tip commit, not at now.
     if cfg.fetch_recent_commits_days > 0 {
         for r in &all_anchors {
-            let Some(tip_unix) = ref_tip_unix(cwd, r) else {
+            let Some(tip_unix) = ref_tip_unix(repo.cwd(), r) else {
                 continue;
             };
             if announce {
                 let days = cfg.fetch_recent_commits_days;
                 let unit = if days == 1 { "day" } else { "days" };
-                let name = rev_parse(cwd, &["--abbrev-ref", r])
+                let name = rev_parse(repo.cwd(), &["--abbrev-ref", r])
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| (*r).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");
             }
             let commits_since = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64)
                 - day * cfg.fetch_recent_commits_days as u32;
-            for entry in git_lfs_git::scanner::scan_previous_versions(cwd, r, commits_since)? {
+            for entry in git_lfs_git::scanner::scan_previous_versions(repo.cwd(), r, commits_since)?
+            {
                 if have_oids.insert(entry.oid) {
                     pointers.push(entry);
                 }

@@ -38,20 +38,15 @@ pub enum UpdateError {
 /// That's 0 on success and 2 after printing a hook conflict to stderr.
 /// Outside a repository it returns [`UpdateError::NotInRepo`], which the
 /// caller prints and turns into exit code 128, as upstream does.
-pub fn run(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    force: bool,
-    manual: bool,
-) -> Result<u8, UpdateError> {
-    git_dir(cwd).map_err(|_| UpdateError::NotInRepo)?;
-    migrate_access(cwd);
+pub fn run(repo: &git_lfs_git::Repo, force: bool, manual: bool) -> Result<u8, UpdateError> {
+    git_dir(repo.cwd()).map_err(|_| UpdateError::NotInRepo)?;
+    migrate_access(repo.cwd());
     if force && manual {
         eprintln!("{FORCE_AND_MANUAL}");
         return Ok(2);
     }
     if manual {
-        print_manual(cwd, config)?;
+        print_manual(repo)?;
         return Ok(0);
     }
 
@@ -61,7 +56,7 @@ pub fn run(
         skip_repo: false,
         skip_smudge: false,
     };
-    match install::install_all_hooks(cwd, config, &opts) {
+    match install::install_all_hooks(repo, &opts) {
         Ok(()) => {
             println!("Updated Git hooks.");
             Ok(0)
@@ -134,10 +129,10 @@ fn display_hooks_dir(cwd: &Path, git_dir: &Path, hooks_dir: &Path) -> String {
 }
 
 /// Print what to add to each hook to install it by hand.
-pub fn print_manual(cwd: &Path, config: &git_lfs_git::Config) -> Result<(), UpdateError> {
-    let git_dir = git_dir(cwd).map_err(|_| UpdateError::NotInRepo)?;
-    let hooks_dir = install::effective_hooks_dir(cwd, config)?;
-    let display_dir = display_hooks_dir(cwd, &git_dir, &hooks_dir);
+pub fn print_manual(repo: &git_lfs_git::Repo) -> Result<(), UpdateError> {
+    let git_dir = git_dir(repo.cwd()).map_err(|_| UpdateError::NotInRepo)?;
+    let hooks_dir = install::effective_hooks_dir(repo)?;
+    let display_dir = display_hooks_dir(repo.cwd(), &git_dir, &hooks_dir);
     let mut first = true;
     for hook in HOOKS {
         if !first {

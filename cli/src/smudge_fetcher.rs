@@ -12,10 +12,8 @@
 //!   turn. The first one that works is used for the rest of the session.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 use git_lfs_filter::FetchError;
-use git_lfs_git::Config;
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
@@ -23,8 +21,7 @@ use git_lfs_store::Store;
 use crate::fetcher::LfsFetcher;
 
 pub struct SmudgeFetcher {
-    cwd: PathBuf,
-    config: Config,
+    repo: git_lfs_git::Repo,
     store: Store,
     autodetect: bool,
     search_all: bool,
@@ -37,13 +34,12 @@ pub struct SmudgeFetcher {
 }
 
 impl SmudgeFetcher {
-    pub fn new(cwd: &Path, config: &Config, store: &Store) -> Self {
+    pub fn new(repo: &git_lfs_git::Repo, store: &Store) -> Self {
         Self {
-            cwd: cwd.to_path_buf(),
-            config: config.clone(),
+            repo: repo.clone(),
             store: store.clone(),
-            autodetect: config.bool("lfs.remote.autodetect", false),
-            search_all: config.bool("lfs.remote.searchall", false),
+            autodetect: repo.config().bool("lfs.remote.autodetect", false),
+            search_all: repo.config().bool("lfs.remote.searchall", false),
             detected: false,
             remote: None,
             fetchers: HashMap::new(),
@@ -55,7 +51,7 @@ impl SmudgeFetcher {
     pub fn fetch(&mut self, pointer: &Pointer, treeish: Option<&str>) -> Result<(), FetchError> {
         if self.autodetect && !self.detected {
             self.detected = true;
-            if let Some(remote) = first_remote_for_treeish(&self.cwd, treeish.unwrap_or("HEAD")) {
+            if let Some(remote) = first_remote_for_treeish(&self.repo, treeish.unwrap_or("HEAD")) {
                 self.remote = Some(remote);
             }
         }
@@ -68,7 +64,7 @@ impl SmudgeFetcher {
             return Err(err);
         }
         trace("git: smudge: default remote failed. searching alternate remotes");
-        let remotes = git_lfs_git::endpoint::list_remotes(&self.cwd).unwrap_or_default();
+        let remotes = self.repo.remotes().unwrap_or_default().to_vec();
         let mut last = err;
         for remote in remotes {
             match self.fetcher(Some(remote.clone()))?.fetch(pointer) {
@@ -103,8 +99,7 @@ impl SmudgeFetcher {
     fn fetcher(&mut self, remote: Option<String>) -> Result<&LfsFetcher, FetchError> {
         if !self.fetchers.contains_key(&remote) {
             let fetcher = LfsFetcher::from_repo_with_remote(
-                &self.cwd,
-                &self.config,
+                &self.repo,
                 &self.store,
                 remote.as_deref(),
                 Operation::Download,
@@ -121,11 +116,11 @@ impl SmudgeFetcher {
 ///
 /// The remote is the part of the branch name before the first slash, so
 /// nothing is returned when a remote's name has a slash.
-fn first_remote_for_treeish(cwd: &Path, treeish: &str) -> Option<String> {
+fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<String> {
     trace(&format!("git: treeish: {treeish:?}"));
     let out = std::process::Command::new("git")
         .arg("-C")
-        .arg(cwd)
+        .arg(repo.cwd())
         .args(["branch", "-r", "--contains", treeish])
         .output()
         .ok()
@@ -133,7 +128,7 @@ fn first_remote_for_treeish(cwd: &Path, treeish: &str) -> Option<String> {
     let listing = String::from_utf8_lossy(&out.stdout).into_owned();
     let branch = listing.lines().map(str::trim).find(|l| !l.is_empty())?;
     let (remote, _) = branch.split_once('/')?;
-    let remotes = git_lfs_git::endpoint::list_remotes(cwd).unwrap_or_default();
+    let remotes = repo.remotes().unwrap_or_default();
     if remotes.iter().any(|r| r.contains('/')) {
         trace(&format!(
             "git: ref remote: cannot determine remote for ref {branch} since a remote name contains a slash"

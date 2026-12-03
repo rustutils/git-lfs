@@ -51,11 +51,7 @@ pub struct ImportOptions {
     pub yes: bool,
 }
 
-pub fn import(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &ImportOptions,
-) -> Result<Stats, MigrateError> {
+pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, MigrateError> {
     if opts.fixup && opts.no_rewrite {
         return Err(MigrateError::Other(
             "--no-rewrite and --fixup cannot be combined".into(),
@@ -78,29 +74,29 @@ pub fn import(
     }
 
     // Every mode checks first, as upstream does.
-    ensure_working_copy_clean(cwd, opts.yes)?;
+    ensure_working_copy_clean(repo.cwd(), opts.yes)?;
 
     if opts.no_rewrite {
-        return import_no_rewrite(cwd, config, opts);
+        return import_no_rewrite(repo, opts);
     }
 
     if opts.fixup {
-        return import_fixup(cwd, config, opts);
+        return import_fixup(repo, opts);
     }
 
-    if super::export::any_attrs_symlink(cwd, &["HEAD".to_owned()]) {
+    if super::export::any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
     }
 
-    let (include_refs, exclude_refs) = selected_refs(cwd, opts)?;
+    let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
 
-    print_pre_migrate_refs(cwd, &include_refs);
+    print_pre_migrate_refs(repo.cwd(), &include_refs);
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
-    let include = build_patterns(config, &opts.include);
-    let exclude = build_patterns(config, &opts.exclude);
+    let store = Store::new(repo.lfs_dir()?);
+    let include = build_patterns(repo.config(), &opts.include);
+    let exclude = build_patterns(repo.config(), &opts.exclude);
 
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
 
@@ -129,7 +125,7 @@ pub fn import(
     let mut object_map = super::export::create_object_map(opts.object_map.as_deref())?;
 
     let stats = super::pipeline::run_pipeline(
-        cwd,
+        repo.cwd(),
         &include_refs,
         &exclude_refs,
         super::transform::Options {
@@ -149,14 +145,14 @@ pub fn import(
     let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
         .map_err(super::export::marks_error)?;
     if !oid_map.is_empty() {
-        super::export::update_local_refs(cwd, &oid_map)?;
+        super::export::update_local_refs(repo.cwd(), &oid_map)?;
     }
     if let Some(out) = &mut object_map {
         super::export::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
-    refresh_working_tree(cwd)?;
+    refresh_working_tree(repo.cwd())?;
 
     println!(
         "Converted {} blob(s) ({}). Tracked {} pattern(s).",
@@ -193,14 +189,14 @@ pub(crate) fn escape_attr_path(p: &str) -> String {
 /// are left out as [`exclude_remote_refs`](super::exclude_remote_refs)
 /// says.
 fn selected_refs(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     opts: &ImportOptions,
 ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
     let sel = RefSelection {
         branches: opts.branches.clone(),
         everything: opts.everything,
     };
-    let (mut include_refs, mut exclude_refs) = resolve_refs(cwd, &sel)?;
+    let (mut include_refs, mut exclude_refs) = resolve_refs(repo.cwd(), &sel)?;
     for r in &opts.include_ref {
         if !include_refs.iter().any(|x| x == r) {
             include_refs.push(r.clone());
@@ -211,9 +207,9 @@ fn selected_refs(
             exclude_refs.push(r.clone());
         }
     }
-    super::validate_refs(cwd, &include_refs, &exclude_refs)?;
+    super::validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
     super::exclude_remote_refs(
-        cwd,
+        repo,
         opts.everything,
         (&opts.include_ref, &opts.exclude_ref),
         opts.skip_fetch,
@@ -236,30 +232,26 @@ fn selected_refs(
 ///
 /// Prints nothing when there's nothing to fix: t-migrate-fixup checks
 /// that stdout is empty.
-fn import_fixup(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
-    opts: &ImportOptions,
-) -> Result<Stats, MigrateError> {
-    let (include_refs, exclude_refs) = selected_refs(cwd, opts)?;
+fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, MigrateError> {
+    let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
 
     // Only the tips are checked for a symlinked `.gitattributes`.
-    if super::export::any_attrs_symlink(cwd, &include_refs) {
+    if super::export::any_attrs_symlink(repo.cwd(), &include_refs) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
+    let store = Store::new(repo.lfs_dir()?);
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
     let stats = super::pipeline::run_pipeline(
-        cwd,
+        repo.cwd(),
         &include_refs,
         &exclude_refs,
         // Fixup also applies the attribute files that aren't in commits.
         super::transform::Options {
-            info_attrs: super::pipeline::read_info_attrs(cwd).unwrap_or_default(),
-            global_attrs: super::pipeline::read_global_attrs(config).unwrap_or_default(),
+            info_attrs: super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default(),
+            global_attrs: super::pipeline::read_global_attrs(repo.config()).unwrap_or_default(),
             ..Default::default()
         },
         Mode::Fixup,
@@ -276,10 +268,10 @@ fn import_fixup(
     let oid_map = super::export::read_oid_map(marks_tmp.path(), &stats.commit_marks)
         .map_err(super::export::marks_error)?;
     if !oid_map.is_empty() {
-        super::export::update_local_refs(cwd, &oid_map)?;
+        super::export::update_local_refs(repo.cwd(), &oid_map)?;
     }
 
-    refresh_working_tree(cwd)?;
+    refresh_working_tree(repo.cwd())?;
 
     println!(
         "Fixed {} blob(s) ({}).",
@@ -294,8 +286,7 @@ fn import_fixup(
 // --------------------------------------------------------------------
 
 fn import_no_rewrite(
-    cwd: &Path,
-    config: &git_lfs_git::Config,
+    repo: &git_lfs_git::Repo,
     opts: &ImportOptions,
 ) -> Result<Stats, MigrateError> {
     if opts.paths.is_empty() {
@@ -303,18 +294,18 @@ fn import_no_rewrite(
             "--no-rewrite requires one or more paths".into(),
         ));
     }
-    if !head_exists(cwd) {
+    if !head_exists(repo.cwd()) {
         return Err(MigrateError::Other(
             "--no-rewrite requires an existing HEAD commit".into(),
         ));
     }
 
-    let repo_root = repo_root(cwd)?;
+    let repo_root = repo_root(repo.cwd())?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
     let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root).map_err(MigrateError::Io)?;
-    let listing =
-        git_lfs_git::attr::list_lfs_patterns(&repo_root, config).map_err(MigrateError::Io)?;
+    let listing = git_lfs_git::attr::list_lfs_patterns(&repo_root, repo.config())
+        .map_err(MigrateError::Io)?;
     if listing.tracked().next().is_none() {
         return Err(MigrateError::Other(
             "No Git LFS filters found in '.gitattributes'".into(),
@@ -328,7 +319,7 @@ fn import_no_rewrite(
         let abs = if Path::new(raw).is_absolute() {
             PathBuf::from(raw)
         } else {
-            cwd.join(raw)
+            repo.cwd().join(raw)
         };
         if !abs.is_file() {
             return Err(MigrateError::Other(format!(
@@ -351,7 +342,7 @@ fn import_no_rewrite(
         files.push(abs);
     }
 
-    let store = Store::new(git_lfs_git::lfs_dir(cwd, config)?);
+    let store = Store::new(repo.lfs_dir()?);
     let mut stats = Stats::default();
 
     for abs in &files {
@@ -383,7 +374,7 @@ fn import_no_rewrite(
         .unwrap_or_else(|| format!("{}: convert to Git LFS", opts.paths.join(",")));
 
     let mut add = Command::new("git");
-    add.arg("-C").arg(cwd).arg("add");
+    add.arg("-C").arg(repo.cwd()).arg("add");
     for p in &opts.paths {
         add.arg(p);
     }
@@ -396,7 +387,7 @@ fn import_no_rewrite(
     // were committed through the clean filter.
     let diff_status = Command::new("git")
         .arg("-C")
-        .arg(cwd)
+        .arg(repo.cwd())
         .args(["diff", "--cached", "--quiet", "--"])
         .args(&opts.paths)
         .status()
@@ -410,7 +401,7 @@ fn import_no_rewrite(
     // other changes.
     let commit_out = Command::new("git")
         .arg("-C")
-        .arg(cwd)
+        .arg(repo.cwd())
         .args(["commit", "-q", "--allow-empty-message", "-m", &message])
         .args(["--only", "--"])
         .args(&opts.paths)

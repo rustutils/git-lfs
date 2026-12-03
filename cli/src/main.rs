@@ -364,15 +364,16 @@ fn collect_smudge_extensions(config: &git_lfs_git::Config) -> Vec<SmudgeExtensio
         .collect()
 }
 
-/// Read the config that applies in `cwd`, once for the command.
+/// Open the repository containing `cwd`, once for the command.
 ///
 /// Warns about the `.lfsconfig` keys that were left out, in upstream's
 /// wording, and about a `.lfsconfig` that can't be read.
-pub(crate) fn load_config(cwd: &std::path::Path) -> git_lfs_git::Config {
-    let config = git_lfs_git::Config::load(cwd).unwrap_or_else(|e| {
+pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
+    let repo = git_lfs_git::Repo::open(cwd).unwrap_or_else(|e| {
         eprintln!("Error reading `git config`: {e}");
-        git_lfs_git::Config::default()
+        git_lfs_git::Repo::with_config(cwd, git_lfs_git::Config::default())
     });
+    let config = repo.config();
     if let Some(e) = config.lfsconfig_error() {
         eprintln!("Error reading `git config`: {e}");
     }
@@ -384,17 +385,18 @@ pub(crate) fn load_config(cwd: &std::path::Path) -> git_lfs_git::Config {
             eprintln!("  {key}");
         }
     }
-    config
+    repo
 }
 
 fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
     let cwd = std::env::current_dir()?;
     canonicalize_path_envs(&cwd);
-    let config = &load_config(&cwd);
+    let repo = &open_repo(&cwd);
+    let config = repo.config();
 
     // Delete leftover temporary objects. Upstream does this when a
     // command exits instead.
-    if let Ok(lfs_root) = git_lfs_git::lfs_dir(&cwd, config) {
+    if let Ok(lfs_root) = repo.lfs_dir() {
         Store::new(lfs_root).cleanup_tmp_objects();
     }
 
@@ -403,8 +405,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if !require_stdin("This command should be run by the Git 'clean' filter") {
                 return Ok(1);
             }
-            let _ = install::try_install_hooks(&cwd, config);
-            let mut store = Store::new(git_lfs_git::lfs_dir(&cwd, config)?);
+            let _ = install::try_install_hooks(repo);
+            let mut store = Store::new(repo.lfs_dir()?);
             if let Some(v) = shared_repo_config(config) {
                 store = store.with_shared_repository(&v);
             }
@@ -424,8 +426,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if !require_stdin("This command should be run by the Git 'smudge' filter") {
                 return Ok(1);
             }
-            let _ = install::try_install_hooks(&cwd, config);
-            let mut store = Store::new(git_lfs_git::lfs_dir(&cwd, config)?)
+            let _ = install::try_install_hooks(repo);
+            let mut store = Store::new(repo.lfs_dir()?)
                 .with_references(git_lfs_git::lfs_alternate_dirs(&cwd).unwrap_or_default());
             if let Some(v) = shared_repo_config(config) {
                 store = store.with_shared_repository(&v);
@@ -436,7 +438,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if skip || skip_smudge_env() {
                 io::copy(&mut input, &mut output)?;
             } else {
-                let mut fetcher = smudge_fetcher::SmudgeFetcher::new(&cwd, config, &store);
+                let mut fetcher = smudge_fetcher::SmudgeFetcher::new(repo, &store);
                 let smudge_extensions = collect_smudge_extensions(config);
                 let path_str = path
                     .as_deref()
@@ -524,10 +526,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 skip_repo: skip_repo || manual,
                 skip_smudge,
             };
-            match install::install(&cwd, config, &opts) {
+            match install::install(repo, &opts) {
                 Ok(()) => {
                     if hooks_active && manual {
-                        update::print_manual(&cwd, config)?;
+                        update::print_manual(repo)?;
                     } else if hooks_active {
                         println!("Updated Git hooks.");
                     }
@@ -583,7 +585,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 skip_repo,
                 hooks_only,
             };
-            if install::uninstall(&cwd, config, &opts)? {
+            if install::uninstall(repo, &opts)? {
                 println!("Hooks for this repository have been removed.");
             }
             if !hooks_only && let Some(message) = scope.removed_message() {
@@ -617,13 +619,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if !require_stdin("This command should be run by the Git filter process") {
                 return Ok(1);
             }
-            let _ = install::try_install_hooks(&cwd, config);
-            let mut store = Store::new(git_lfs_git::lfs_dir(&cwd, config)?)
+            let _ = install::try_install_hooks(repo);
+            let mut store = Store::new(repo.lfs_dir()?)
                 .with_references(git_lfs_git::lfs_alternate_dirs(&cwd).unwrap_or_default());
             if let Some(v) = shared_repo_config(config) {
                 store = store.with_shared_repository(&v);
             }
-            let mut fetcher = smudge_fetcher::SmudgeFetcher::new(&cwd, config, &store);
+            let mut fetcher = smudge_fetcher::SmudgeFetcher::new(repo, &store);
             let stdin = io::stdin().lock();
             let stdout = io::stdout().lock();
             let clean_extensions = collect_clean_extensions(config);
@@ -686,7 +688,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 exclude: &exclude,
                 announce_refs: true,
             };
-            match fetch::fetch(&cwd, config, &opts) {
+            match fetch::fetch(repo, &opts) {
                 Ok(outcome) => {
                     if !outcome.report.failed.is_empty() {
                         eprintln!(
@@ -719,7 +721,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             include,
             exclude,
         }) => {
-            match pull::pull_with_filter(&cwd, config, &args, &include, &exclude) {
+            match pull::pull_with_filter(repo, &args, &include, &exclude) {
                 Ok(()) => {}
                 Err(pull::PullCommandError::Fetch(fetch::FetchCommandError::Usage(msg)))
                     if msg == "Not in a Git repository." =>
@@ -763,7 +765,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 stdin,
                 object_id,
             };
-            let outcome = match push::push(&cwd, config, &remote, &opts) {
+            let outcome = match push::push(repo, &remote, &opts) {
                 Ok(outcome) => outcome,
                 Err(push::PushCommandError::Usage(msg)) => {
                     // Like upstream's `Exit`.
@@ -780,13 +782,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         Command::PostCheckout(PostCheckoutArgs { args }) => {
-            hooks::post_checkout(&cwd, config, &args)?;
+            hooks::post_checkout(repo, &args)?;
         }
         Command::PostCommit(PostCommitArgs { args }) => {
-            hooks::post_commit(&cwd, config, &args)?;
+            hooks::post_commit(repo, &args)?;
         }
         Command::PostMerge(PostMergeArgs { args }) => {
-            hooks::post_merge(&cwd, config, &args)?;
+            hooks::post_merge(repo, &args)?;
         }
         Command::PrePush(PrePushArgs {
             remote,
@@ -794,7 +796,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             dry_run,
         }) => {
             let stdin = io::stdin().lock();
-            let outcome = pre_push::pre_push(&cwd, config, &remote, stdin, dry_run)?;
+            let outcome = pre_push::pre_push(repo, &remote, stdin, dry_run)?;
             if outcome.aborted {
                 return Ok(2);
             }
@@ -814,8 +816,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             no_modify_attrs,
         }) => {
             return track_cmd::run(track_cmd::Args {
-                cwd: &cwd,
-                config,
+                repo,
                 patterns: &patterns,
                 lockable,
                 not_lockable,
@@ -831,13 +832,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = bail_if_outside_repo(&cwd) {
                 return Ok(code);
             }
-            standalone_file::run(&cwd, config)?;
+            standalone_file::run(repo)?;
         }
         Command::Dedup(DedupArgs { test }) => {
             if let Some(code) = bail_if_outside_repo(&cwd) {
                 return Ok(code);
             }
-            return dedup::run(&cwd, config, test);
+            return dedup::run(repo, test);
         }
         Command::Completion(CompletionArgs { shell }) => {
             return Ok(completion::run(shell.as_deref()));
@@ -868,14 +869,14 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return Ok(code as u8);
         }
         Command::Env(EnvArgs) => {
-            env::run(&cwd, config)?;
+            env::run(repo)?;
         }
         Command::Ext(ExtArgs { cmd }) => match cmd {
             None => ext::run(config)?,
             Some(ExtCmd::List(ExtListArgs { names })) => ext::run_list(config, &names)?,
         },
         Command::Update(UpdateArgs { force, manual }) => {
-            match update::run(&cwd, config, force, manual) {
+            match update::run(repo, force, manual) {
                 Ok(code) => return Ok(code),
                 Err(update::UpdateError::NotInRepo) => {
                     // On stdout, like upstream: t-update.sh only captures
@@ -919,7 +920,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     remote,
                     yes,
                 };
-                if let Err(e) = migrate::export(&cwd, config, &opts) {
+                if let Err(e) = migrate::export(repo, &opts) {
                     return Ok(handle_migrate_error(e));
                 }
             }
@@ -968,8 +969,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     verbose,
                     yes,
                 };
-                let _ = install::try_install_hooks(&cwd, config);
-                if let Err(e) = migrate::import(&cwd, config, &opts) {
+                let _ = install::try_install_hooks(repo);
+                if let Err(e) = migrate::import(repo, &opts) {
                     return Ok(handle_migrate_error(e));
                 }
             }
@@ -1027,7 +1028,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     unit: unit_bytes,
                     fixup,
                 };
-                if let Err(e) = migrate::info(&cwd, config, &opts) {
+                if let Err(e) = migrate::info(repo, &opts) {
                     return Ok(handle_migrate_error(e));
                 }
             }
@@ -1046,7 +1047,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 theirs,
                 base,
             };
-            match checkout::run(&cwd, config, &opts) {
+            match checkout::run(repo, &opts) {
                 Ok(()) => {}
                 Err(checkout::CheckoutError::NotInWorkTree) => {
                     // A bare repository. Upstream exits 0 here too.
@@ -1086,7 +1087,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 no_verify_unreachable,
                 continue_when_unverified: when_unverified == "continue",
             };
-            match prune::run(&cwd, config, &opts) {
+            match prune::run(repo, &opts) {
                 Ok(()) => {}
                 Err(e) if e.exits_2() => {
                     eprintln!("{e}");
@@ -1101,14 +1102,14 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             pointers,
             dry_run,
         }) => {
-            let _ = install::try_install_hooks(&cwd, config);
+            let _ = install::try_install_hooks(repo);
             let mode = match (objects, pointers) {
                 (true, false) => fsck::Mode::Objects,
                 (false, true) => fsck::Mode::Pointers,
                 _ => fsck::Mode::Both,
             };
             let opts = fsck::Options { mode, dry_run };
-            let code = fsck::run(&cwd, config, refspec.as_deref(), &opts)?;
+            let code = fsck::run(repo, refspec.as_deref(), &opts)?;
             return Ok(code as u8);
         }
         Command::Status(StatusArgs { porcelain, json }) => {
@@ -1145,7 +1146,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 refspec,
                 json,
             };
-            let ok = lock::lock(&cwd, config, &paths, &opts)?;
+            let ok = lock::lock(repo, &paths, &opts)?;
             if !ok {
                 return Err("one or more locks failed".into());
             }
@@ -1172,7 +1173,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 cached,
                 json,
             };
-            match lock::locks(&cwd, config, &opts) {
+            match lock::locks(repo, &opts) {
                 Ok(()) => {}
                 Err(lock::LockCommandError::Usage(msg)) => {
                     eprintln!("{msg}");
@@ -1196,7 +1197,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 force,
                 json,
             };
-            let ok = lock::unlock(&cwd, config, &paths, &opts)?;
+            let ok = lock::unlock(repo, &paths, &opts)?;
             if !ok {
                 return Err("one or more unlocks failed".into());
             }
@@ -1249,7 +1250,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 exclude: fetch::pattern_set(&exclude)?,
                 format,
             };
-            ls_files::run(&cwd, config, &refs, &opts)?;
+            ls_files::run(repo, &refs, &opts)?;
         }
         Command::MergeDriver(MergeDriverArgs {
             ancestor,
@@ -1270,7 +1271,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 program: program.as_deref(),
                 marker_size,
             };
-            match merge_driver::run(&cwd, config, &opts) {
+            match merge_driver::run(repo, &opts) {
                 Ok(code) => return Ok(code),
                 Err(merge_driver::MergeDriverError::MissingOptions) => {
                     eprintln!(
@@ -1291,9 +1292,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
             return match sub {
-                None => Ok(logs::list(&cwd, config)?),
-                Some(LogsSub::Last) => Ok(logs::last(&cwd, config)?),
-                Some(LogsSub::Show { name }) => match logs::show(&cwd, config, &name) {
+                None => Ok(logs::list(repo)?),
+                Some(LogsSub::Last) => Ok(logs::last(repo)?),
+                Some(LogsSub::Show { name }) => match logs::show(repo, &name) {
                     Err(e @ logs::LogsError::Read(_)) => {
                         // Like upstream's `Exit`.
                         eprintln!("{e}");
@@ -1301,8 +1302,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     }
                     other => Ok(other?),
                 },
-                Some(LogsSub::Clear) => Ok(logs::clear(&cwd, config)?),
-                Some(LogsSub::Boomtown) => Ok(logs::boomtown(&cwd, config, &argv)?),
+                Some(LogsSub::Clear) => Ok(logs::clear(repo)?),
+                Some(LogsSub::Boomtown) => Ok(logs::boomtown(repo, &argv)?),
             };
         }
         Command::Untrack(UntrackArgs { patterns }) => {
@@ -1322,7 +1323,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             } else {
                 work_tree
             };
-            let _ = install::try_install_hooks(&cwd, config);
+            let _ = install::try_install_hooks(repo);
             let outcome = track::untrack(&attrs_dir, config, &patterns)?;
             for p in &outcome.removed {
                 println!("Untracking \"{p}\"");

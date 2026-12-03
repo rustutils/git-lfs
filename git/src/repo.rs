@@ -60,14 +60,16 @@ impl Repo {
 
     /// The repository containing `cwd`, with `config` in place of the
     /// config it would read.
-    pub fn with_config(cwd: &Path, config: Config) -> Result<Self, Error> {
-        Ok(Self {
+    ///
+    /// If `git` can't be run, this is as outside a repository.
+    pub fn with_config(cwd: &Path, config: Config) -> Self {
+        Self {
             cwd: cwd.to_path_buf(),
             config,
-            layout: read_layout(cwd)?,
+            layout: read_layout(cwd).unwrap_or_else(|e| Err(e.to_string())),
             current_branch: OnceLock::new(),
             remotes: OnceLock::new(),
-        })
+        }
     }
 
     /// The directory this was opened for, where `git` is run.
