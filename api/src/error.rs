@@ -255,7 +255,7 @@ fn parse_http_date(s: &str) -> Option<SystemTime> {
     {
         return None;
     }
-    let days = u64::try_from(crate::batch::days_from_civil(year, month, day)).ok()?;
+    let days = u64::try_from(git_lfs_creds::days_from_civil(year, month, day)).ok()?;
     SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(
         days * 86400 + hour * 3600 + min * 60 + sec,
     ))

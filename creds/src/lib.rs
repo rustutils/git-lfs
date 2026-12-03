@@ -36,7 +36,9 @@ pub use helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 pub use memory::CachingHelper;
 pub use netrc::NetrcCredentialHelper;
 pub use query::Query;
+#[doc(hidden)]
+pub use ssh::days_from_civil;
 pub use ssh::{
-    SshAuth, SshAuthClient, SshAuthError, SshOperation, SshProgram, SshVariant, exec_trace,
+    Operation, SshAuth, SshAuthClient, SshAuthError, SshProgram, SshVariant, exec_trace,
     parse_rfc3339, shell_quote,
 };

@@ -47,16 +47,20 @@ use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
-/// The operation argument of `git-lfs-authenticate`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SshOperation {
-    /// Sent as `upload`.
+/// Whether objects go to the server or come from it.
+///
+/// The operation of a batch request, and the argument of
+/// `git-lfs-authenticate`. Serialized as `upload` or `download`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Operation {
+    /// Send objects to the server.
     Upload,
-    /// Sent as `download`.
+    /// Fetch objects from the server.
     Download,
 }
 
-impl SshOperation {
+impl Operation {
     /// The word sent to the server: `upload` or `download`.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -319,7 +323,7 @@ struct CacheKey {
     user_and_host: String,
     port: String,
     path: String,
-    operation: SshOperation,
+    operation: Operation,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -384,7 +388,7 @@ impl SshAuthClient {
         user_and_host: &str,
         port: Option<&str>,
         path: &str,
-        operation: SshOperation,
+        operation: Operation,
     ) -> Result<SshAuth, SshAuthError> {
         let key = CacheKey {
             user_and_host: user_and_host.to_owned(),
@@ -431,7 +435,7 @@ impl SshAuthClient {
         user_and_host: &str,
         port: Option<&str>,
         path: &str,
-        operation: SshOperation,
+        operation: Operation,
     ) -> Result<SshAuth, SshAuthError> {
         let mut argv: Vec<String> = self
             .variant
@@ -561,10 +565,12 @@ pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + Duration::from_secs(unix as u64))
 }
 
-/// Days since 1970-01-01 for a Gregorian date.
+/// Days since 1970-01-01 for a proleptic Gregorian date.
 ///
-/// Howard Hinnant's `days_from_civil` algorithm.
-fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+/// Howard Hinnant's `days_from_civil` algorithm. Public for git-lfs-api,
+/// which parses HTTP dates with it. Not part of the stable API.
+#[doc(hidden)]
+pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let y = (if month <= 2 { year - 1 } else { year }) as i64;
     let era = (if y >= 0 { y } else { y - 399 }) / 400;
     let yoe = y - era * 400;
@@ -579,7 +585,7 @@ fn trace(args: std::fmt::Arguments) {
 }
 
 /// The command run on the server, with each word quoted for its shell.
-fn remote_command(path: &str, operation: SshOperation) -> String {
+fn remote_command(path: &str, operation: Operation) -> String {
     format!(
         "{} {} {}",
         shell_quote("git-lfs-authenticate"),
@@ -742,7 +748,7 @@ mod tests {
 
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         let auth = client
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         assert_eq!(auth.href, "https://lfs.example/repo.git/info/lfs");
         assert_eq!(
@@ -774,10 +780,10 @@ mod tests {
 
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         let _ = client
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         let _ = client
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         let lines = std::fs::read_to_string(&counter).unwrap();
         assert_eq!(lines.lines().count(), 1, "expected exactly one ssh spawn");
@@ -805,7 +811,7 @@ mod tests {
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         for _ in 0..2 {
             client
-                .resolve("git@host", None, "/repo", SshOperation::Upload)
+                .resolve("git@host", None, "/repo", Operation::Upload)
                 .unwrap();
         }
         let lines = std::fs::read_to_string(&counter).unwrap();
@@ -835,7 +841,7 @@ mod tests {
             let _ = std::fs::remove_file(&counter);
             for _ in 0..2 {
                 client
-                    .resolve("git@host", None, "/repo", SshOperation::Upload)
+                    .resolve("git@host", None, "/repo", Operation::Upload)
                     .unwrap();
             }
             std::fs::read_to_string(&counter).unwrap().lines().count()
@@ -847,7 +853,7 @@ mod tests {
 
         let auth = SshAuthClient::new(program)
             .with_default_ttl(Duration::from_secs(3600))
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         assert!(auth.expires_at.is_some());
     }
@@ -874,10 +880,10 @@ mod tests {
 
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         let _ = client
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         let _ = client
-            .resolve("git@host", None, "/repo", SshOperation::Upload)
+            .resolve("git@host", None, "/repo", Operation::Upload)
             .unwrap();
         let lines = std::fs::read_to_string(&counter).unwrap();
         assert_eq!(
@@ -895,7 +901,7 @@ mod tests {
 
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         let err = client
-            .resolve("git@host", None, "/repo", SshOperation::Download)
+            .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
         match err {
             SshAuthError::Failed(msg) => assert!(msg.contains("permission denied"), "got {msg}"),
@@ -937,7 +943,7 @@ mod tests {
         let fail = "echo 'connection reset' >&2; exit 255";
         let client = SshAuthClient::new(counting_ssh(&tmp, 3, fail));
         let auth = client
-            .resolve("git@host", None, "/repo", SshOperation::Download)
+            .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap();
         assert_eq!(auth.href, "https://lfs.example/repo");
         assert_eq!(runs(&tmp), 4);
@@ -949,7 +955,7 @@ mod tests {
         let fail = "echo 'connection reset' >&2; exit 255";
         let client = SshAuthClient::new(counting_ssh(&tmp, 10, fail)).with_retries(2);
         let err = client
-            .resolve("git@host", None, "/repo", SshOperation::Download)
+            .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
         assert!(matches!(err, SshAuthError::Failed(_)), "{err}");
         assert_eq!(runs(&tmp), 3);
@@ -958,7 +964,7 @@ mod tests {
         let client = SshAuthClient::new(counting_ssh(&tmp, 10, fail)).with_retries(0);
         assert!(
             client
-                .resolve("git@host", None, "/repo", SshOperation::Download)
+                .resolve("git@host", None, "/repo", Operation::Download)
                 .is_err()
         );
         assert_eq!(runs(&tmp), 1);
@@ -969,7 +975,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let client = SshAuthClient::new(counting_ssh(&tmp, 10, "exit 127"));
         let err = client
-            .resolve("git@host", None, "/repo", SshOperation::Download)
+            .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
         assert!(matches!(err, SshAuthError::Unavailable(_)), "{err}");
         assert_eq!(runs(&tmp), 1);
@@ -1019,11 +1025,11 @@ mod tests {
     #[test]
     fn remote_command_quotes_the_path() {
         assert_eq!(
-            remote_command("/repo;touch x", SshOperation::Upload),
+            remote_command("/repo;touch x", Operation::Upload),
             "git-lfs-authenticate '/repo;touch x' upload"
         );
         assert_eq!(
-            remote_command("/foo/bar.git", SshOperation::Download),
+            remote_command("/foo/bar.git", Operation::Download),
             "git-lfs-authenticate /foo/bar.git download"
         );
     }
@@ -1065,7 +1071,7 @@ mod tests {
 
         let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
         client
-            .resolve("-oProxyCommand=evil", None, "/repo", SshOperation::Upload)
+            .resolve("-oProxyCommand=evil", None, "/repo", Operation::Upload)
             .unwrap();
         let args = std::fs::read_to_string(&args_file).unwrap();
         let args: Vec<&str> = args.lines().collect();
@@ -1092,7 +1098,7 @@ mod tests {
             std::fs::write(&prog, script).unwrap();
             let client = SshAuthClient::new(SshProgram::Shell(format!("sh {}", prog.display())));
             let err = client
-                .resolve("git@host", None, "/repo", SshOperation::Upload)
+                .resolve("git@host", None, "/repo", Operation::Upload)
                 .unwrap_err();
             assert_eq!(
                 matches!(err, SshAuthError::Unavailable(_)),

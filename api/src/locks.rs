@@ -183,7 +183,7 @@ impl Client {
     pub async fn create_lock(&self, req: &CreateLockRequest) -> Result<Lock, CreateLockError> {
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
         let (base, ssh) = self
-            .resolve_ssh(crate::ssh::SshOperation::Upload)
+            .resolve_ssh(crate::Operation::Upload)
             .await
             .map_err(CreateLockError::Api)?;
         let url = Client::join(&base, "locks").map_err(CreateLockError::Api)?;
@@ -240,7 +240,7 @@ impl Client {
     /// List locks with `GET /locks`.
     pub async fn list_locks(&self, filter: &ListLocksFilter) -> Result<LockList, ApiError> {
         // Over SSH, GET requests use download-scoped auth.
-        self.get_json("locks", filter, crate::ssh::SshOperation::Download)
+        self.get_json("locks", filter, crate::Operation::Download)
             .await
     }
 
@@ -253,7 +253,7 @@ impl Client {
         req: &VerifyLocksRequest,
     ) -> Result<VerifyLocksResponse, ApiError> {
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
-        self.post_json("locks/verify", req, crate::ssh::SshOperation::Upload, 0)
+        self.post_json("locks/verify", req, crate::Operation::Upload, 0)
             .await
     }
 
@@ -265,7 +265,7 @@ impl Client {
         let encoded = url_path_segment(id);
         let path = format!("locks/{encoded}/unlock");
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
-        let (base, ssh) = self.resolve_ssh(crate::ssh::SshOperation::Upload).await?;
+        let (base, ssh) = self.resolve_ssh(crate::Operation::Upload).await?;
         let url = Client::join(&base, &path)?;
         let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Encode(e.to_string()))?;
         let resp = self

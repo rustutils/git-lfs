@@ -10,10 +10,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
+use crate::Operation;
 use crate::auth::{Auth, verbose_header_line};
 use crate::error::ApiError;
 use crate::redirect::send_with_redirects;
-use crate::ssh::{SharedSshResolver, SshAuth, SshOperation};
+use crate::ssh::{SharedSshResolver, SshAuth};
 
 /// `Content-Type` and `Accept` value for LFS API requests.
 ///
@@ -245,7 +246,7 @@ impl Client {
     /// The resolver may run `ssh`, so it's called on a blocking thread.
     pub(crate) async fn resolve_ssh(
         &self,
-        operation: SshOperation,
+        operation: Operation,
     ) -> Result<(Url, SshAuth), ApiError> {
         let Some(resolver) = self.ssh_resolver.clone() else {
             return Ok((self.endpoint.clone(), SshAuth::default()));
@@ -366,7 +367,7 @@ impl Client {
         &self,
         path: &str,
         body: &B,
-        op: SshOperation,
+        op: Operation,
         retries: u32,
     ) -> Result<R, ApiError>
     where
@@ -418,7 +419,7 @@ impl Client {
         &self,
         path: &str,
         query: &Q,
-        op: SshOperation,
+        op: Operation,
     ) -> Result<R, ApiError>
     where
         Q: Serialize + ?Sized,

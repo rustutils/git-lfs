@@ -25,15 +25,7 @@ fn deserialize_object_size<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Er
     Ok(v as u64)
 }
 
-/// Operation requested from the batch endpoint.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Operation {
-    /// Fetch objects from the server.
-    Download,
-    /// Send objects to the server.
-    Upload,
-}
+pub use git_lfs_creds::Operation;
 
 /// One object the client wants to transfer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -244,19 +236,6 @@ impl Action {
     }
 }
 
-/// Days since 1970-01-01 for a proleptic Gregorian date.
-///
-/// Howard Hinnant's days-from-civil algorithm.
-pub(crate) fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
-    let y = (if month <= 2 { year - 1 } else { year }) as i64;
-    let era = (if y >= 0 { y } else { y - 399 }) / 400;
-    let yoe = y - era * 400;
-    let m = month as i64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
-
 impl Client {
     /// Send a batch request to `POST /objects/batch`.
     ///
@@ -265,7 +244,7 @@ impl Client {
     pub async fn batch(&self, req: &BatchRequest) -> Result<BatchResponse, ApiError> {
         // Over SSH, an upload batch needs upload-scoped auth and a download
         // batch needs download-scoped auth.
-        let op = req.operation.into();
+        let op = req.operation;
         self.post_json("objects/batch", req, op, self.batch_retries)
             .await
     }

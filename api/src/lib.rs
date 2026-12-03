@@ -92,4 +92,4 @@ pub use redirect::{
     http_client, is_credential_header, redirect_keeps_credentials, send_with_redirects,
     trace_request, trace_response, user_agent,
 };
-pub use ssh::{SharedSshResolver, SshAuth, SshOperation, SshResolver};
+pub use ssh::{SharedSshResolver, SshAuth, SshResolver};

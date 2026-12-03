@@ -16,7 +16,7 @@ use git_lfs_api::{
     ApiError, Client as ApiClient, CreateLockError, CreateLockRequest, DeleteLockRequest,
     ListLocksFilter, Lock, LockList, Owner, Ref, VerifyLocksRequest, VerifyLocksResponse,
 };
-use git_lfs_creds::SshOperation;
+use git_lfs_creds::Operation;
 use git_lfs_transfer::sshtransfer::connection::ConnectionError;
 use git_lfs_transfer::sshtransfer::lock as ssh_lock;
 use git_lfs_transfer::sshtransfer::pool::Pool;
@@ -29,7 +29,7 @@ use crate::fetcher::SshPools;
 /// The SSH protocol only allows `lock` and `unlock` on an upload
 /// connection. `list-lock` works on either.
 pub type SshLockPoolSpawner =
-    Arc<dyn Fn(SshOperation) -> Result<Arc<Pool>, ConnectionError> + Send + Sync>;
+    Arc<dyn Fn(Operation) -> Result<Arc<Pool>, ConnectionError> + Send + Sync>;
 
 /// Error from a [`LockClient`] call.
 ///
@@ -140,7 +140,7 @@ impl LockClient {
         match self {
             LockClient::Http(c) => c.create_lock(path, refspec),
             LockClient::Ssh(c) => c.create_lock(path, refspec),
-            LockClient::Negotiate(c) => match c.resolve(SshOperation::Upload) {
+            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
                 ResolvedLockBackend::Ssh(s) => s.create_lock(path, refspec),
                 ResolvedLockBackend::Http => c.http.create_lock(path, refspec),
             },
@@ -160,7 +160,7 @@ impl LockClient {
         match self {
             LockClient::Http(c) => c.delete_lock(id, refspec, force),
             LockClient::Ssh(c) => c.delete_lock(id, refspec, force),
-            LockClient::Negotiate(c) => match c.resolve(SshOperation::Upload) {
+            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
                 ResolvedLockBackend::Ssh(s) => s.delete_lock(id, refspec, force),
                 ResolvedLockBackend::Http => c.http.delete_lock(id, refspec, force),
             },
@@ -172,7 +172,7 @@ impl LockClient {
         match self {
             LockClient::Http(c) => c.list_locks(filter),
             LockClient::Ssh(c) => c.list_locks(filter),
-            LockClient::Negotiate(c) => match c.resolve(SshOperation::Download) {
+            LockClient::Negotiate(c) => match c.resolve(Operation::Download) {
                 ResolvedLockBackend::Ssh(s) => s.list_locks(filter),
                 ResolvedLockBackend::Http => c.http.list_locks(filter),
             },
@@ -184,7 +184,7 @@ impl LockClient {
         match self {
             LockClient::Http(c) => c.verify_locks(req),
             LockClient::Ssh(c) => c.verify_locks(req),
-            LockClient::Negotiate(c) => match c.resolve(SshOperation::Upload) {
+            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
                 ResolvedLockBackend::Ssh(s) => s.verify_locks(req),
                 ResolvedLockBackend::Http => c.http.verify_locks(req),
             },
@@ -271,11 +271,11 @@ impl SshLockClient {
     ///
     /// Unlocking by path lists the locks and then deletes one, and the
     /// `unlock` must go over an upload connection.
-    fn pool(&self, op: SshOperation) -> Result<Arc<Pool>, LockClientError> {
+    fn pool(&self, op: Operation) -> Result<Arc<Pool>, LockClientError> {
         let mut state = self.state.lock().unwrap();
         let slot = match op {
-            SshOperation::Download => &mut state.download,
-            SshOperation::Upload => &mut state.upload,
+            Operation::Download => &mut state.download,
+            Operation::Upload => &mut state.upload,
         };
         if let Some(pool) = slot {
             return Ok(pool.clone());
@@ -286,7 +286,7 @@ impl SshLockClient {
     }
 
     fn create_lock(&self, path: &str, refspec: Option<&str>) -> Result<Lock, LockClientError> {
-        let pool = self.pool(SshOperation::Upload)?;
+        let pool = self.pool(Operation::Upload)?;
         let opts = ssh_lock::LockOptions {
             refname: refspec.map(str::to_owned),
         };
@@ -305,7 +305,7 @@ impl SshLockClient {
     ) -> Result<Lock, LockClientError> {
         // The protocol has a `force` argument, but upstream's
         // `sshLockClient.Unlock` doesn't send it either.
-        let pool = self.pool(SshOperation::Upload)?;
+        let pool = self.pool(Operation::Upload)?;
         let opts = ssh_lock::UnlockOptions {
             refname: refspec.map(str::to_owned),
         };
@@ -317,7 +317,7 @@ impl SshLockClient {
     }
 
     fn list_locks(&self, filter: &ListLocksFilter) -> Result<LockPage, LockClientError> {
-        let pool = self.pool(SshOperation::Download)?;
+        let pool = self.pool(Operation::Download)?;
         let f = ssh_lock::ListFilter {
             path: filter.path.clone(),
             id: filter.id.clone(),
@@ -335,7 +335,7 @@ impl SshLockClient {
     fn verify_locks(&self, req: &VerifyLocksRequest) -> Result<VerifyPage, LockClientError> {
         // SSH has no verify command. On an upload connection, `list-lock`
         // adds an `owner` line to each lock saying ours or theirs.
-        let pool = self.pool(SshOperation::Upload)?;
+        let pool = self.pool(Operation::Upload)?;
         let f = ssh_lock::ListFilter {
             path: None,
             id: None,
@@ -395,7 +395,7 @@ enum ResolvedLockBackend {
 }
 
 impl NegotiateLockClient {
-    fn resolve(&self, op: SshOperation) -> ResolvedLockBackend {
+    fn resolve(&self, op: Operation) -> ResolvedLockBackend {
         let mut state = self.state.lock().unwrap();
         match &*state {
             NegotiateState::Ssh(s) => return ResolvedLockBackend::Ssh(s.clone()),

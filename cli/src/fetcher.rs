@@ -17,8 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use git_lfs_api::{
-    Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver, SshAuth,
-    SshOperation, SshResolver,
+    Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver, SshAuth, SshResolver,
 };
 use git_lfs_creds::{
     AskpassHelper, CachingHelper, GitCredentialHelper, Helper, HelperChain, NetrcCredentialHelper,
@@ -626,7 +625,7 @@ fn ssh_trace(args: std::fmt::Arguments) {
 struct DisabledSshResolver;
 
 impl SshResolver for DisabledSshResolver {
-    fn resolve(&self, _op: SshOperation) -> Result<SshAuth, git_lfs_api::ApiError> {
+    fn resolve(&self, _op: Operation) -> Result<SshAuth, git_lfs_api::ApiError> {
         Err(git_lfs_api::ApiError::SshAuth(
             "git-lfs-authenticate has been disabled by request".into(),
         ))
@@ -684,7 +683,7 @@ pub(crate) struct SshPools {
     variant: SshVariant,
     multiplex_enabled: bool,
     metadata: PoolMetadata,
-    pools: Mutex<HashMap<SshOperation, Arc<Pool>>>,
+    pools: Mutex<HashMap<Operation, Arc<Pool>>>,
 }
 
 impl SshPools {
@@ -714,7 +713,7 @@ impl SshPools {
     /// calls grow it if they need more slots.
     pub(crate) fn get(
         &self,
-        operation: SshOperation,
+        operation: Operation,
         size: usize,
     ) -> Result<Arc<Pool>, ConnectionError> {
         let mut pools = self.pools.lock().unwrap();
@@ -742,7 +741,7 @@ fn ssh_pool_spawner(
     pools: Arc<SshPools>,
     pool_size: usize,
 ) -> git_lfs_transfer::backend::PoolSpawner {
-    Arc::new(move |operation| pools.get(operation.into(), pool_size))
+    Arc::new(move |operation| pools.get(operation, pool_size))
 }
 
 /// How an SSH endpoint transfers, from `lfs.<url>.sshtransfer`.
@@ -797,7 +796,7 @@ struct SshAuthAdapter {
 }
 
 impl SshResolver for SshAuthAdapter {
-    fn resolve(&self, op: SshOperation) -> Result<SshAuth, git_lfs_api::ApiError> {
+    fn resolve(&self, op: Operation) -> Result<SshAuth, git_lfs_api::ApiError> {
         match self.client.resolve(
             &self.ssh.user_and_host,
             self.ssh.port.as_deref(),

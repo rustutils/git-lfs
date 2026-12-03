@@ -38,7 +38,7 @@ const MAX_CHUNK: usize = 65515;
 
 /// The operation a connection is opened for, passed to the remote
 /// `git-lfs-transfer` command.
-pub use git_lfs_creds::SshOperation as Operation;
+pub use git_lfs_creds::Operation;
 
 /// Endpoint addressing for the SSH command.
 #[derive(Debug, Clone)]

@@ -13,16 +13,9 @@ use std::sync::Arc;
 
 use crate::error::ApiError;
 
-pub use git_lfs_creds::{SshAuth, SshOperation};
+pub use git_lfs_creds::SshAuth;
 
-impl From<crate::Operation> for SshOperation {
-    fn from(op: crate::Operation) -> Self {
-        match op {
-            crate::Operation::Upload => Self::Upload,
-            crate::Operation::Download => Self::Download,
-        }
-    }
-}
+use crate::Operation;
 
 /// Supplies SSH auth for each API call.
 ///
@@ -33,7 +26,7 @@ pub trait SshResolver: Send + Sync {
     ///
     /// `SshAuth::default()` means no override: the client uses the
     /// configured endpoint and its own auth.
-    fn resolve(&self, operation: SshOperation) -> Result<SshAuth, ApiError>;
+    fn resolve(&self, operation: Operation) -> Result<SshAuth, ApiError>;
 }
 
 /// A shared [`SshResolver`], as taken by

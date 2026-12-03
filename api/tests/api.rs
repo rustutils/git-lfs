@@ -946,7 +946,7 @@ async fn second_request_reuses_filled_credentials_no_extra_fill() {
 struct FixedHref(String);
 
 impl git_lfs_api::SshResolver for FixedHref {
-    fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
+    fn resolve(&self, _op: git_lfs_api::Operation) -> Result<git_lfs_api::SshAuth, ApiError> {
         Ok(git_lfs_api::SshAuth {
             href: self.0.clone(),
             ..Default::default()
@@ -975,7 +975,7 @@ async fn href_with_control_character_is_rejected() {
 struct SshToken(String);
 
 impl git_lfs_api::SshResolver for SshToken {
-    fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
+    fn resolve(&self, _op: git_lfs_api::Operation) -> Result<git_lfs_api::SshAuth, ApiError> {
         Ok(git_lfs_api::SshAuth {
             href: self.0.clone(),
             header: [("Authorization".to_owned(), "Bearer ssh-token".to_owned())].into(),
@@ -1026,7 +1026,7 @@ async fn ssh_authorization_is_the_only_credential_sent() {
 struct SlowResolver;
 
 impl git_lfs_api::SshResolver for SlowResolver {
-    fn resolve(&self, _op: git_lfs_api::SshOperation) -> Result<git_lfs_api::SshAuth, ApiError> {
+    fn resolve(&self, _op: git_lfs_api::Operation) -> Result<git_lfs_api::SshAuth, ApiError> {
         std::thread::sleep(std::time::Duration::from_millis(300));
         Ok(git_lfs_api::SshAuth::default())
     }
