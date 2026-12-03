@@ -81,48 +81,81 @@ pub fn scan_pointers_with_args(
 ) -> Result<Vec<PointerEntry>, Error> {
     let entries = crate::rev_list::rev_list_with_args(cwd, include, exclude, extra_cmdline_args)?;
 
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
-    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
-    for entry in entries {
-        match bcheck.check(&entry.oid)? {
-            CatFileHeader::Found { kind, size, .. }
-                if kind == "blob" && (size as usize) < MAX_POINTER_SIZE =>
-            {
-                candidates.push((entry.oid, entry.name));
-            }
-            _ => {}
-        }
+    let candidates = entries
+        .into_iter()
+        .map(|entry| (entry.oid, entry.name))
+        .collect();
+    read_pointers(cwd, candidates, Sizes::CheckFirst, true)
+}
+
+/// How [`read_pointers`] finds the blobs small enough to be pointers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sizes {
+    /// Ask `git cat-file --batch-check` for every size first. Right for
+    /// a walk of history, where most blobs are ordinary files that Git
+    /// would otherwise send whole.
+    CheckFirst,
+    /// Read each blob and skip the large ones as they come. Right when
+    /// the candidates are expected to be pointers.
+    ReadAll,
+}
+
+/// Read the blobs in `candidates`, each with the path it was found at,
+/// and keep those that are LFS pointers.
+///
+/// With `merge`, an LFS object found at several paths gets one entry
+/// that lists them all. Without it, each path gets its own entry.
+fn read_pointers(
+    cwd: &Path,
+    mut candidates: Vec<(String, Option<PathBuf>)>,
+    sizes: Sizes,
+    merge: bool,
+) -> Result<Vec<PointerEntry>, Error> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
     }
-    drop(bcheck);
+    if sizes == Sizes::CheckFirst {
+        let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+        let mut small = Vec::new();
+        for (oid, path) in candidates {
+            match bcheck.check(&oid)? {
+                CatFileHeader::Found { kind, size, .. }
+                    if kind == "blob" && (size as usize) < MAX_POINTER_SIZE =>
+                {
+                    small.push((oid, path));
+                }
+                _ => {}
+            }
+        }
+        candidates = small;
+    }
 
     let mut batch = CatFileBatch::spawn(cwd)?;
     let mut by_oid: std::collections::HashMap<Oid, usize> = std::collections::HashMap::new();
     let mut out: Vec<PointerEntry> = Vec::new();
-    for (oid, name) in candidates {
-        let Some(blob) = batch.read(&oid)? else {
+    for (oid, path) in candidates {
+        let Some(blob) = batch.read_below(&oid, MAX_POINTER_SIZE as u64)? else {
             continue;
         };
         let Ok(pointer) = Pointer::parse(&blob.content) else {
             continue;
         };
-        let path_buf = name;
-        if let Some(&idx) = by_oid.get(&pointer.oid) {
-            if let Some(p) = path_buf
-                && !out[idx].paths.contains(&p)
+        if merge && let Some(&idx) = by_oid.get(&pointer.oid) {
+            if let Some(path) = path
+                && !out[idx].paths.contains(&path)
             {
-                out[idx].paths.push(p);
+                out[idx].paths.push(path);
             }
             continue;
         }
-        let paths: Vec<PathBuf> = path_buf.iter().cloned().collect();
         by_oid.insert(pointer.oid, out.len());
         out.push(PointerEntry {
             oid: pointer.oid,
             size: pointer.size,
-            path: path_buf,
-            paths,
+            paths: path.iter().cloned().collect(),
+            path,
             canonical: pointer.canonical,
-            extensions: pointer.extensions.clone(),
+            extensions: pointer.extensions,
         });
     }
     Ok(out)
@@ -162,7 +195,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
         ));
     }
 
-    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         // `<mode> SP <oid> SP <stage>\t<path>`
         let Some(tab) = record.iter().position(|b| *b == b'\t') else {
@@ -189,41 +222,11 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
         {
             continue;
         }
-        candidates.push((oid.to_string(), path));
+        candidates.push((oid.to_string(), Some(path)));
     }
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut batch = CatFileBatch::spawn(cwd)?;
-    let mut by_oid: std::collections::HashMap<Oid, usize> = std::collections::HashMap::new();
-    let mut out: Vec<PointerEntry> = Vec::new();
-    for (oid, path) in candidates {
-        // A blob too large to be a pointer is skipped unread: it's a
-        // file that was added without being cleaned.
-        let Some(blob) = batch.read_below(&oid, MAX_POINTER_SIZE as u64)? else {
-            continue;
-        };
-        let Ok(pointer) = Pointer::parse(&blob.content) else {
-            continue;
-        };
-        if let Some(&idx) = by_oid.get(&pointer.oid) {
-            if !out[idx].paths.contains(&path) {
-                out[idx].paths.push(path);
-            }
-            continue;
-        }
-        by_oid.insert(pointer.oid, out.len());
-        out.push(PointerEntry {
-            oid: pointer.oid,
-            size: pointer.size,
-            path: Some(path.clone()),
-            paths: vec![path],
-            canonical: pointer.canonical,
-            extensions: pointer.extensions.clone(),
-        });
-    }
-    Ok(out)
+    // A blob too large to be a pointer is skipped unread: it's a file
+    // that was added without being cleaned.
+    read_pointers(cwd, candidates, Sizes::ReadAll, true)
 }
 
 /// Where to run a scan of the whole index: the top of the working tree,
@@ -362,8 +365,7 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
     }
 
     // Records are `<mode> <type> <oid>\t<path>`.
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
-    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         // The path needn't be UTF-8.
         let s = String::from_utf8_lossy(record);
@@ -383,35 +385,9 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         if kind != Some("blob") {
             continue;
         }
-        if let CatFileHeader::Found { kind, size, .. } = bcheck.check(oid)?
-            && kind == "blob"
-            && (size as usize) < MAX_POINTER_SIZE
-        {
-            candidates.push((oid.to_owned(), crate::path_from_bytes(path)));
-        }
+        candidates.push((oid.to_owned(), Some(crate::path_from_bytes(path))));
     }
-    drop(bcheck);
-
-    let mut batch = CatFileBatch::spawn(cwd)?;
-    let mut entries = Vec::new();
-    for (oid, path) in candidates {
-        let Some(blob) = batch.read(&oid)? else {
-            continue;
-        };
-        let Ok(pointer) = Pointer::parse(&blob.content) else {
-            continue;
-        };
-        let path_buf = path;
-        entries.push(PointerEntry {
-            oid: pointer.oid,
-            size: pointer.size,
-            path: Some(path_buf.clone()),
-            paths: vec![path_buf],
-            canonical: pointer.canonical,
-            extensions: pointer.extensions.clone(),
-        });
-    }
-    Ok(entries)
+    read_pointers(cwd, candidates, Sizes::CheckFirst, false)
 }
 
 /// Find the LFS pointers in the index that differ from `reference`.
@@ -435,7 +411,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
         return Ok(Vec::new());
     }
 
-    let mut candidates: Vec<(String, PathBuf)> = Vec::new();
+    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut seen: std::collections::HashSet<(String, PathBuf)> = std::collections::HashSet::new();
     for cached_arg in [&[][..], &["--cached"][..]] {
         let mut args = vec!["diff-index", "-z"];
@@ -451,122 +427,24 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
                 String::from_utf8_lossy(&out.stderr).trim().to_owned(),
             ));
         }
-        // Records are `:<src_mode> <dst_mode> <src_sha> <dst_sha>
-        // <status>\0<path>\0`, with a second path for renames (R) and
-        // copies (C). See `crate::diff_index` for a full parser.
-        let bytes = &out.stdout;
-        let mut i = 0;
-        while i < bytes.len() {
-            let meta_end = bytes[i..]
-                .iter()
-                .position(|&b| b == 0)
-                .map(|p| i + p)
-                .unwrap_or(bytes.len());
-            let Ok(meta) = std::str::from_utf8(&bytes[i..meta_end]) else {
-                i = meta_end + 1;
-                continue;
-            };
-            i = meta_end + 1;
-            let parts: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
-            if parts.len() < 5 {
-                continue;
-            }
-            let dst_mode = parts[1];
-            let dst_sha = parts[3];
-            let status = parts[4];
+        for entry in crate::diff_index::parse_raw(&out.stdout)? {
             // Skip symlinks (120000), submodules (160000), deletions,
-            // and an all-zero dst sha, which means the working tree
-            // content differs and git hasn't hashed it.
-            if dst_mode == "120000"
-                || dst_mode == "160000"
-                || status.starts_with('D')
-                || dst_sha.bytes().all(|b| b == b'0')
+            // and an all-zero ID, which means the working tree content
+            // differs and Git hasn't hashed it.
+            if entry.dst_mode == "120000"
+                || entry.dst_mode == "160000"
+                || entry.status == 'D'
+                || entry.dst_sha.bytes().all(|b| b == b'0')
             {
-                // Still consume the paths.
-                let path_count = if status.starts_with('R') || status.starts_with('C') {
-                    2
-                } else {
-                    1
-                };
-                for _ in 0..path_count {
-                    let end = bytes[i..]
-                        .iter()
-                        .position(|&b| b == 0)
-                        .map(|p| i + p)
-                        .unwrap_or(bytes.len());
-                    i = end + 1;
-                }
                 continue;
             }
-            // Keep the last path, which is the destination.
-            let path_count = if status.starts_with('R') || status.starts_with('C') {
-                2
-            } else {
-                1
-            };
-            let mut path: PathBuf = PathBuf::new();
-            for n in 0..path_count {
-                let end = bytes[i..]
-                    .iter()
-                    .position(|&b| b == 0)
-                    .map(|p| i + p)
-                    .unwrap_or(bytes.len());
-                if n + 1 == path_count {
-                    path = crate::path_from_bytes(&bytes[i..end]);
-                }
-                i = end + 1;
-            }
-            let key = (dst_sha.to_owned(), path.clone());
-            if seen.insert(key) {
-                candidates.push((dst_sha.to_owned(), path));
+            let path = crate::path_from_bytes(entry.path());
+            if seen.insert((entry.dst_sha.to_owned(), path.clone())) {
+                candidates.push((entry.dst_sha.to_owned(), Some(path)));
             }
         }
     }
-    if candidates.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
-    let mut sized: Vec<(String, PathBuf)> = Vec::new();
-    for (oid, path) in candidates {
-        match bcheck.check(&oid)? {
-            CatFileHeader::Found { kind, size, .. }
-                if kind == "blob" && (size as usize) < MAX_POINTER_SIZE =>
-            {
-                sized.push((oid, path));
-            }
-            _ => {}
-        }
-    }
-    drop(bcheck);
-
-    let mut batch = CatFileBatch::spawn(cwd)?;
-    let mut by_oid: std::collections::HashMap<Oid, usize> = std::collections::HashMap::new();
-    let mut out: Vec<PointerEntry> = Vec::new();
-    for (oid, path) in sized {
-        let Some(blob) = batch.read(&oid)? else {
-            continue;
-        };
-        let Ok(pointer) = Pointer::parse(&blob.content) else {
-            continue;
-        };
-        if let Some(&idx) = by_oid.get(&pointer.oid) {
-            if !out[idx].paths.contains(&path) {
-                out[idx].paths.push(path);
-            }
-            continue;
-        }
-        by_oid.insert(pointer.oid, out.len());
-        out.push(PointerEntry {
-            oid: pointer.oid,
-            size: pointer.size,
-            path: Some(path.clone()),
-            paths: vec![path],
-            canonical: pointer.canonical,
-            extensions: pointer.extensions.clone(),
-        });
-    }
-    Ok(out)
+    read_pointers(cwd, candidates, Sizes::CheckFirst, true)
 }
 
 /// Find the LFS pointers added by every stash entry.

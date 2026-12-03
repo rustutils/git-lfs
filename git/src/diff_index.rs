@@ -72,12 +72,32 @@ pub fn diff_index(cwd: &Path, refname: &str, cached: bool) -> Result<Vec<DiffEnt
     parse(&out.stdout)
 }
 
-/// Parse `git diff-index -z` output.
+/// One record of `git diff-index -z` output, before its names are
+/// decoded.
+pub(crate) struct RawEntry<'a> {
+    pub dst_mode: &'a str,
+    pub src_sha: &'a str,
+    pub dst_sha: &'a str,
+    pub status: char,
+    pub similarity: Option<u16>,
+    pub src_name: &'a [u8],
+    /// The new path, for a rename or copy.
+    pub dst_name: Option<&'a [u8]>,
+}
+
+impl RawEntry<'_> {
+    /// The path after the change.
+    pub fn path(&self) -> &[u8] {
+        self.dst_name.unwrap_or(self.src_name)
+    }
+}
+
+/// Split `git diff-index -z` output into records.
 ///
 /// Each record is `:<src-mode> <dst-mode> <src-sha> <dst-sha> <status>`,
 /// then a NUL and the path, then for a rename or copy another NUL and the
 /// new path. Each record ends in NUL.
-fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
+pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, Error> {
     // Drop the final NUL so splitting doesn't yield an empty last token.
     let trimmed = bytes.strip_suffix(b"\0").unwrap_or(bytes);
     if trimmed.is_empty() {
@@ -99,40 +119,30 @@ fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
                 parts.len()
             )));
         }
-        let src_sha = parts[2].to_owned();
-        let dst_sha = parts[3].to_owned();
         let status_field = parts[4];
         let status = status_field
             .chars()
             .next()
             .ok_or_else(|| Error::Failed(format!("diff-index: empty status in {meta_s:?}")))?;
-        let similarity = if status_field.len() > 1 {
-            status_field[1..].parse::<u16>().ok()
-        } else {
-            None
-        };
+        let similarity = status_field.get(1..).and_then(|n| n.parse::<u16>().ok());
 
-        let src = tokens
+        let src_name = tokens
             .next()
             .ok_or_else(|| Error::Failed(format!("diff-index: missing src name for {meta_s:?}")))?;
-        // Names are for display, so one that isn't UTF-8 is shown with
-        // its other bytes replaced.
-        let src_name = String::from_utf8_lossy(src).into_owned();
-
         let dst_name = if matches!(status, 'R' | 'C') {
-            let dst = tokens.next().ok_or_else(|| {
+            Some(tokens.next().ok_or_else(|| {
                 Error::Failed(format!(
                     "diff-index: missing dst name for {status} record {meta_s:?}"
                 ))
-            })?;
-            Some(String::from_utf8_lossy(dst).into_owned())
+            })?)
         } else {
             None
         };
 
-        entries.push(DiffEntry {
-            src_sha,
-            dst_sha,
+        entries.push(RawEntry {
+            dst_mode: parts[1],
+            src_sha: parts[2],
+            dst_sha: parts[3],
             status,
             similarity,
             src_name,
@@ -140,6 +150,25 @@ fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
         });
     }
     Ok(entries)
+}
+
+/// Parse `git diff-index -z` output.
+///
+/// Names are for display, so one that isn't UTF-8 has its other bytes
+/// replaced.
+fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
+    let lossy = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
+    Ok(parse_raw(bytes)?
+        .into_iter()
+        .map(|raw| DiffEntry {
+            src_sha: raw.src_sha.to_owned(),
+            dst_sha: raw.dst_sha.to_owned(),
+            status: raw.status,
+            similarity: raw.similarity,
+            src_name: lossy(raw.src_name),
+            dst_name: raw.dst_name.map(lossy),
+        })
+        .collect())
 }
 
 #[cfg(test)]
