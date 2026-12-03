@@ -14,9 +14,8 @@ use git_lfs_api::CURL_LOG_TARGET;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use git_lfs_api::{Actions, HeaderSource};
+use git_lfs_api::Actions;
 use git_lfs_pointer::Oid;
-use git_lfs_store::Store;
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
 use reqwest::{Body, Method, RequestBuilder, Response};
 use tokio::io::AsyncSeekExt;
@@ -24,28 +23,28 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::io::ReaderStream;
 
 use crate::action_auth::{ActionAuth, RequestAuth};
-use crate::basic::{auth_for, check_status, dump_verbose_response, extra_for, from_api, verify};
+use crate::basic::{
+    HttpJob, auth_for, check_status, dump_verbose_response, extra_for, from_api, verify,
+};
 use crate::error::TransferError;
 use crate::event::Event;
-use crate::http_clients::HttpClients;
 
 /// The protocol version sent in `Tus-Resumable`.
 const TUS_VERSION: &str = "1.0.0";
 
 /// Upload `oid` from `store` to the upload action, resuming from what the
 /// server already has, then call the verify action if there is one.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn upload(
-    clients: &HttpClients,
-    store: Arc<Store>,
-    oid: &str,
-    size: u64,
-    actions: &Actions,
-    max_verifies: u32,
-    extra_headers: Option<&HeaderSource>,
-    auth: Option<&Arc<dyn ActionAuth>>,
-    events: Option<&UnboundedSender<Event>>,
-) -> Result<(), TransferError> {
+pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), TransferError> {
+    let HttpJob {
+        clients,
+        store,
+        oid,
+        size,
+        auth,
+        events,
+        ..
+    } = *job;
+    let extra_headers = job.config.extra_headers.as_ref();
     let action = actions.upload.as_ref().ok_or_else(|| {
         TransferError::Io(std::io::Error::other(format!(
             "No upload action for object: {oid}"
@@ -131,16 +130,7 @@ pub(crate) async fn upload(
     check_status(&resp, href)?;
 
     if let Some(verify_action) = &actions.verify {
-        verify(
-            clients,
-            oid,
-            size,
-            verify_action,
-            max_verifies,
-            extra_headers,
-            auth,
-        )
-        .await?;
+        verify(job, verify_action).await?;
     }
     Ok(())
 }

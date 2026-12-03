@@ -25,7 +25,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use crate::action_auth::{ActionAuth, RequestAuth};
-use crate::config::{HeaderSource, UrlSetting};
+use crate::config::{HeaderSource, TransferConfig};
 use crate::error::TransferError;
 use crate::event::Event;
 use crate::http_clients::HttpClients;
@@ -37,6 +37,21 @@ const OCTET_STREAM: &str = "application/octet-stream";
 struct VerifyBody<'a> {
     oid: &'a str,
     size: u64,
+}
+
+/// One object's transfer over HTTP: what each of its requests needs.
+#[derive(Clone, Copy)]
+pub(crate) struct HttpJob<'a> {
+    pub clients: &'a HttpClients,
+    pub store: &'a Arc<Store>,
+    pub oid: &'a str,
+    pub size: u64,
+    /// For the extra headers, the download encoding, content type
+    /// detection and the number of verify attempts.
+    pub config: &'a TransferConfig,
+    /// Where credentials for the actions come from, if they need any.
+    pub auth: Option<&'a Arc<dyn ActionAuth>>,
+    pub events: Option<&'a UnboundedSender<Event>>,
 }
 
 /// Stream-download `oid` from `action.href` into `store`.
@@ -54,19 +69,22 @@ struct VerifyBody<'a> {
 /// and the body is decompressed as it's written. A resumed one asks for
 /// no encoding, since its range is of the decompressed object. A zstd body
 /// reuses the decoder in `zstd_slot`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn download(
-    clients: &HttpClients,
-    store: Arc<Store>,
-    oid: &str,
-    size: u64,
+    job: &HttpJob<'_>,
     action: &Action,
-    extra_headers: Option<&HeaderSource>,
-    encoding: Option<&UrlSetting>,
     zstd_slot: Option<&ZstdSlot>,
-    auth: Option<&Arc<dyn ActionAuth>>,
-    events: Option<&UnboundedSender<Event>>,
 ) -> Result<u64, TransferError> {
+    let HttpJob {
+        clients,
+        oid,
+        size,
+        auth,
+        events,
+        ..
+    } = *job;
+    let store = job.store.clone();
+    let extra_headers = job.config.extra_headers.as_ref();
+    let encoding = job.config.download_encoding.as_ref();
     let expected = Oid::from_hex(oid)?;
     let partial_path = store.incomplete_path(expected);
 
@@ -160,19 +178,7 @@ pub(crate) async fn download(
             "xfer: server rejected resume download request for {oid:?} from byte {offset}; re-downloading from start"
         );
         let _ = std::fs::remove_file(&partial_path);
-        return Box::pin(download(
-            clients,
-            store,
-            oid,
-            size,
-            action,
-            extra_headers,
-            encoding,
-            zstd_slot,
-            auth,
-            events,
-        ))
-        .await;
+        return Box::pin(download(job, action, zstd_slot)).await;
     }
 
     check_status(&resp, &action.href)?;
@@ -188,19 +194,7 @@ pub(crate) async fn download(
             "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
         );
         let _ = std::fs::remove_file(&partial_path);
-        return Box::pin(download(
-            clients,
-            store,
-            oid,
-            size,
-            action,
-            extra_headers,
-            encoding,
-            zstd_slot,
-            auth,
-            events,
-        ))
-        .await;
+        return Box::pin(download(job, action, zstd_slot)).await;
     }
 
     let server_resumed = matches!((resume_offset, resp.status().as_u16()), (Some(_), 206),);
@@ -473,19 +467,18 @@ fn hash_file(path: &Path) -> std::io::Result<Oid> {
 ///
 /// [`TransferConfig::detect_content_type`](crate::TransferConfig::detect_content_type)
 /// says how the `Content-Type` is chosen.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn upload(
-    clients: &HttpClients,
-    store: Arc<Store>,
-    oid: &str,
-    size: u64,
-    actions: &Actions,
-    detect_content_type: bool,
-    max_verifies: u32,
-    extra_headers: Option<&HeaderSource>,
-    auth: Option<&Arc<dyn ActionAuth>>,
-    events: Option<&UnboundedSender<Event>>,
-) -> Result<(), TransferError> {
+pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), TransferError> {
+    let HttpJob {
+        clients,
+        store,
+        oid,
+        size,
+        auth,
+        events,
+        ..
+    } = *job;
+    let extra_headers = job.config.extra_headers.as_ref();
+    let detect_content_type = job.config.detect_content_type;
     let upload_action = actions
         .upload
         .as_ref()
@@ -640,16 +633,7 @@ pub(crate) async fn upload(
     check_status(&resp, &upload_action.href)?;
 
     if let Some(verify_action) = &actions.verify {
-        verify(
-            clients,
-            oid,
-            size,
-            verify_action,
-            max_verifies,
-            extra_headers,
-            auth,
-        )
-        .await?;
+        verify(job, verify_action).await?;
     }
     Ok(())
 }
@@ -726,15 +710,16 @@ fn detect_content_type_bytes(bytes: &[u8]) -> &'static str {
     OCTET_STREAM
 }
 
-pub(crate) async fn verify(
-    clients: &HttpClients,
-    oid: &str,
-    size: u64,
-    action: &Action,
-    max_attempts: u32,
-    extra_headers: Option<&HeaderSource>,
-    auth: Option<&Arc<dyn ActionAuth>>,
-) -> Result<(), TransferError> {
+pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), TransferError> {
+    let HttpJob {
+        clients,
+        oid,
+        size,
+        auth,
+        ..
+    } = *job;
+    let extra_headers = job.config.extra_headers.as_ref();
+    let max_attempts = job.config.max_verifies;
     let short = oid.get(..7).unwrap_or(oid);
     let http = &clients.for_url(&action.href)?;
     let extra = extra_for(extra_headers, &action.href);

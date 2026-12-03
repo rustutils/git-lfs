@@ -643,7 +643,6 @@ async fn process_object(
     }
 
     let transport = resolve_transport(backend, dir).await;
-    let action_auth = action_auth(config, &obj);
 
     if let Some(workers) = custom {
         let standalone = config
@@ -656,6 +655,7 @@ async fn process_object(
         .await;
     }
 
+    let job = |http| http_job(http, &store, config, &obj, events);
     match (dir, &obj.actions) {
         (Dir::Download, Some(actions)) => {
             let action = actions
@@ -665,20 +665,9 @@ async fn process_object(
             check_not_expired("download", action)?;
             async {
                 match &transport {
-                    Transport::Http(http) => basic::download(
-                        &http.http,
-                        store.clone(),
-                        &obj.oid,
-                        obj.size,
-                        action,
-                        config.extra_headers.as_ref(),
-                        config.download_encoding.as_ref(),
-                        zstd_slot,
-                        action_auth,
-                        events,
-                    )
-                    .await
-                    .map(|_| ()),
+                    Transport::Http(http) => basic::download(&job(http), action, zstd_slot)
+                        .await
+                        .map(|_| ()),
                     Transport::Pool(pool) => {
                         ssh::download(
                             pool.clone(),
@@ -707,35 +696,8 @@ async fn process_object(
             }
             async {
                 match &transport {
-                    Transport::Http(http) if tus => {
-                        tus::upload(
-                            &http.http,
-                            store.clone(),
-                            &obj.oid,
-                            obj.size,
-                            actions,
-                            config.max_verifies,
-                            config.extra_headers.as_ref(),
-                            action_auth,
-                            events,
-                        )
-                        .await
-                    }
-                    Transport::Http(http) => {
-                        basic::upload(
-                            &http.http,
-                            store.clone(),
-                            &obj.oid,
-                            obj.size,
-                            actions,
-                            config.detect_content_type,
-                            config.max_verifies,
-                            config.extra_headers.as_ref(),
-                            action_auth,
-                            events,
-                        )
-                        .await
-                    }
+                    Transport::Http(http) if tus => tus::upload(&job(http), actions).await,
+                    Transport::Http(http) => basic::upload(&job(http), actions).await,
                     Transport::Pool(pool) => {
                         ssh::upload(
                             pool.clone(),
@@ -804,20 +766,31 @@ async fn process_custom(
                 .await?;
             match (verify, transport) {
                 (Some(v), Transport::Http(http)) => {
-                    basic::verify(
-                        &http.http,
-                        &obj.oid,
-                        obj.size,
-                        v,
-                        config.max_verifies,
-                        config.extra_headers.as_ref(),
-                        action_auth(config, obj),
-                    )
-                    .await
+                    let job = http_job(http, &store, config, obj, events);
+                    basic::verify(&job, v).await
                 }
                 _ => Ok(()),
             }
         }
+    }
+}
+
+/// What the HTTP requests for `obj` need.
+fn http_job<'a>(
+    http: &'a HttpTransport,
+    store: &'a Arc<Store>,
+    config: &'a TransferConfig,
+    obj: &'a ObjectResult,
+    events: Option<&'a UnboundedSender<Event>>,
+) -> basic::HttpJob<'a> {
+    basic::HttpJob {
+        clients: &http.http,
+        store,
+        oid: &obj.oid,
+        size: obj.size,
+        config,
+        auth: action_auth(config, obj),
+        events,
     }
 }
 
