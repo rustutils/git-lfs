@@ -29,6 +29,7 @@ pub use git_lfs_creds::Operation;
 
 /// One object the client wants to transfer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ObjectSpec {
     /// Object ID, the SHA-256 of the content as lowercase hex.
     pub oid: String,
@@ -37,7 +38,18 @@ pub struct ObjectSpec {
 }
 
 /// Request body for `POST /objects/batch`.
+impl ObjectSpec {
+    /// An object to request, by OID and size.
+    pub fn new(oid: impl Into<String>, size: u64) -> Self {
+        Self {
+            oid: oid.into(),
+            size,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BatchRequest {
     /// Whether to upload or download the objects.
     pub operation: Operation,
@@ -89,6 +101,7 @@ impl BatchRequest {
 
 /// Response body from `POST /objects/batch`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct BatchResponse {
     /// Transfer adapter the server picked. `None` means `basic`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,6 +118,7 @@ pub struct BatchResponse {
 /// Holds either `actions` or `error`. Neither means the server already has
 /// the object, which happens on uploads.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ObjectResult {
     /// OID of the matching [`ObjectSpec`].
     pub oid: String,
@@ -134,7 +148,33 @@ pub struct ObjectResult {
 ///
 /// The spec uses these codes: 404 (not found), 409 (hash algorithm
 /// mismatch), 410 (removed by the owner), and 422 (validation error).
+impl BatchResponse {
+    /// A response with `objects`, the `basic` transfer adapter and the
+    /// default hash algorithm.
+    pub fn new(objects: Vec<ObjectResult>) -> Self {
+        Self {
+            transfer: None,
+            objects,
+            hash_algo: None,
+        }
+    }
+}
+
+impl ObjectResult {
+    /// A result for an object, with no actions and no error.
+    pub fn new(oid: impl Into<String>, size: u64) -> Self {
+        Self {
+            oid: oid.into(),
+            size,
+            authenticated: None,
+            actions: None,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ObjectError {
     /// HTTP status code classifying the error.
     pub code: u32,
@@ -147,6 +187,7 @@ pub struct ObjectError {
 /// Download batches set `download`. Upload batches set `upload` and
 /// optionally `verify`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Actions {
     /// Where to fetch the object.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,6 +208,7 @@ pub struct Actions {
 ///
 /// Its `Debug` output leaves out the header values and the token.
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Action {
     /// URL to request. Empty over pure SSH.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -264,13 +306,7 @@ mod tests {
 
     #[test]
     fn request_skips_empty_optional_fields() {
-        let req = BatchRequest::new(
-            Operation::Download,
-            vec![ObjectSpec {
-                oid: "abc".into(),
-                size: 10,
-            }],
-        );
+        let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
         let v = serde_json::to_value(&req).unwrap();
         assert!(v.get("transfers").is_none());
         assert!(v.get("ref").is_none());

@@ -33,11 +33,22 @@ pub(crate) enum Backend {
 /// HTTP clients for one endpoint, used as the fallback of an
 /// [`SshBackend`].
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct HttpTransport {
     /// LFS batch API client.
     pub api: Box<ApiClient>,
     /// Clients for action-URL transfers.
     pub http: HttpClients,
+}
+
+impl HttpTransport {
+    /// Batch requests through `api`, and objects through `http`.
+    pub fn new(api: ApiClient, http: HttpClients) -> Self {
+        Self {
+            api: Box::new(api),
+            http,
+        }
+    }
 }
 
 /// Closure that spawns a fresh [`Pool`] for one direction.

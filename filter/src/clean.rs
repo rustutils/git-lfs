@@ -12,6 +12,7 @@ use crate::{ExtensionCommands, detect_pointer};
 
 /// Result of running the [`clean`] filter on a piece of input.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum CleanOutcome {
     /// The input already parsed as a pointer and was written out unchanged.
     ///
@@ -41,6 +42,7 @@ impl CleanOutcome {
 
 /// Things that can go wrong while running [`clean`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum CleanError {
     /// Reading the input, writing the output, or a temporary file failed.
     #[error(transparent)]
@@ -115,12 +117,11 @@ fn clean_content<R: Read, W: Write>(
     // Stored only once every extension has succeeded.
     let mut last = std::fs::File::open(chain.output.path())?;
     let (oid, size) = store.insert(&mut last)?;
-    let pointer = Pointer {
+    let pointer = Pointer::with_extensions(
         oid,
         size,
-        extensions: build_pointer_extensions(extensions, &chain.input_oids),
-        canonical: true,
-    };
+        build_pointer_extensions(extensions, &chain.input_oids),
+    );
     output.write_all(pointer.encode().as_bytes())?;
     Ok(CleanOutcome::Stored(pointer))
 }
@@ -145,12 +146,11 @@ pub fn build_pointer_with_extensions<R: Read>(
     }
 
     let chain = run_chain(input, path, &extensions, tmp_dir)?;
-    Ok(Pointer {
-        oid: chain.oid,
-        size: chain.size,
-        extensions: build_pointer_extensions(&extensions, &chain.input_oids),
-        canonical: true,
-    })
+    Ok(Pointer::with_extensions(
+        chain.oid,
+        chain.size,
+        build_pointer_extensions(&extensions, &chain.input_oids),
+    ))
 }
 
 /// The result of running the clean extensions.
@@ -232,11 +232,7 @@ fn build_pointer_extensions(
     extensions
         .iter()
         .enumerate()
-        .map(|(i, ext)| Extension {
-            name: ext.name.clone(),
-            priority: ext.priority,
-            oid: input_oids[i],
-        })
+        .map(|(i, ext)| Extension::new(&ext.name, ext.priority, input_oids[i]))
         .collect()
 }
 

@@ -75,6 +75,7 @@ impl Operation {
 /// The default is an empty response, which changes nothing about a
 /// request. Its `Debug` output leaves out the header values.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct SshAuth {
     /// LFS API endpoint to use instead of the remote's URL.
     ///
@@ -113,6 +114,7 @@ impl SshAuth {
 
 /// Error from [`SshAuthClient::resolve`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SshAuthError {
     /// The SSH program couldn't be run.
     #[error("io error invoking ssh: {0}")]
@@ -154,6 +156,7 @@ fn is_unavailable(status: std::process::ExitStatus, stderr: &str) -> bool {
 
 /// The SSH program to run, as chosen by Git's rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SshProgram {
     /// A command line, from `GIT_SSH_COMMAND` or `core.sshCommand`.
     ///
@@ -231,6 +234,7 @@ fn first_word(command: &str) -> &str {
 /// Set by `GIT_SSH_VARIANT` or `ssh.variant`, or guessed from the program
 /// name with [`SshProgram::detect_variant`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SshVariant {
     /// OpenSSH `ssh`, the default. The only variant that multiplexes
     /// connections and takes `--` before the host.

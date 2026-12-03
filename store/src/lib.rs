@@ -137,6 +137,7 @@ fn process_umask() -> u32 {
 /// Other operations return [`io::Error`], since they can't fail any other
 /// way.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum StoreError {
     /// A filesystem error.
     #[error(transparent)]

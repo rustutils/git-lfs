@@ -34,6 +34,7 @@ use crate::event::Event;
 /// A custom transfer adapter, from the `lfs.customtransfer.<name>.*`
 /// settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CustomAdapter {
     /// The name offered to the server and matched against its choice.
     pub name: String,
@@ -51,6 +52,20 @@ pub struct CustomAdapter {
 }
 
 impl CustomAdapter {
+    /// An adapter that runs `path`, without arguments, in both directions,
+    /// with one process per concurrent transfer. These are upstream's
+    /// defaults.
+    pub fn new(name: impl Into<String>, path: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            path: path.into(),
+            args: String::new(),
+            concurrent: true,
+            download: true,
+            upload: true,
+        }
+    }
+
     /// Whether the adapter handles `upload`s or downloads.
     pub fn handles(&self, upload: bool) -> bool {
         if upload { self.upload } else { self.download }

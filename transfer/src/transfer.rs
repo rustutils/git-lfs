@@ -338,21 +338,12 @@ impl Transfer {
             .filter(|a| a.handles(dir.is_upload()));
         let resp: BatchResponse = match &self.backend {
             // A standalone adapter needs nothing from the server.
-            _ if standalone.is_some() => BatchResponse {
-                transfer: None,
-                objects: req
-                    .objects
+            _ if standalone.is_some() => BatchResponse::new(
+                req.objects
                     .iter()
-                    .map(|o| ObjectResult {
-                        oid: o.oid.clone(),
-                        size: o.size,
-                        authenticated: None,
-                        actions: None,
-                        error: None,
-                    })
+                    .map(|o| ObjectResult::new(&o.oid, o.size))
                     .collect(),
-                hash_algo: None,
-            },
+            ),
             Backend::Http { api, .. } => self.batch_with_retry(api, &req).await?,
             // SSH batch requests aren't retried: a failure there means
             // the SSH session itself is broken.
@@ -418,10 +409,7 @@ impl Transfer {
         let answered: HashSet<&str> = resp.objects.iter().map(|o| o.oid.as_str()).collect();
         for (oid, size) in &req_sizes {
             if !answered.contains(oid.as_str()) {
-                let spec = ObjectSpec {
-                    oid: oid.clone(),
-                    size: *size,
-                };
+                let spec = ObjectSpec::new(oid.clone(), *size);
                 results.push((spec, Err(TransferError::NotInResponse)));
             }
         }
@@ -436,10 +424,7 @@ impl Transfer {
             // An upload of any other OID would send whatever the store has
             // under it.
             if !req_sizes.contains_key(&obj.oid) {
-                let spec = ObjectSpec {
-                    oid: obj.oid,
-                    size: obj.size,
-                };
+                let spec = ObjectSpec::new(obj.oid, obj.size);
                 results.push((spec, Err(TransferError::UnknownOid)));
                 continue;
             }
@@ -520,7 +505,7 @@ impl Transfer {
         while let Some(joined) = join.join_next().await {
             let (oid, result) = joined.map_err(|e| TransferError::Task(e.to_string()))?;
             let size = req_sizes.get(&oid).copied().unwrap_or(0);
-            results.push((ObjectSpec { oid, size }, result));
+            results.push((ObjectSpec::new(oid, size), result));
         }
         Ok(results)
     }

@@ -25,6 +25,7 @@ use crate::Config;
 ///
 /// Two URLs with equal options can share an HTTP client.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct HttpOptions {
     /// `http.sslCAInfo`: path to a PEM bundle of trusted CAs.
     pub ssl_ca_info: Option<PathBuf>,

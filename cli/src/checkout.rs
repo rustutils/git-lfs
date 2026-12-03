@@ -142,12 +142,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     let mut materialized_bytes: u64 = 0;
     let mut refreshed_paths: Vec<PathBuf> = Vec::new();
     for (p, rel) in &work {
-        let pointer = Pointer {
-            oid: p.oid,
-            size: p.size,
-            extensions: p.extensions.clone(),
-            canonical: true,
-        };
+        let pointer = Pointer::with_extensions(p.oid, p.size, p.extensions.clone());
         let rel_str = rel.to_string_lossy();
         match checkout_entry(
             &store,

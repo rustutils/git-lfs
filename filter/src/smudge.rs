@@ -15,6 +15,7 @@ use crate::{ExtensionCommands, detect_pointer};
 
 /// Result of running the [`smudge`] filter on a piece of input.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum SmudgeOutcome {
     /// The input wasn't a pointer and was written out unchanged.
     Passthrough,
@@ -26,6 +27,7 @@ pub enum SmudgeOutcome {
 
 /// Things that can go wrong while running [`smudge`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SmudgeError {
     /// Reading the input, writing the output, or reading the store failed.
     #[error(transparent)]

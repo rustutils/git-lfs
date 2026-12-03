@@ -16,6 +16,7 @@ use crate::{
 
 /// Things that can go wrong while running [`filter_process`].
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum FilterProcessError {
     /// Reading from or writing to git failed.
     #[error(transparent)]
@@ -35,6 +36,7 @@ pub enum FilterProcessError {
 /// What Git said about a smudge request, for the `fetch` callback of
 /// [`filter_process`].
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct SmudgeRequest<'a> {
     /// The file's path in the working tree.
     pub pathname: &'a str,

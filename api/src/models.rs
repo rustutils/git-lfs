@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// [batch]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/api/batch.md
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Ref {
     /// Fully qualified ref name, such as `refs/heads/main`.
     pub name: String,
@@ -23,9 +24,17 @@ impl Ref {
 
 /// The user who holds a lock.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Owner {
     /// The user's name, as the server reports it.
     pub name: String,
+}
+
+impl Owner {
+    /// An owner with `name`.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self { name: name.into() }
+    }
 }
 
 /// A file lock.
@@ -34,6 +43,7 @@ pub struct Owner {
 /// commands serializes this type, and upstream's shell tests match it
 /// literally.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Lock {
     /// Server-assigned ID.
     pub id: String,
@@ -46,4 +56,20 @@ pub struct Lock {
     ///
     /// Kept as the server's string, unparsed.
     pub locked_at: String,
+}
+
+impl Lock {
+    /// A lock without an owner.
+    pub fn new(
+        id: impl Into<String>,
+        path: impl Into<String>,
+        locked_at: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            path: path.into(),
+            owner: None,
+            locked_at: locked_at.into(),
+        }
+    }
 }

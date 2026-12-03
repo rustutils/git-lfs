@@ -216,10 +216,7 @@ fn download_missing(
                 .any(|path| super::path_matches(&path.to_string_lossy(), include, exclude))
         })
         .filter(|p| !store.contains_with_size(p.oid, p.size))
-        .map(|p| git_lfs_api::ObjectSpec {
-            oid: p.oid.to_string(),
-            size: p.size,
-        })
+        .map(|p| git_lfs_api::ObjectSpec::new(p.oid.to_string(), p.size))
         .collect();
     if specs.is_empty() {
         return Ok(());

@@ -17,6 +17,7 @@ use crate::custom::CustomAdapter;
 
 /// Settings for the transfer queue.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct TransferConfig {
     /// Maximum number of objects transferring at once.
     ///

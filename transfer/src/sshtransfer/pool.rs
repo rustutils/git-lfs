@@ -29,6 +29,7 @@ use crate::sshtransfer::connection::{
 /// The pool fills in the rest of each connection's settings: the slot
 /// index as the connection number, and the multiplexing role.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PoolConfig {
     /// The SSH program.
     pub program: SshProgram,
@@ -42,6 +43,24 @@ pub struct PoolConfig {
     ///
     /// Only has an effect with [`SshVariant::Ssh`].
     pub multiplex_enabled: bool,
+}
+
+impl PoolConfig {
+    /// Settings for a pool without multiplexing.
+    pub fn new(
+        program: SshProgram,
+        variant: SshVariant,
+        metadata: Metadata,
+        operation: Operation,
+    ) -> Self {
+        Self {
+            program,
+            variant,
+            metadata,
+            operation,
+            multiplex_enabled: false,
+        }
+    }
 }
 
 /// One slot in the pool.

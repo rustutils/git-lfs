@@ -12,6 +12,7 @@ use crate::sshtransfer::connection::{Connection, ConnectionError};
 
 /// A lock as the server describes it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct LockSpec {
     /// Server-assigned lock identifier.
     pub id: String,
@@ -40,6 +41,7 @@ pub enum Owner {
 
 /// Options for [`lock`].
 #[derive(Debug, Default, Clone)]
+#[non_exhaustive]
 pub struct LockOptions {
     /// Full name of the ref the lock applies to, such as
     /// `refs/heads/main`. Sent as `refname` if set.
@@ -48,6 +50,7 @@ pub struct LockOptions {
 
 /// Options for [`unlock`].
 #[derive(Debug, Default, Clone)]
+#[non_exhaustive]
 pub struct UnlockOptions {
     /// Same as [`LockOptions::refname`].
     pub refname: Option<String>,
@@ -56,6 +59,7 @@ pub struct UnlockOptions {
 /// Filter for [`list`]. Each field that is set is sent as an argument
 /// of the same name.
 #[derive(Debug, Default, Clone)]
+#[non_exhaustive]
 pub struct ListFilter {
     /// Only the lock on this path.
     pub path: Option<String>,
@@ -74,6 +78,7 @@ pub struct ListFilter {
 /// On a 2xx status the arguments describe the lock, and on 409 the
 /// conflicting lock. Other statuses carry an error message.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LockResponse {
     /// Status code, which has the same meaning as in HTTP.
     pub status: u16,
@@ -87,6 +92,7 @@ pub struct LockResponse {
 
 /// Result of a `list-lock` request.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ListResponse {
     /// Status code, which has the same meaning as in HTTP.
     pub status: u16,

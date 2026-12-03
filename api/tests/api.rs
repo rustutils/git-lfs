@@ -56,13 +56,7 @@ async fn batch_download_happy_path() {
         .await;
 
     let client = client(&server, Auth::None);
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let resp = client.batch(&req).await.unwrap();
 
     assert_eq!(resp.transfer.as_deref(), Some("basic"));
@@ -97,15 +91,9 @@ async fn batch_sends_optional_fields_when_set() {
         .await;
 
     let client = client(&server, Auth::None);
-    let req = BatchRequest::new(
-        Operation::Upload,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    )
-    .with_transfers(["basic".to_string()])
-    .with_ref(Ref::new("refs/heads/main"));
+    let req = BatchRequest::new(Operation::Upload, vec![ObjectSpec::new("abc", 10)])
+        .with_transfers(["basic".to_string()])
+        .with_ref(Ref::new("refs/heads/main"));
     client.batch(&req).await.unwrap();
 }
 
@@ -127,10 +115,7 @@ async fn batch_per_object_error_is_decoded_not_an_apierror() {
     let resp = client
         .batch(&BatchRequest::new(
             Operation::Download,
-            vec![ObjectSpec {
-                oid: "abc".into(),
-                size: 10,
-            }],
+            vec![ObjectSpec::new("abc", 10)],
         ))
         .await
         .unwrap();
@@ -481,11 +466,9 @@ async fn list_locks_sends_only_set_filters() {
         .await;
 
     let client = client(&server, Auth::None);
-    let filter = ListLocksFilter {
-        path: Some("foo.bin".into()),
-        limit: Some(50),
-        ..Default::default()
-    };
+    let mut filter = ListLocksFilter::default();
+    filter.path = Some("foo.bin".into());
+    filter.limit = Some(50);
     let list = client.list_locks(&filter).await.unwrap();
     assert_eq!(list.locks.len(), 1);
     assert_eq!(list.next_cursor.as_deref(), Some("next"));
@@ -549,10 +532,8 @@ async fn delete_lock_path_includes_id() {
         .await;
 
     let client = client(&server, Auth::None);
-    let req = DeleteLockRequest {
-        force: true,
-        ..Default::default()
-    };
+    let mut req = DeleteLockRequest::default();
+    req.force = true;
     let lock = client.delete_lock("some-uuid", &req).await.unwrap();
     assert_eq!(lock.id, "some-uuid");
 }
@@ -681,13 +662,7 @@ async fn batch_unauthorized_triggers_helper_fill_and_retry() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let resp = client.batch(&req).await.expect("retry should succeed");
     assert_eq!(resp.objects.len(), 1);
 
@@ -715,13 +690,7 @@ async fn batch_unauthorized_with_its_own_authorization_is_not_retried() {
             vec![("Authorization".to_owned(), "Bearer mine".to_owned())]
         }));
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let err = client.batch(&req).await.unwrap_err();
     assert!(
         matches!(err, ApiError::Status { status: 401, .. }),
@@ -743,13 +712,7 @@ async fn batch_unauthorized_with_no_creds_returns_credentials_not_found() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let err = client.batch(&req).await.unwrap_err();
     // Helper returned nothing for a 401 → surface upstream's
     // "Git credentials for X not found" wording so callers don't see
@@ -776,13 +739,7 @@ async fn batch_via_redirect(first: &MockServer, target: &str) -> BatchResponse {
         username: "u".into(),
         password: "p".into(),
     };
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     Client::new(endpoint, auth).batch(&req).await.unwrap()
 }
 
@@ -838,13 +795,7 @@ async fn credentials_not_found_hides_the_url_password() {
         .with_credential_helper(StubHelper::empty())
         .with_cred_url(cred_url);
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let message = client.batch(&req).await.unwrap_err().to_string();
     assert!(message.contains("alice@"), "{message}");
     assert!(!message.contains("s3cret"), "{message}");
@@ -875,13 +826,7 @@ async fn batch_persistent_unauthorized_rejects_filled_creds() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let err = client.batch(&req).await.unwrap_err();
     // Wrapped by TransferError::BatchResponse on the caller side, but
     // at the api layer we surface the upstream-shaped "too many
@@ -926,13 +871,7 @@ async fn second_request_reuses_filled_credentials_no_extra_fill() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(
-        Operation::Download,
-        vec![ObjectSpec {
-            oid: "abc".into(),
-            size: 10,
-        }],
-    );
+    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     client.batch(&req).await.unwrap();
     client.batch(&req).await.unwrap();
 
@@ -947,10 +886,9 @@ struct FixedHref(String);
 
 impl git_lfs_api::SshResolver for FixedHref {
     fn resolve(&self, _op: git_lfs_api::Operation) -> Result<git_lfs_api::SshAuth, ApiError> {
-        Ok(git_lfs_api::SshAuth {
-            href: self.0.clone(),
-            ..Default::default()
-        })
+        let mut auth = git_lfs_api::SshAuth::default();
+        auth.href = self.0.clone();
+        Ok(auth)
     }
 }
 
@@ -976,11 +914,10 @@ struct SshToken(String);
 
 impl git_lfs_api::SshResolver for SshToken {
     fn resolve(&self, _op: git_lfs_api::Operation) -> Result<git_lfs_api::SshAuth, ApiError> {
-        Ok(git_lfs_api::SshAuth {
-            href: self.0.clone(),
-            header: [("Authorization".to_owned(), "Bearer ssh-token".to_owned())].into(),
-            expires_at: None,
-        })
+        let mut auth = git_lfs_api::SshAuth::default();
+        auth.href = self.0.clone();
+        auth.header = [("Authorization".to_owned(), "Bearer ssh-token".to_owned())].into();
+        Ok(auth)
     }
 }
 

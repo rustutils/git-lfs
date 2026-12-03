@@ -57,6 +57,7 @@ const VERSION_ALIASES: &[&str] = &[
 /// A pointer with size 0 is the *empty pointer*. It represents an empty file
 /// and encodes to an empty string. Its OID is normally [`Oid::EMPTY`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Pointer {
     /// SHA-256 of the file's content.
     pub oid: Oid,
@@ -78,6 +79,7 @@ pub struct Pointer {
 ///
 /// [extensions spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/extensions.md
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Extension {
     /// Extension name: ASCII letters, digits, and `_`.
     pub name: String,
@@ -85,6 +87,18 @@ pub struct Extension {
     pub priority: u8,
     /// SHA-256 of this extension's input when cleaning.
     pub oid: Oid,
+}
+
+impl Extension {
+    /// Build an extension entry. `oid` is the extension's input when
+    /// cleaning.
+    pub fn new(name: impl Into<String>, priority: u8, oid: Oid) -> Self {
+        Self {
+            name: name.into(),
+            priority,
+            oid,
+        }
+    }
 }
 
 impl Pointer {
@@ -97,6 +111,15 @@ impl Pointer {
             size,
             extensions: Vec::new(),
             canonical: true,
+        }
+    }
+
+    /// Build a pointer with `extensions`, sorted by priority.
+    pub fn with_extensions(oid: Oid, size: u64, mut extensions: Vec<Extension>) -> Self {
+        extensions.sort_by_key(|e| e.priority);
+        Self {
+            extensions,
+            ..Self::new(oid, size)
         }
     }
 
@@ -291,6 +314,7 @@ fn parse_extension_key(key: &str) -> Option<(u8, &str)> {
 
 /// Why [`Pointer::parse`] failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum DecodeError {
     /// The input isn't a pointer. Treat it as ordinary content.
     #[error("not a git-lfs pointer: {0}")]
@@ -309,6 +333,7 @@ impl DecodeError {
 
 /// Why input isn't a pointer.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum NotAPointerReason {
     /// The input is [`MAX_POINTER_SIZE`] bytes or larger.
     #[error("size {size} bytes is not below the {MAX_POINTER_SIZE}-byte cutoff")]
@@ -335,6 +360,7 @@ pub enum NotAPointerReason {
 
 /// Why a pointer is malformed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum MalformedReason {
     /// The version URL isn't one we recognize.
     #[error("unrecognized version: {0:?}")]

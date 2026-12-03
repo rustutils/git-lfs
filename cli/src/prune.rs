@@ -247,10 +247,7 @@ fn verify_prunable(
     )?;
     let specs: Vec<ObjectSpec> = prunable
         .iter()
-        .map(|(oid, size)| ObjectSpec {
-            oid: oid.to_string(),
-            size: *size,
-        })
+        .map(|(oid, size)| ObjectSpec::new(oid.to_string(), *size))
         .collect();
     let verified: HashSet<Oid> = fetcher
         .check_server_can_download(specs)

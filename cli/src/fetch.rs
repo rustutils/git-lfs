@@ -297,10 +297,7 @@ pub fn fetch(
         if p.size == 0 || (!opts.refetch && store.contains_with_size(p.oid, p.size)) {
             continue;
         }
-        to_fetch.push(ObjectSpec {
-            oid: oid_str,
-            size: p.size,
-        });
+        to_fetch.push(ObjectSpec::new(oid_str, p.size));
     }
 
     if to_fetch.is_empty() {

@@ -187,10 +187,7 @@ fn push_by_oid(
         let size = std::fs::metadata(&path).map(|m| m.len()).map_err(|_| {
             PushCommandError::Usage(format!("object {oid} not found in local LFS store"))
         })?;
-        to_upload.push(ObjectSpec {
-            oid: oid.to_string(),
-            size,
-        });
+        to_upload.push(ObjectSpec::new(oid.to_string(), size));
     }
 
     if opts.dry_run {
@@ -409,10 +406,7 @@ pub(crate) fn upload_in_range_with_args(
                 if let Some(p) = entry.path.clone() {
                     paths.entry(oid_str.clone()).or_insert(p);
                 }
-                let spec = ObjectSpec {
-                    oid: oid_str,
-                    size: entry.size,
-                };
+                let spec = ObjectSpec::new(oid_str, entry.size);
                 if store.contains_with_size(entry.oid, entry.size) {
                     group.to_upload.push(spec);
                 } else if store.contains(entry.oid) {

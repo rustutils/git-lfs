@@ -215,10 +215,9 @@ impl HttpLockClient {
         refspec: Option<&str>,
         force: bool,
     ) -> Result<Lock, LockClientError> {
-        let req = DeleteLockRequest {
-            force,
-            r#ref: refspec.map(|r| Ref::new(r.to_owned())),
-        };
+        let mut req = DeleteLockRequest::default();
+        req.force = force;
+        req.r#ref = refspec.map(|r| Ref::new(r.to_owned()));
         self.runtime
             .block_on(self.api.delete_lock(id, &req))
             .map_err(Into::into)
@@ -287,9 +286,8 @@ impl SshLockClient {
 
     fn create_lock(&self, path: &str, refspec: Option<&str>) -> Result<Lock, LockClientError> {
         let pool = self.pool(Operation::Upload)?;
-        let opts = ssh_lock::LockOptions {
-            refname: refspec.map(str::to_owned),
-        };
+        let mut opts = ssh_lock::LockOptions::default();
+        opts.refname = refspec.map(str::to_owned);
         let mut guard = pool.acquire().map_err(LockClientError::from)?;
         let resp = ssh_lock::lock(guard.connection(), path, &opts)?;
         // A whole response was read, whatever its status.
@@ -306,9 +304,8 @@ impl SshLockClient {
         // The protocol has a `force` argument, but upstream's
         // `sshLockClient.Unlock` doesn't send it either.
         let pool = self.pool(Operation::Upload)?;
-        let opts = ssh_lock::UnlockOptions {
-            refname: refspec.map(str::to_owned),
-        };
+        let mut opts = ssh_lock::UnlockOptions::default();
+        opts.refname = refspec.map(str::to_owned);
         let mut guard = pool.acquire().map_err(LockClientError::from)?;
         let resp = ssh_lock::unlock(guard.connection(), id, &opts)?;
         // A whole response was read, whatever its status.
@@ -318,13 +315,12 @@ impl SshLockClient {
 
     fn list_locks(&self, filter: &ListLocksFilter) -> Result<LockPage, LockClientError> {
         let pool = self.pool(Operation::Download)?;
-        let f = ssh_lock::ListFilter {
-            path: filter.path.clone(),
-            id: filter.id.clone(),
-            cursor: filter.cursor.clone(),
-            limit: filter.limit,
-            refname: filter.refspec.clone(),
-        };
+        let mut f = ssh_lock::ListFilter::default();
+        f.path = filter.path.clone();
+        f.id = filter.id.clone();
+        f.cursor = filter.cursor.clone();
+        f.limit = filter.limit;
+        f.refname = filter.refspec.clone();
         let mut guard = pool.acquire().map_err(LockClientError::from)?;
         let resp = ssh_lock::list(guard.connection(), &f)?;
         // A whole response was read, whatever its status.
@@ -336,13 +332,10 @@ impl SshLockClient {
         // SSH has no verify command. On an upload connection, `list-lock`
         // adds an `owner` line to each lock saying ours or theirs.
         let pool = self.pool(Operation::Upload)?;
-        let f = ssh_lock::ListFilter {
-            path: None,
-            id: None,
-            cursor: req.cursor.clone(),
-            limit: req.limit,
-            refname: req.r#ref.as_ref().map(|r| r.name.clone()),
-        };
+        let mut f = ssh_lock::ListFilter::default();
+        f.cursor = req.cursor.clone();
+        f.limit = req.limit;
+        f.refname = req.r#ref.as_ref().map(|r| r.name.clone());
         let mut guard = pool.acquire().map_err(LockClientError::from)?;
         let resp = ssh_lock::list(guard.connection(), &f)?;
         // A whole response was read, whatever its status.
@@ -474,12 +467,9 @@ fn translate_list_response(
 
 /// Convert an SSH lock into the API crate's [`Lock`].
 fn lock_from_spec(spec: ssh_lock::LockSpec) -> Lock {
-    Lock {
-        id: spec.id,
-        path: spec.path,
-        owner: spec.ownername.map(|name| Owner { name }),
-        locked_at: spec.locked_at,
-    }
+    let mut lock = Lock::new(spec.id, spec.path, spec.locked_at);
+    lock.owner = spec.ownername.map(Owner::new);
+    lock
 }
 
 /// Build a [`LockClient`] for the endpoint of `remote`.

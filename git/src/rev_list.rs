@@ -12,6 +12,7 @@ use crate::Error;
 
 /// One object printed by `git rev-list --objects`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RevListEntry {
     /// Object ID in hex.
     pub oid: String,

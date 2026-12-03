@@ -269,6 +269,7 @@ impl AttrSet {
 
 /// One LFS pattern line found by [`list_lfs_patterns`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PatternEntry {
     /// The pattern, exactly as written in the file.
     pub pattern: String,
@@ -293,6 +294,7 @@ pub struct PatternEntry {
 /// The user's global attributes file comes first, then
 /// `.git/info/attributes`, then each `.gitattributes` from shallow to deep.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PatternListing {
     pub patterns: Vec<PatternEntry>,
 }

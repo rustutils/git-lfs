@@ -26,14 +26,12 @@ const ABC_BYTES: &[u8] = b"abc";
 
 fn fast_config() -> TransferConfig {
     // Tiny backoff so retry tests don't sleep hundreds of ms in CI.
-    TransferConfig {
-        concurrency: 4,
-        max_attempts: 3,
-        initial_backoff: Duration::from_millis(1),
-        backoff_max: Duration::from_millis(5),
-        url_rewriter: None,
-        ..TransferConfig::default()
-    }
+    let mut config = TransferConfig::default();
+    config.concurrency = 4;
+    config.max_attempts = 3;
+    config.initial_backoff = Duration::from_millis(1);
+    config.backoff_max = Duration::from_millis(5);
+    config
 }
 
 fn make_transfer(server: &MockServer) -> (TempDir, Store, Transfer) {
@@ -80,14 +78,7 @@ async fn download_happy_path_writes_verified_bytes_to_store() {
     let (_tmp, store, transfer) = make_transfer(&server);
     let (tx, mut rx) = unbounded_channel();
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            Some(tx),
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, Some(tx))
         .await
         .unwrap();
 
@@ -149,14 +140,7 @@ async fn download_restarts_when_a_resumed_range_is_wrong() {
         store.prepare_incomplete_dir().unwrap();
         std::fs::write(store.incomplete_path(oid), b"a").unwrap();
         let report = transfer
-            .download(
-                vec![ObjectSpec {
-                    oid: ABC_OID.into(),
-                    size: 3,
-                }],
-                None,
-                None,
-            )
+            .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
             .await
             .unwrap();
 
@@ -190,20 +174,11 @@ async fn download_with_no_attempts_allowed_makes_one() {
     let tmp = TempDir::new().unwrap();
     let store = Store::new(tmp.path().join("lfs"));
     let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
-    let config = TransferConfig {
-        max_attempts: 0,
-        ..fast_config()
-    };
+    let mut config = fast_config();
+    config.max_attempts = 0;
     let transfer = Transfer::new(api, store.clone(), config);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -237,14 +212,7 @@ async fn download_object_listed_twice_is_transferred_once() {
 
     let (_tmp, store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -280,14 +248,7 @@ async fn download_hash_mismatch_is_failed_and_not_retried() {
 
     let (_tmp, store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -328,14 +289,7 @@ async fn download_5xx_retries_then_succeeds() {
 
     let (_tmp, store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -389,14 +343,7 @@ async fn retry_uses_the_action_from_a_new_batch() {
     let (_tmp, store, transfer) = make_transfer(&server);
     let (tx, mut rx) = unbounded_channel();
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            Some(tx),
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, Some(tx))
         .await
         .unwrap();
 
@@ -432,14 +379,7 @@ async fn expired_action_is_renewed_with_a_new_batch() {
 
     let (_tmp, store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -465,14 +405,7 @@ async fn download_per_object_error_surfaces_in_report() {
 
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -501,16 +434,7 @@ async fn object_missing_from_the_batch_response_is_failed() {
     store.insert(&mut &ABC_BYTES[..]).unwrap();
     let report = transfer
         .upload(
-            vec![
-                ObjectSpec {
-                    oid: ABC_OID.into(),
-                    size: 3,
-                },
-                ObjectSpec {
-                    oid: OTHER_OID.into(),
-                    size: 5,
-                },
-            ],
+            vec![ObjectSpec::new(ABC_OID, 3), ObjectSpec::new(OTHER_OID, 5)],
             None,
             None,
         )
@@ -550,14 +474,7 @@ async fn download_action_4xx_is_failed_without_retry() {
 
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
 
@@ -595,14 +512,7 @@ async fn download_action_header_is_forwarded() {
 
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer
-        .download(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
@@ -640,14 +550,7 @@ async fn upload_happy_path_streams_object_bytes() {
     assert_eq!(oid.to_string(), ABC_OID);
 
     let report = transfer
-        .upload(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
@@ -694,21 +597,12 @@ async fn tus_upload_resumes_from_the_server_offset() {
     let store = Store::new(tmp.path().join("lfs"));
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
     let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
-    let config = TransferConfig {
-        tus: true,
-        ..fast_config()
-    };
+    let mut config = fast_config();
+    config.tus = true;
     let transfer = Transfer::new(api, store, config);
 
     let report = transfer
-        .upload(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
@@ -762,10 +656,7 @@ async fn chunked_upload_has_no_content_length() {
 
     let (_tmp, store, transfer) = make_transfer(&server);
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     transfer.upload(vec![spec], None, None).await.unwrap();
 
     let head = head.await.unwrap();
@@ -793,10 +684,7 @@ async fn upload_with_auth(server: &MockServer, upload_url: &str) -> bool {
 
     let (_tmp, store, transfer) = make_transfer(server);
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     let report = transfer.upload(vec![spec], None, None).await.unwrap();
     report.is_complete_success()
 }
@@ -869,10 +757,8 @@ fn transfer_with_extra_header(
             Vec::new()
         }
     });
-    let config = TransferConfig {
-        extra_headers: Some(source),
-        ..fast_config()
-    };
+    let mut config = fast_config();
+    config.extra_headers = Some(source);
     let transfer = Transfer::new(api, store.clone(), config);
     (tmp, store, transfer)
 }
@@ -902,10 +788,7 @@ async fn extra_headers_are_looked_up_for_each_action_url() {
     // Scoped to the LFS server, so it must not reach the storage host.
     let (_tmp, _store, transfer) =
         transfer_with_extra_header(&server, &server, "X-Token", "secret");
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     let report = transfer.download(vec![spec], None, None).await.unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
     let received = storage.received_requests().await.unwrap();
@@ -914,10 +797,7 @@ async fn extra_headers_are_looked_up_for_each_action_url() {
     // Scoped to the storage host, so it must be sent there.
     let (_tmp, _store, transfer) =
         transfer_with_extra_header(&server, &storage, "X-Token", "secret");
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     transfer.download(vec![spec], None, None).await.unwrap();
     let received = storage.received_requests().await.unwrap();
     assert_eq!(received.last().unwrap().headers["x-token"], "secret");
@@ -954,10 +834,7 @@ async fn upload_redirect_drops_extra_header_credentials() {
     let (_tmp, store, transfer) =
         transfer_with_extra_header(&server, &server, "Authorization", "Bearer EXTRA");
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     let report = transfer.upload(vec![spec], None, None).await.unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
     let received = other.received_requests().await.unwrap();
@@ -1003,14 +880,7 @@ async fn upload_with_verify_callback_posts_oid_and_size() {
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
 
     let report = transfer
-        .upload(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert!(report.is_complete_success(), "{:?}", report.failed);
@@ -1030,14 +900,7 @@ async fn upload_no_actions_means_server_already_has_it() {
 
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer
-        .upload(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert!(report.is_complete_success());
@@ -1082,14 +945,7 @@ async fn upload_verify_failure_marks_transfer_failed() {
     store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
 
     let report = transfer
-        .upload(
-            vec![ObjectSpec {
-                oid: ABC_OID.into(),
-                size: 3,
-            }],
-            None,
-            None,
-        )
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
         .await
         .unwrap();
     assert_eq!(report.failed.len(), 1);
@@ -1130,16 +986,7 @@ async fn mixed_success_and_failure_in_one_batch() {
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer
         .download(
-            vec![
-                ObjectSpec {
-                    oid: ABC_OID.into(),
-                    size: 3,
-                },
-                ObjectSpec {
-                    oid: other_oid.into(),
-                    size: 99,
-                },
-            ],
+            vec![ObjectSpec::new(ABC_OID, 3), ObjectSpec::new(other_oid, 99)],
             None,
             None,
         )
@@ -1210,15 +1057,10 @@ async fn retry_after_beyond_max_retry_time_fails_at_once() {
     let tmp = TempDir::new().unwrap();
     let store = Store::new(tmp.path().join("lfs"));
     let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
-    let config = TransferConfig {
-        max_retry_time: Duration::from_secs(5),
-        ..fast_config()
-    };
+    let mut config = fast_config();
+    config.max_retry_time = Duration::from_secs(5);
     let transfer = Transfer::new(api, store, config);
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
 
     let started = std::time::Instant::now();
     let result = transfer.download(vec![spec], None, None).await;
@@ -1252,10 +1094,7 @@ async fn object_the_batch_didnt_ask_for_is_not_uploaded() {
         .mount(&server)
         .await;
 
-    let spec = ObjectSpec {
-        oid: ABC_OID.into(),
-        size: 3,
-    };
+    let spec = ObjectSpec::new(ABC_OID, 3);
     let report = transfer.upload(vec![spec], None, None).await.unwrap();
 
     // The object it asked for wasn't answered, so that fails too.

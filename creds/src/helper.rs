@@ -12,6 +12,7 @@ use crate::query::Query;
 /// Its `Debug` output leaves out the password, the credential and the
 /// `state[]` values.
 #[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Credentials {
     /// Username, possibly empty.
     pub username: String,
@@ -85,6 +86,7 @@ impl Credentials {
 
 /// An error from a credential helper.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum HelperError {
     /// Failed to start or talk to the helper program.
     #[error("io error invoking credential helper: {0}")]
@@ -100,6 +102,7 @@ pub enum HelperError {
 /// retries after a 401. [`GitCredentialHelper`](crate::GitCredentialHelper)
 /// sends it to `git credential fill`. The other bundled helpers ignore it.
 #[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct FillContext {
     /// `WWW-Authenticate` header values from the previous 401.
     ///
@@ -131,6 +134,7 @@ pub struct FillContext {
 /// [`CachingHelper`](crate::CachingHelper) keeps `git credential approve`
 /// from running again for every request with the same credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HelperOutcome {
     /// This helper handled the call. Don't consult further helpers.
     Handled,

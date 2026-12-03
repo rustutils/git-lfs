@@ -29,6 +29,7 @@ use crate::{Error, Repo};
 
 /// One LFS pointer discovered by the scanner.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PointerEntry {
     /// The LFS object's OID, from the pointer's `oid` line.
     pub oid: Oid,
@@ -54,6 +55,20 @@ pub struct PointerEntry {
     /// The pointer's extensions, sorted by priority as in
     /// [`Pointer::extensions`].
     pub extensions: Vec<Extension>,
+}
+
+impl PointerEntry {
+    /// An entry for a canonical pointer with no extensions and no path.
+    pub fn new(oid: Oid, size: u64) -> Self {
+        Self {
+            oid,
+            size,
+            path: None,
+            paths: Vec::new(),
+            canonical: true,
+            extensions: Vec::new(),
+        }
+    }
 }
 
 /// Find the LFS pointers reachable from `include` but not from `exclude`.
@@ -240,6 +255,7 @@ fn scan_dir(repo: &Repo) -> &Path {
 
 /// One blob from [`scan_tree_blobs`], whether or not it's a pointer.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TreeBlob {
     /// Path of the blob in the tree.
     pub path: PathBuf,

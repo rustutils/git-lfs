@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// The batch and locking APIs use the same shape.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ServerError {
     /// Human-readable description.
     pub message: String,

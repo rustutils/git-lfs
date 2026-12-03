@@ -42,6 +42,7 @@ pub use git_lfs_creds::Operation;
 
 /// Endpoint addressing for the SSH command.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Metadata {
     /// `user@host`, or just `host`.
     pub user_and_host: String,
@@ -51,9 +52,21 @@ pub struct Metadata {
     pub path: String,
 }
 
+impl Metadata {
+    /// Where to connect, without a port.
+    pub fn new(user_and_host: impl Into<String>, path: impl Into<String>) -> Self {
+        Self {
+            user_and_host: user_and_host.into(),
+            port: None,
+            path: path.into(),
+        }
+    }
+}
+
 /// Things that can go wrong while spawning or talking to the SSH
 /// subprocess.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ConnectionError {
     /// Failed to spawn or talk to the ssh subprocess.
     #[error("io error talking to ssh: {0}")]

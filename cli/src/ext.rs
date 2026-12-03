@@ -32,12 +32,11 @@ pub fn run_list(config: &Config, names: &[String]) {
     for name in names {
         match configured.iter().find(|e| e.name == *name) {
             Some(ext) => print_ext(ext),
-            None => print_ext(&git_lfs_git::extension::ExtensionConfig {
-                name: name.clone(),
-                clean: String::new(),
-                smudge: String::new(),
-                priority: 0,
-            }),
+            None => {
+                let mut ext = git_lfs_git::extension::ExtensionConfig::default();
+                ext.name = name.clone();
+                print_ext(&ext);
+            }
         }
     }
 }

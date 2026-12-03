@@ -359,6 +359,7 @@ fn all_values<'a>(entries: &'a ConfigList, key: &str) -> Vec<&'a str> {
 /// An `lfs.*` key set more than once in one config source, with a value
 /// that differs from the one before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Clash {
     pub key: String,
     /// The values read for `key` before this one, from `.lfsconfig` and

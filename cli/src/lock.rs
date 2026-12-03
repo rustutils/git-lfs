@@ -269,13 +269,11 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
         None => None,
     };
 
-    let mut filter = ListLocksFilter {
-        path: path_filter,
-        id: opts.id.clone(),
-        limit: opts.limit,
-        refspec: refspec.clone(),
-        ..Default::default()
-    };
+    let mut filter = ListLocksFilter::default();
+    filter.path = path_filter;
+    filter.id = opts.id.clone();
+    filter.limit = opts.limit;
+    filter.refspec = refspec.clone();
     let mut all_locks: Vec<Lock> = Vec::new();
     loop {
         let page = client
@@ -335,11 +333,9 @@ fn verify_all(
     limit: Option<u32>,
     refspec: Option<String>,
 ) -> Result<VerifyPage, LockClientError> {
-    let mut req = VerifyLocksRequest {
-        limit,
-        r#ref: refspec.map(Ref::new),
-        ..Default::default()
-    };
+    let mut req = VerifyLocksRequest::default();
+    req.limit = limit;
+    req.r#ref = refspec.map(Ref::new);
     let mut combined = VerifyPage::default();
     loop {
         let page = client.verify_locks(&req)?;
@@ -472,11 +468,9 @@ pub fn unlock(
             }
 
             // Only the first page is read. A path has at most one lock.
-            let lookup = ListLocksFilter {
-                path: Some(path.clone()),
-                refspec: refspec.clone(),
-                ..Default::default()
-            };
+            let mut lookup = ListLocksFilter::default();
+            lookup.path = Some(path.clone());
+            lookup.refspec = refspec.clone();
             let id = match client.list_locks(&lookup) {
                 Ok(list) => list
                     .locks

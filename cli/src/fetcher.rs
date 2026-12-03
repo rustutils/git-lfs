@@ -148,10 +148,7 @@ impl LfsFetcher {
                 let spawner = ssh_pool_spawner(pools, transfer_config.concurrency.max(1));
                 match api.clone() {
                     Ok(api_client) => {
-                        let fallback = HttpTransport {
-                            api: Box::new(api_client),
-                            http: action_clients.clone(),
-                        };
+                        let fallback = HttpTransport::new(api_client, action_clients.clone());
                         Ok(Transfer::new_ssh(
                             SshBackend::new(spawner, Some(fallback)),
                             store.clone(),
@@ -238,7 +235,8 @@ impl LfsFetcher {
                             log.line(event, *n, count, *size, Some(*size), &name(&oid));
                         }
                     }
-                    Event::Failed { .. } => {}
+                    // A failure, or a kind of event this log doesn't show.
+                    _ => {}
                 }
             }
         };
@@ -284,10 +282,8 @@ impl LfsFetcher {
     /// The smudge filter, checkout, and the merge driver call this for
     /// objects missing from the store.
     pub fn fetch(&self, pointer: &Pointer) -> Result<(), FetchError> {
-        let report = self.download_many(vec![ObjectSpec {
-            oid: pointer.oid.to_string(),
-            size: pointer.size,
-        }])?;
+        let report =
+            self.download_many(vec![ObjectSpec::new(pointer.oid.to_string(), pointer.size)])?;
         if let Some((failed_oid, err)) = report.failed.into_iter().next() {
             return Err(format!("download failed for {failed_oid}: {err}").into());
         }
@@ -698,10 +694,10 @@ impl SshPools {
                 !cfg!(target_os = "windows"),
             ),
             program,
-            metadata: PoolMetadata {
-                user_and_host: ssh.user_and_host,
-                port: ssh.port,
-                path: ssh.path,
+            metadata: {
+                let mut metadata = PoolMetadata::new(ssh.user_and_host, ssh.path);
+                metadata.port = ssh.port;
+                metadata
             },
             pools: Mutex::new(HashMap::new()),
         }
@@ -721,13 +717,13 @@ impl SshPools {
             pool.reserve(size);
             return Ok(pool.clone());
         }
-        let config = PoolConfig {
-            program: self.program.clone(),
-            variant: self.variant,
-            metadata: self.metadata.clone(),
+        let mut config = PoolConfig::new(
+            self.program.clone(),
+            self.variant,
+            self.metadata.clone(),
             operation,
-            multiplex_enabled: self.multiplex_enabled,
-        };
+        );
+        config.multiplex_enabled = self.multiplex_enabled;
         let pool = Arc::new(Pool::new(config, size)?);
         pools.insert(operation, pool.clone());
         Ok(pool)
@@ -912,14 +908,10 @@ fn standalone_file_adapter() -> CustomAdapter {
     let path = std::env::current_exe()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|_| "git-lfs".to_owned());
-    CustomAdapter {
-        name: STANDALONE_FILE.to_owned(),
-        path,
-        args: "standalone-file".to_owned(),
-        concurrent: false,
-        download: true,
-        upload: true,
-    }
+    let mut adapter = CustomAdapter::new(STANDALONE_FILE, path);
+    adapter.args = "standalone-file".to_owned();
+    adapter.concurrent = false;
+    adapter
 }
 
 /// Names of the built-in adapters, which a custom adapter can't replace.
@@ -972,14 +964,11 @@ pub(crate) fn configured_adapters(config: &Config) -> Vec<CustomAdapter> {
             .map(|d| d.to_ascii_lowercase())
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| "both".to_owned());
-        let adapter = CustomAdapter {
-            name: name.to_owned(),
-            path: path.to_owned(),
-            args: get("args").unwrap_or_default().to_owned(),
-            concurrent: config_true(config, &format!("lfs.{section}.{name}.concurrent"), true),
-            download: matches!(direction.as_str(), "download" | "both"),
-            upload: matches!(direction.as_str(), "upload" | "both"),
-        };
+        let mut adapter = CustomAdapter::new(name, path);
+        adapter.args = get("args").unwrap_or_default().to_owned();
+        adapter.concurrent = config_true(config, &format!("lfs.{section}.{name}.concurrent"), true);
+        adapter.download = matches!(direction.as_str(), "download" | "both");
+        adapter.upload = matches!(direction.as_str(), "upload" | "both");
         // A later setting for the same name wins.
         adapters.retain(|a| a.name != adapter.name);
         adapters.push(adapter);
@@ -1001,14 +990,12 @@ fn extra_header_source(config: &Config) -> git_lfs_api::HeaderSource {
 /// `lfs.concurrenttransfers`, `lfs.transfer.maxverifies`, and
 /// `lfs.<endpoint_url>.contenttype`.
 fn transfer_config_for(config: &Config, endpoint_url: Option<&str>) -> TransferConfig {
-    let mut transfer = TransferConfig {
-        extra_headers: Some(extra_header_source(config)),
-        download_encoding: download_encoding_source(config),
-        custom_adapters: custom_adapters(config),
-        basic_transfers_only: config_true(config, "lfs.basictransfersonly", false),
-        tus: config_true(config, "lfs.tustransfers", false),
-        ..TransferConfig::default()
-    };
+    let mut transfer = TransferConfig::default();
+    transfer.extra_headers = Some(extra_header_source(config));
+    transfer.download_encoding = download_encoding_source(config);
+    transfer.custom_adapters = custom_adapters(config);
+    transfer.basic_transfers_only = config_true(config, "lfs.basictransfersonly", false);
+    transfer.tus = config_true(config, "lfs.tustransfers", false);
     if href_rewrite_enabled(config) {
         let aliases = config.aliases().clone();
         let push_aliases = config.push_aliases().clone();

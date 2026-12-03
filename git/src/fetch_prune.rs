@@ -7,6 +7,7 @@ use crate::Config;
 
 /// Settings for `git lfs fetch --recent` and `git lfs prune`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FetchPruneConfig {
     /// `lfs.fetchrecentrefsdays`: fetch local refs other than `HEAD` with
     /// commits this many days old or newer. Default 7, and 0 means only

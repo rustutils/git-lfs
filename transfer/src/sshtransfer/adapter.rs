@@ -79,11 +79,10 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
 
         let objects = parse_oid_lines(operation, oid_lines)?;
         guard.release();
-        Ok(BatchResponse {
-            transfer: Some("ssh".to_owned()),
-            objects,
-            hash_algo: server_hash,
-        })
+        let mut response = BatchResponse::new(objects);
+        response.transfer = Some("ssh".to_owned());
+        response.hash_algo = server_hash;
+        Ok(response)
     })
     .await
     .map_err(|e| TransferError::Task(e.to_string()))??;
@@ -122,13 +121,7 @@ fn parse_oid_lines(
 
         let needs_new = out.last().is_none_or(|o| o.oid != oid);
         if needs_new {
-            out.push(ObjectResult {
-                oid: oid.to_owned(),
-                size,
-                authenticated: None,
-                actions: None,
-                error: None,
-            });
+            out.push(ObjectResult::new(oid, size));
         }
         let target = out.last_mut().expect("just pushed");
 
@@ -499,11 +492,9 @@ mod tests {
 
     #[test]
     fn ssh_args_includes_id_and_token_when_set() {
-        let action = Action {
-            id: Some("i".into()),
-            token: Some("t".into()),
-            ..Default::default()
-        };
+        let mut action = Action::default();
+        action.id = Some("i".into());
+        action.token = Some("t".into());
         let args = ssh_args(123, &action);
         assert!(args.iter().any(|a| a == "size=123"));
         assert!(args.iter().any(|a| a == "id=i"));

@@ -343,12 +343,12 @@ impl Client {
             .as_ref()
             .map(|url| url.username().to_owned())
             .filter(|username| !username.is_empty());
-        FillContext {
-            wwwauth,
-            state,
-            capabilities: vec!["authtype".to_owned(), "state".to_owned()],
-            username,
-        }
+        let mut context = FillContext::default();
+        context.wwwauth = wwwauth;
+        context.state = state;
+        context.capabilities = vec!["authtype".to_owned(), "state".to_owned()];
+        context.username = username;
+        context
     }
 
     /// The credential URL as shown in errors, without any password.

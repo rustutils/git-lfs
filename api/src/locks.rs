@@ -14,6 +14,7 @@ use crate::models::{Lock, Ref};
 
 /// Request body for `POST /locks`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CreateLockRequest {
     /// Path to lock, relative to the repository root.
     pub path: String,
@@ -57,6 +58,7 @@ struct CreateLockResponse {
 }
 
 /// Errors returned by [`Client::create_lock`].
+// Not `non_exhaustive`: `Api` covers any other failure.
 #[derive(Debug, thiserror::Error)]
 pub enum CreateLockError {
     /// The path is already locked.
@@ -82,6 +84,7 @@ pub enum CreateLockError {
 ///
 /// Fields left as `None` are not sent.
 #[derive(Debug, Default, Clone, Serialize)]
+#[non_exhaustive]
 pub struct ListLocksFilter {
     /// Only the lock on this path.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -102,6 +105,7 @@ pub struct ListLocksFilter {
 
 /// Response body from `GET /locks`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LockList {
     /// Locks on this page. A `null` from the server reads as empty.
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
@@ -115,6 +119,7 @@ pub struct LockList {
 
 /// Request body for `POST /locks/verify`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VerifyLocksRequest {
     /// Ref the locks belong to, for servers that authorize by ref.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,6 +135,7 @@ pub struct VerifyLocksRequest {
 
 /// Response body from `POST /locks/verify`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VerifyLocksResponse {
     /// Locks held by the authenticated user. A `null` reads as empty.
     #[serde(default, deserialize_with = "deserialize_null_as_default")]
@@ -146,6 +152,7 @@ pub struct VerifyLocksResponse {
 
 /// Request body for `POST /locks/{id}/unlock`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DeleteLockRequest {
     /// Delete the lock even if another user holds it.
     ///

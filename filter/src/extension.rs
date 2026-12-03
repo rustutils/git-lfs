@@ -10,6 +10,7 @@ use git_lfs_git::Config;
 /// recorded OID. An extension without a command for a filter is skipped
 /// by that filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExtensionCommands {
     /// Extension name, as configured under `lfs.extension.<name>`.
     pub name: String,

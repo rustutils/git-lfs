@@ -7,6 +7,7 @@
 /// marked with an error gets only `Failed`. Events of different objects
 /// interleave. The [`Report`](crate::Report) is the authoritative outcome.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Event {
     /// The object's transfer is about to start.
     ///

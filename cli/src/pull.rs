@@ -99,12 +99,7 @@ fn checkout(
     let pointers = scan_index_lfs(repo)?;
     let mut rewritten_paths: Vec<PathBuf> = Vec::new();
     for p in &pointers {
-        let pointer = Pointer {
-            oid: p.oid,
-            size: p.size,
-            extensions: p.extensions.clone(),
-            canonical: true,
-        };
+        let pointer = Pointer::with_extensions(p.oid, p.size, p.extensions.clone());
         for rel in &p.paths {
             if !fetch::path_passes_filter(Some(rel), &include_set, &exclude_set) {
                 continue;

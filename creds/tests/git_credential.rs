@@ -53,11 +53,7 @@ fn with_etxtbsy_retry<T>(mut op: impl FnMut() -> Result<T, HelperError>) -> Resu
 }
 
 fn q() -> Query {
-    Query {
-        protocol: "https".into(),
-        host: "git.example.com".into(),
-        path: String::new(),
-    }
+    Query::new("https", "git.example.com", "")
 }
 
 #[test]

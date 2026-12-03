@@ -16,7 +16,8 @@ use crate::Config;
 /// Unset keys come back empty, and an unset or unparsable priority as 0,
 /// as in upstream. Callers that run extensions must reject an empty
 /// `clean` or `smudge` themselves.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
 pub struct ExtensionConfig {
     pub name: String,
     /// Command for the clean filter.

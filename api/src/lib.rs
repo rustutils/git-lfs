@@ -35,10 +35,10 @@
 //! let endpoint = url::Url::parse("https://git-server.com/foo/bar.git/info/lfs")?;
 //! let client = Client::new(endpoint, Auth::None);
 //!
-//! let object = ObjectSpec {
-//!     oid: "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393".into(),
-//!     size: 12345,
-//! };
+//! let object = ObjectSpec::new(
+//!     "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393",
+//!     12345,
+//! );
 //! let request = BatchRequest::new(Operation::Download, vec![object])
 //!     .with_transfers(["basic".to_owned()]);
 //!

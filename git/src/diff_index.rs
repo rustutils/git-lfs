@@ -9,7 +9,8 @@ use std::process::Command;
 use crate::Error;
 
 /// One changed path from [`diff_index`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct DiffEntry {
     /// Object ID on the commit side, all zeros if the path is new.
     pub src_sha: String,

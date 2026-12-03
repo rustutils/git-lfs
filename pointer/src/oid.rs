@@ -131,6 +131,7 @@ impl FromStr for Oid {
 
 /// Why [`Oid::from_hex`] failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum OidParseError {
     /// The input isn't 64 characters long.
     #[error("oid must be 64 hex characters, got {0}")]

@@ -10,6 +10,7 @@ use reqwest::header::{AUTHORIZATION, HeaderValue};
 ///
 /// Its `Debug` output leaves out passwords, tokens and credentials.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum Auth {
     /// No `Authorization` header.
     None,

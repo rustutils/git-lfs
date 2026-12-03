@@ -119,14 +119,10 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
                 index.push(e);
             } else {
                 for p in &e.paths {
-                    index.push(PointerEntry {
-                        oid: e.oid,
-                        size: e.size,
-                        path: Some(p.clone()),
-                        paths: vec![p.clone()],
-                        canonical: e.canonical,
-                        extensions: e.extensions.clone(),
-                    });
+                    let mut entry = e.clone();
+                    entry.path = Some(p.clone());
+                    entry.paths = vec![p.clone()];
+                    index.push(entry);
                 }
             }
         }

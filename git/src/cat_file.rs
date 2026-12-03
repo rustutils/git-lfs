@@ -37,6 +37,7 @@ pub enum CatFileHeader {
 ///
 /// Any object type can be read, despite the name.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct BlobContent {
     /// Object ID in hex.
     pub oid: String,

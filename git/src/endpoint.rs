@@ -39,6 +39,7 @@ const DEFAULT_REMOTE: &str = "origin";
 
 /// An error from resolving an endpoint.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EndpointError {
     /// Reading config or `FETCH_HEAD` failed.
     #[error(transparent)]
@@ -53,6 +54,7 @@ pub enum EndpointError {
 
 /// The parts of an SSH remote URL needed to run commands on the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SshInfo {
     /// `<user>@<host>`, or just `<host>` if the URL has no user. An IPv6
     /// address is without its square brackets, as `ssh` takes it.
@@ -70,6 +72,7 @@ pub struct SshInfo {
 
 /// A resolved LFS endpoint.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EndpointInfo {
     /// The LFS server URL.
     ///

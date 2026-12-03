@@ -9,6 +9,7 @@ use url::Url;
 ///
 /// [`Helper`]: crate::Helper
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Query {
     /// URL scheme, such as `https`.
     pub protocol: String,
@@ -23,6 +24,19 @@ pub struct Query {
 }
 
 impl Query {
+    /// Build a query from its parts. See the fields for their forms.
+    pub fn new(
+        protocol: impl Into<String>,
+        host: impl Into<String>,
+        path: impl Into<String>,
+    ) -> Self {
+        Self {
+            protocol: protocol.into(),
+            host: host.into(),
+            path: path.into(),
+        }
+    }
+
     /// Build a query from a URL, including its path.
     ///
     /// Call [`without_path`](Self::without_path) for host-only matching,

@@ -506,39 +506,35 @@ mod tests {
 
     #[test]
     fn porcelain_modification_has_leading_space() {
-        let e = DiffEntry {
-            src_sha: "a".into(),
-            dst_sha: "b".into(),
-            status: 'M',
-            similarity: None,
-            src_name: "f.txt".into(),
-            dst_name: None,
-        };
+        let mut e = DiffEntry::default();
+        e.src_sha = "a".into();
+        e.dst_sha = "b".into();
+        e.status = 'M';
+        e.src_name = "f.txt".into();
         assert_eq!(porcelain_line(&e), " M f.txt");
     }
 
     #[test]
     fn porcelain_rename_has_two_paths() {
-        let e = DiffEntry {
-            src_sha: "a".into(),
-            dst_sha: "b".into(),
-            status: 'R',
-            similarity: Some(86),
-            src_name: "old".into(),
-            dst_name: Some("new".into()),
-        };
+        let mut e = DiffEntry::default();
+        e.src_sha = "a".into();
+        e.dst_sha = "b".into();
+        e.status = 'R';
+        e.similarity = Some(86);
+        e.src_name = "old".into();
+        e.dst_name = Some("new".into());
         assert_eq!(porcelain_line(&e), "R  old -> new");
     }
 
     #[test]
     fn subtract_removes_matching_keys_only() {
-        let mk = |status: char, src: &str| DiffEntry {
-            src_sha: "src".into(),
-            dst_sha: "dst".into(),
-            status,
-            similarity: None,
-            src_name: src.into(),
-            dst_name: None,
+        let mk = |status: char, src: &str| {
+            let mut e = DiffEntry::default();
+            e.src_sha = "src".into();
+            e.dst_sha = "dst".into();
+            e.status = status;
+            e.src_name = src.into();
+            e
         };
         let a = vec![mk('M', "a"), mk('M', "b"), mk('M', "c")];
         let b = vec![mk('M', "b")];

@@ -338,6 +338,7 @@ fn is_permanent(kind: std::io::ErrorKind) -> bool {
 ///
 /// Together the two lists cover every object in the batch response.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Report {
     /// OIDs of objects that completed successfully.
     pub succeeded: Vec<String>,

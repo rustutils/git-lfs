@@ -88,6 +88,7 @@ fn config_value<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
 
 /// One ref returned by [`recent_branches`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RecentRef {
     /// Full ref name, such as `refs/heads/main`.
     pub full: String,
@@ -101,6 +102,7 @@ pub struct RecentRef {
 
 /// Which namespace a ref is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RefKind {
     /// Under `refs/heads/`.
     LocalBranch,
@@ -186,6 +188,7 @@ pub fn recent_branches(
 
 /// One worktree from [`worktrees`].
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct WorktreeEntry {
     /// Absolute path to the worktree's directory.
     pub dir: std::path::PathBuf,
