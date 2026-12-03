@@ -31,6 +31,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   the merge driver give the objects and directories they create the mode that
   `core.sharedRepository` asks for. Before, only the filters, `fetch`, `pull`
   and `checkout` did.
+- `git lfs checkout` decides whether Git LFS is installed from
+  `filter.lfs.clean`, like `git lfs pull` and upstream. It looked at
+  `filter.lfs.smudge` before.
+- After `git lfs checkout` or `git lfs pull` writes a file whose name has a
+  newline or a quote in it, Git no longer shows the file as modified.
 
 ## [0.14.0] - 2026-12-03
 

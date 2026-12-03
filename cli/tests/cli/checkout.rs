@@ -789,3 +789,49 @@ fn checkout_progress_goes_to_stderr() {
     );
     assert_eq!(repo.read("a.dat"), "a\n");
 }
+
+/// Not from the shell suite. Whether the filter is installed is decided
+/// by `filter.lfs.clean`, as for `git lfs pull`. Checkout used to look at
+/// `filter.lfs.smudge`.
+#[test]
+fn checkout_with_only_the_clean_filter() {
+    let t = Test::new();
+    let repo = setup(&t);
+    t.command(t.dir(), git_lfs()).args(["uninstall"]).run().ok();
+    repo.git(["config", "filter.lfs.clean", "git-lfs clean -- %f"])
+        .ok();
+    remove_files(&repo);
+
+    repo.lfs(["checkout"])
+        .ok()
+        .lacks("Git LFS is not installed");
+    assert_files(&repo, &FILES);
+}
+
+/// Not from the shell suite. A file whose name has a newline in it is
+/// checked out and the index takes its new stat data, so Git doesn't see
+/// it as modified. Upstream leaves the index stale for such a name.
+#[test]
+fn checkout_refreshes_the_index_for_a_name_with_a_newline() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("t-checkout-newline");
+    repo.lfs(["track", "*.dat"]).ok();
+    let name = "new\nline.dat";
+    repo.write(name, CONTENTS);
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add file"]).ok();
+
+    // Put the pointer in place of the content, then tell the index about
+    // it, so that only checkout's write makes the index stale.
+    std::fs::write(
+        repo.path().join(name),
+        pointer(&oid(CONTENTS), CONTENTS.len()),
+    )
+    .unwrap();
+    let _ = repo.git(["update-index", "-q", "--refresh"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    repo.lfs(["checkout"]).ok();
+    assert_eq!(repo.read(name), CONTENTS);
+    repo.git(["diff-files", "--quiet"]).ok();
+}

@@ -1,0 +1,200 @@
+//! Writes one file's content into the working tree, for `git lfs
+//! checkout` and `git lfs pull`.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use git_lfs_filter::{SmudgeError, SmudgeExtension, smudge_object_to};
+use git_lfs_pointer::Pointer;
+use git_lfs_store::Store;
+
+/// Whether the filter is set up, as upstream's `newSingleCheckout` tests
+/// it: `filter.lfs.clean` is set and not empty.
+pub fn filter_installed(config: &git_lfs_git::Config) -> bool {
+    config
+        .get("filter.lfs.clean")
+        .is_some_and(|v| !v.is_empty())
+}
+
+/// What [`checkout_entry`] did with a file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The content was written.
+    Written,
+    /// The file was left as it was, with any reason already printed.
+    Skipped,
+    /// The object isn't in the store, so there was nothing to write.
+    NotLocal,
+}
+
+/// What to do with a file whose object isn't in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotLocal {
+    /// Leave the working tree alone.
+    Leave,
+    /// Write the pointer if the file is missing, as upstream's checkout
+    /// does.
+    WritePointer,
+}
+
+/// Replace the pointer file at `rel`, a path from `repo_root`, with the
+/// content of `pointer`'s object.
+///
+/// Like upstream's `singleCheckout.Run`, only a missing file or one that
+/// holds a pointer to the same object is written, never a symlink or a
+/// file with other content, and never through a symlink or a file in the
+/// path. An existing file keeps its permissions, so a read-only pointer
+/// stays read-only. The messages are upstream's, on stdout, and the
+/// shell tests match them.
+pub fn checkout_entry(
+    store: &Store,
+    repo_root: &Path,
+    rel: &Path,
+    pointer: &Pointer,
+    smudge_extensions: &[SmudgeExtension],
+    not_local: NotLocal,
+) -> Result<Outcome, SmudgeError> {
+    // An empty file is its own pointer. Rewriting it would change its
+    // mtime, which t-pull.sh checks.
+    if pointer.size == 0 {
+        return Ok(Outcome::Skipped);
+    }
+    let rel_str = rel.to_string_lossy();
+    let dst = repo_root.join(rel);
+
+    if let Some(rel_parent) = rel.parent()
+        && !rel_parent.as_os_str().is_empty()
+        && let Err(msg) = check_safe_parent(repo_root, rel_parent)
+    {
+        println!("{rel_str:?}: {msg}");
+        return Ok(Outcome::Skipped);
+    }
+
+    let mut preserved_perms: Option<std::fs::Permissions> = None;
+    match std::fs::symlink_metadata(&dst) {
+        Ok(meta) if meta.is_file() => {
+            preserved_perms = Some(meta.permissions());
+            // A file this large is content, so there's no need to read
+            // it.
+            if meta.len() >= git_lfs_pointer::MAX_POINTER_SIZE as u64 {
+                return Ok(Outcome::Skipped);
+            }
+            let bytes = std::fs::read(&dst)?;
+            match Pointer::parse(&bytes) {
+                Ok(existing) if existing.oid == pointer.oid => {}
+                Ok(_) | Err(_) => return Ok(Outcome::Skipped),
+            }
+        }
+        // A symlink, a directory or something else.
+        Ok(_) => {
+            println!("{rel_str:?}: not a regular file");
+            return Ok(Outcome::Skipped);
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+
+    let local = store.contains_with_size(pointer.oid, pointer.size);
+    if !local && not_local == NotLocal::Leave {
+        return Ok(Outcome::NotLocal);
+    }
+
+    if let Some(parent) = dst.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        println!("{rel_str:?}: not a directory");
+        return Ok(Outcome::Skipped);
+    }
+
+    if !local {
+        // A file that is there already holds this pointer, so it's left
+        // alone.
+        if preserved_perms.is_none() {
+            std::fs::write(&dst, pointer.encode())?;
+        }
+        return Ok(Outcome::NotLocal);
+    }
+
+    // Removing first means a read-only file can be replaced.
+    match std::fs::remove_file(&dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let mut out = match std::fs::File::create(&dst) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            // A read-only directory. t-pull.sh checks for these messages
+            // and that the command goes on.
+            println!("could not check out {rel_str:?}");
+            println!("could not create working directory file");
+            println!("permission denied");
+            return Ok(Outcome::Skipped);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    // Extensions run from the repository root, even when the command
+    // runs in a subdirectory.
+    smudge_object_to(
+        store,
+        pointer,
+        &mut out,
+        &rel_str,
+        smudge_extensions,
+        Some(repo_root),
+    )?;
+    drop(out);
+    if let Some(perms) = preserved_perms {
+        let _ = std::fs::set_permissions(&dst, perms);
+    }
+    Ok(Outcome::Written)
+}
+
+/// Check that each existing component of `rel_parent` is a real
+/// directory, not a symlink or a file.
+///
+/// The error is the message to print after the path. Components after
+/// the first missing one aren't checked, since they'll be created.
+fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static str> {
+    let mut current = repo_root.to_path_buf();
+    for comp in rel_parent.components() {
+        current.push(comp);
+        match std::fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                let ft = meta.file_type();
+                if ft.is_symlink() || !ft.is_dir() {
+                    return Err("not a directory");
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err("not a directory"),
+        }
+    }
+    Ok(())
+}
+
+/// Have Git take the new stat data of `paths`, relative to `repo_root`,
+/// so the rewritten files don't show as modified.
+pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> std::io::Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        for path in paths {
+            stdin.write_all(path.as_os_str().as_encoded_bytes())?;
+            stdin.write_all(b"\0")?;
+        }
+    }
+    // It fails when a path is still modified, which isn't an error here.
+    let _ = child.wait()?;
+    Ok(())
+}

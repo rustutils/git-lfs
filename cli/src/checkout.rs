@@ -12,15 +12,15 @@
 //! of a conflicted file is written to another path instead, downloading the
 //! object if needed (see [`run_to_conflict`]).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use git_lfs_filter::{SmudgeError, smudge_object_to};
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
 use globset::{Glob, GlobSetBuilder};
 
+use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
 use crate::collect_smudge_extensions;
 use crate::fetcher::LfsFetcher;
 
@@ -79,8 +79,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         return Err(CheckoutError::NotInWorkTree);
     }
 
-    // Upstream prints the same message when the filter isn't installed.
-    if !smudge_installed(repo.config()) {
+    if !filter_installed(repo.config()) {
         println!("Cannot checkout LFS objects, Git LFS is not installed.");
         return Ok(());
     }
@@ -142,128 +141,47 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     let total_size: u64 = work.iter().map(|(p, _)| p.size).sum();
     let mut materialized = 0usize;
     let mut materialized_bytes: u64 = 0;
-    let mut refreshed_paths: Vec<String> = Vec::new();
+    let mut refreshed_paths: Vec<PathBuf> = Vec::new();
     for (p, rel) in &work {
-        // An empty file is its own pointer, so there's nothing to write.
-        if p.size == 0 {
-            continue;
-        }
-        let rel_str = rel.to_string_lossy();
-        let dst = repo_root.join(rel);
-
-        // Never write through a symlink or file in the parent path.
-        if let Some(rel_parent) = rel.parent()
-            && !rel_parent.as_os_str().is_empty()
-            && let Err(msg) = check_safe_parent(&repo_root, rel_parent)
-        {
-            println!("{rel_str:?}: {msg}");
-            continue;
-        }
-
-        // Like upstream's `singleCheckout.Run`, only overwrite a regular
-        // file that holds this same pointer. Its permissions are kept, so
-        // a read-only pointer stays read-only.
-        let mut preserved_perms: Option<std::fs::Permissions> = None;
-        match std::fs::symlink_metadata(&dst) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                println!("{rel_str:?}: not a regular file");
-                continue;
-            }
-            Ok(meta) if meta.is_file() => {
-                preserved_perms = Some(meta.permissions());
-                // A file this large is content, so there's no need to
-                // read it.
-                if meta.len() >= git_lfs_pointer::MAX_POINTER_SIZE as u64 {
-                    continue;
-                }
-                let bytes = std::fs::read(&dst)?;
-                match Pointer::parse(&bytes) {
-                    Ok(existing) if existing.oid == p.oid => {}
-                    Ok(_) | Err(_) => continue,
-                }
-            }
-            Ok(_) => {
-                println!("{rel_str:?}: not a regular file");
-                continue;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-
-        // Created before either branch below: a missing object still gets
-        // its pointer written.
-        if let Some(parent) = dst.parent()
-            && let Err(_e) = std::fs::create_dir_all(parent)
-        {
-            println!("{rel_str:?}: not a directory");
-            continue;
-        }
-
         let pointer = Pointer {
             oid: p.oid,
             size: p.size,
             extensions: p.extensions.clone(),
             canonical: true,
         };
-        if !store.contains_with_size(p.oid, p.size) {
-            // Like upstream, write the pointer text instead. A file that
-            // is there already holds this pointer, so it's left alone.
-            if preserved_perms.is_none() {
-                std::fs::write(&dst, pointer.encode())?;
-            }
-            eprintln!(
-                "Skipped checkout for {rel_str:?}, content not local. Use fetch to download."
-            );
-            continue;
-        }
-        // Removing first lets us replace a read-only file.
-        match std::fs::remove_file(&dst) {
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        let mut out = match std::fs::File::create(&dst) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                // Read-only parent directory: warn and go on, like pull.
-                println!("could not check out {rel_str:?}");
-                println!("could not create working directory file");
-                println!("permission denied");
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        smudge_object_to(
+        let rel_str = rel.to_string_lossy();
+        match checkout_entry(
             &store,
+            &repo_root,
+            rel,
             &pointer,
-            &mut out,
-            &rel_str,
             &smudge_extensions,
-            Some(&repo_root),
-        )?;
-        drop(out);
-        if let Some(perms) = preserved_perms {
-            let _ = std::fs::set_permissions(&dst, perms);
+            NotLocal::WritePointer,
+        )? {
+            Outcome::Skipped => {}
+            Outcome::NotLocal => eprintln!(
+                "Skipped checkout for {rel_str:?}, content not local. Use fetch to download."
+            ),
+            Outcome::Written => {
+                materialized += 1;
+                materialized_bytes += p.size;
+                if let Some(log) = &progress {
+                    log.line(
+                        "checkout",
+                        materialized,
+                        total,
+                        p.size,
+                        Some(total_size),
+                        &rel_str,
+                    );
+                }
+                refreshed_paths.push((*rel).clone());
+            }
         }
-        materialized += 1;
-        materialized_bytes += p.size;
-        if let Some(log) = &progress {
-            log.line(
-                "checkout",
-                materialized,
-                total,
-                p.size,
-                Some(total_size),
-                &rel_str,
-            );
-        }
-        refreshed_paths.push(rel.to_string_lossy().into_owned());
     }
 
     // Refresh the index so the rewritten files don't show as modified.
-    if !refreshed_paths.is_empty() {
-        refresh_index(&repo_root, &refreshed_paths)?;
-    }
+    refresh_index(&repo_root, &refreshed_paths)?;
 
     // The final line of upstream's progress meter.
     let percent = (materialized * 100).checked_div(total).unwrap_or(100);
@@ -272,53 +190,6 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         crate::humanize::format_bytes(materialized_bytes)
     );
     Ok(())
-}
-
-/// Check that no component of `rel_parent` is a symlink or non-directory.
-///
-/// Returns the message to print otherwise. Components after the first
-/// missing one aren't checked, since they'll be created.
-fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static str> {
-    let mut current = repo_root.to_path_buf();
-    for comp in rel_parent.components() {
-        current.push(comp);
-        match std::fs::symlink_metadata(&current) {
-            Ok(meta) => {
-                let ft = meta.file_type();
-                if ft.is_symlink() || !ft.is_dir() {
-                    return Err("not a directory");
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err("not a directory"),
-        }
-    }
-    Ok(())
-}
-
-fn refresh_index(cwd: &Path, paths: &[String]) -> std::io::Result<()> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["update-index", "-q", "--refresh", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    if let Some(stdin) = child.stdin.as_mut() {
-        for p in paths {
-            stdin.write_all(p.as_bytes())?;
-            stdin.write_all(b"\n")?;
-        }
-    }
-    // Refresh exits non-zero if any path is still dirty, which isn't a
-    // checkout failure.
-    let _ = child.wait()?;
-    Ok(())
-}
-
-fn smudge_installed(config: &git_lfs_git::Config) -> bool {
-    config.get("filter.lfs.smudge").is_some()
 }
 
 /// Turn a path argument into repo-relative glob patterns.
