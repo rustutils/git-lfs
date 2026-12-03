@@ -201,7 +201,7 @@ pub fn print_pre_migrate_refs(cwd: &Path, refs: &[String]) {
 /// This overwrites uncommitted changes to tracked files. Does nothing in
 /// a bare repository or with no HEAD.
 pub fn refresh_working_tree(cwd: &Path) -> Result<(), MigrateError> {
-    if !git_lfs_git::refs::head_exists(cwd) {
+    if !git_lfs_git::refs::head_exists(cwd)? {
         return Ok(());
     }
     let bare = Command::new("git")

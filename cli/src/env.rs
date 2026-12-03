@@ -373,7 +373,9 @@ fn access_for(config: &Config, url: &str) -> String {
 /// of the push remote's for uploads if `upload`.
 fn endpoint_access(repo: &git_lfs_git::Repo, upload: bool) -> String {
     let (operation, remote) = if upload {
-        let remote = git_lfs_git::endpoint::push_remote(repo);
+        let Ok(remote) = git_lfs_git::endpoint::push_remote(repo) else {
+            return "none".to_owned();
+        };
         (Operation::Upload, remote)
     } else {
         (Operation::Download, None)

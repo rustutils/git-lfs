@@ -335,7 +335,7 @@ fn build_retain_set(
     // On an unborn branch there's no tree to keep objects from, so refuse,
     // as upstream does when it can't resolve HEAD. Otherwise `--force`
     // would delete the objects of staged files.
-    if !git_lfs_git::refs::head_exists(repo.cwd()) {
+    if !git_lfs_git::refs::head_exists(repo.cwd())? {
         return Err(PruneError::UnbornBranch(repo.cwd().to_path_buf()));
     }
     let wts = git_lfs_git::refs::worktrees(repo.cwd())?;

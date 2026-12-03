@@ -490,17 +490,21 @@ pub(crate) fn build_lock_client(
     remote: Option<&str>,
     runtime: Arc<Runtime>,
 ) -> Result<LockClient, String> {
-    let remote = lock_remote(repo, remote);
+    let remote = lock_remote(repo, remote).map_err(|e| e.to_string())?;
     let api = crate::fetcher::build_api_client(repo, remote.as_deref())?;
     build_lock_client_with_api(repo, remote.as_deref(), runtime, api, None)
 }
 
 /// The remote whose lock API to use: `remote` if given, else the push
 /// remote, else `None` for the default remote.
-pub(crate) fn lock_remote(repo: &git_lfs_git::Repo, remote: Option<&str>) -> Option<String> {
-    remote
-        .map(str::to_owned)
-        .or_else(|| git_lfs_git::endpoint::push_remote(repo))
+pub(crate) fn lock_remote(
+    repo: &git_lfs_git::Repo,
+    remote: Option<&str>,
+) -> Result<Option<String>, git_lfs_git::Error> {
+    match remote {
+        Some(remote) => Ok(Some(remote.to_owned())),
+        None => git_lfs_git::endpoint::push_remote(repo),
+    }
 }
 
 /// Build a [`LockClient`] that uses `api` for HTTP.

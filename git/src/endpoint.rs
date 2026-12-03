@@ -280,7 +280,7 @@ fn fetch_head_line_url(line: &str) -> Option<&str> {
 /// (`branch.<name>.remote`), `remote.lfsdefault`, the only remote if
 /// there's just one, and `origin`.
 pub fn default_remote(repo: &Repo) -> Result<String, Error> {
-    if let Some(branch) = repo.current_branch()
+    if let Some(branch) = repo.current_branch()?
         && let Some(remote) = repo.config().get(&format!("branch.{branch}.remote"))
     {
         return Ok(remote.to_owned());
@@ -307,16 +307,16 @@ pub fn looks_like_url(s: &str) -> bool {
 /// Like upstream's `PushRemote`, this is the first of
 /// `branch.<current>.pushRemote`, `remote.lfspushdefault`, and
 /// `remote.pushDefault` that is set. `None` means the default remote.
-pub fn push_remote(repo: &Repo) -> Option<String> {
-    if let Some(branch) = repo.current_branch()
+pub fn push_remote(repo: &Repo) -> Result<Option<String>, Error> {
+    if let Some(branch) = repo.current_branch()?
         && let Some(remote) = repo.config().get(&format!("branch.{branch}.pushRemote"))
     {
-        return Some(remote.to_owned());
+        return Ok(Some(remote.to_owned()));
     }
-    ["remote.lfspushdefault", "remote.pushDefault"]
+    Ok(["remote.lfspushdefault", "remote.pushDefault"]
         .into_iter()
         .find_map(|key| repo.config().get(key))
-        .map(str::to_owned)
+        .map(str::to_owned))
 }
 
 /// The `file://` URL for `s` if it's a path to a local repository, like
@@ -1149,25 +1149,35 @@ mod tests {
         let _g = lock_env();
         let repo = fresh_repo();
         let set = |k: &str, v: &str| git_in(repo.path(), &["config", "--local", k, v]);
-        assert_eq!(push_remote(&crate::Repo::open(repo.path()).unwrap()), None);
+        assert_eq!(
+            push_remote(&crate::Repo::open(repo.path()).unwrap()).unwrap(),
+            None
+        );
         set("remote.pushDefault", "a");
         assert_eq!(
-            push_remote(&crate::Repo::open(repo.path()).unwrap()).as_deref(),
+            push_remote(&crate::Repo::open(repo.path()).unwrap())
+                .unwrap()
+                .as_deref(),
             Some("a")
         );
         set("remote.lfspushdefault", "b");
         assert_eq!(
-            push_remote(&crate::Repo::open(repo.path()).unwrap()).as_deref(),
+            push_remote(&crate::Repo::open(repo.path()).unwrap())
+                .unwrap()
+                .as_deref(),
             Some("b")
         );
         let branch = crate::Repo::open(repo.path())
             .unwrap()
             .current_branch()
             .unwrap()
+            .unwrap()
             .to_owned();
         set(&format!("branch.{branch}.pushRemote"), "c");
         assert_eq!(
-            push_remote(&crate::Repo::open(repo.path()).unwrap()).as_deref(),
+            push_remote(&crate::Repo::open(repo.path()).unwrap())
+                .unwrap()
+                .as_deref(),
             Some("c")
         );
     }

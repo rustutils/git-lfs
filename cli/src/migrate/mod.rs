@@ -105,10 +105,10 @@ fn resolve_refs(
     if sel.branches.is_empty() {
         // An unborn HEAD still has a branch name, which rev-list would
         // reject.
-        if !git_lfs_git::refs::head_exists(repo.cwd()) {
+        if !git_lfs_git::refs::head_exists(repo.cwd())? {
             return Ok((Vec::new(), Vec::new()));
         }
-        let Some(head) = repo.current_branch() else {
+        let Some(head) = repo.current_branch()? else {
             return Ok((Vec::new(), Vec::new()));
         };
         return Ok((vec![head.to_owned()], Vec::new()));
@@ -220,7 +220,7 @@ fn exclude_remote_refs(
 /// Run `git fetch` for every remote.
 fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
     let cwd = repo.cwd();
-    let remotes = repo.remotes().unwrap_or_default();
+    let remotes = repo.remotes()?;
     if remotes.is_empty() {
         return Ok(());
     }

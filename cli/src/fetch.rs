@@ -356,7 +356,7 @@ pub fn fetch(
         if opts.json {
             use git_lfs_api::{BatchRequest, Operation};
             let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-            if let Some(r) = git_lfs_git::refs::current_refspec(repo).map(git_lfs_api::Ref::new) {
+            if let Some(r) = git_lfs_git::refs::current_refspec(repo)?.map(git_lfs_api::Ref::new) {
                 req = req.with_ref(r);
             }
             let api = fetcher.api_client().map_err(FetchCommandError::Fetch)?;
@@ -458,7 +458,7 @@ fn run_dry_run_with_json(
 ) -> Result<FetchOutcome, FetchCommandError> {
     use git_lfs_api::{BatchRequest, Operation};
     let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-    if let Some(r) = git_lfs_git::refs::current_refspec(repo).map(git_lfs_api::Ref::new) {
+    if let Some(r) = git_lfs_git::refs::current_refspec(repo)?.map(git_lfs_api::Ref::new) {
         req = req.with_ref(r);
     }
     let fetcher = LfsFetcher::from_repo_with_remote(

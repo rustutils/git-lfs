@@ -466,6 +466,22 @@ fn config_ignoring_non_lfs_access_keys_in_lfsconfig() {
     assert_line(&run, "  other.example.access");
 }
 
+/// Not in t-config: a Git config that git can't read is reported, as
+/// upstream does, not read as empty.
+#[test]
+fn config_reports_git_config_it_cannot_read() {
+    let t = Test::new();
+    let repo = t.init("config-unreadable-git-config");
+    let path = repo.git_dir().join("config");
+    let mut config = std::fs::read_to_string(&path).unwrap();
+    config.push_str("[bad\n");
+    std::fs::write(&path, config).unwrap();
+
+    env(&repo)
+        .has("Error reading `git config`: ")
+        .has("bad config line");
+}
+
 /// Check that `git lfs env` in `repo`, with `GIT_CONFIG` set to its
 /// config, shows `endpoint`.
 #[track_caller]

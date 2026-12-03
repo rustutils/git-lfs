@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- A Git config that Git can't read, such as one with a syntax error, is
+  reported as ``Error reading `git config`: ...``, like upstream. Before, it
+  read as empty without a word. A command that then can't ask Git for the
+  current branch, the remotes or `HEAD` fails, where it used to act as if
+  there were none.
 - A file named by `http.sslCert`, `http.sslKey` or `http.sslCAInfo` that
   can't be read, or has no certificate or key in it, fails the request, with
   a message such as `Error decoding PEM block from "<path>"`. This is what Git

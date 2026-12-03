@@ -12,9 +12,10 @@ use crate::{Config, Error};
 ///
 /// This is the current branch's `branch.<name>.merge` if set, or else
 /// `refs/heads/<name>`. Returns `None` on a detached HEAD.
-pub fn current_refspec(repo: &Repo) -> Option<String> {
-    let branch = repo.current_branch()?;
-    Some(tracking_ref(repo.config(), branch))
+pub fn current_refspec(repo: &Repo) -> Result<Option<String>, Error> {
+    Ok(repo
+        .current_branch()?
+        .map(|branch| tracking_ref(repo.config(), branch)))
 }
 
 /// The ref to send with lock and upload requests: the one that pushing
@@ -22,9 +23,11 @@ pub fn current_refspec(repo: &Repo) -> Option<String> {
 ///
 /// Without `remote`, that's the remote pushes go to. Returns `None` on a
 /// detached HEAD.
-pub fn push_refspec(repo: &Repo, remote: Option<&str>) -> Option<String> {
-    let branch = repo.current_branch()?;
-    Some(push_refspec_for(repo, remote, branch))
+pub fn push_refspec(repo: &Repo, remote: Option<&str>) -> Result<Option<String>, Error> {
+    match repo.current_branch()? {
+        Some(branch) => push_refspec_for(repo, remote, branch).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// The ref that pushing `branch` to `remote` updates, by `push.default`.
@@ -32,16 +35,19 @@ pub fn push_refspec(repo: &Repo, remote: Option<&str>) -> Option<String> {
 /// As in upstream, `upstream` gives the branch it merges from, and so
 /// does `simple`, the default, when `remote` is the one the branch pulls
 /// from. Anything else gives the branch of the same name.
-pub fn push_refspec_for(repo: &Repo, remote: Option<&str>, branch: &str) -> String {
+pub fn push_refspec_for(repo: &Repo, remote: Option<&str>, branch: &str) -> Result<String, Error> {
     let same_name = format!("refs/heads/{branch}");
-    match config_value(repo.config(), "push.default") {
+    Ok(match config_value(repo.config(), "push.default") {
         None | Some("simple") => {
-            let remote = remote
-                .map(str::to_owned)
-                .or_else(|| crate::endpoint::push_remote(repo))
-                .or_else(|| crate::endpoint::default_remote(repo).ok());
+            let remote = match remote {
+                Some(remote) => remote.to_owned(),
+                None => match crate::endpoint::push_remote(repo)? {
+                    Some(remote) => remote,
+                    None => crate::endpoint::default_remote(repo)?,
+                },
+            };
             let pulls_from = config_value(repo.config(), &format!("branch.{branch}.remote"));
-            if pulls_from.is_some() && pulls_from == remote.as_deref() {
+            if pulls_from == Some(remote.as_str()) {
                 tracking_ref(repo.config(), branch)
             } else {
                 same_name
@@ -49,7 +55,7 @@ pub fn push_refspec_for(repo: &Repo, remote: Option<&str>, branch: &str) -> Stri
         }
         Some("upstream" | "tracking") => tracking_ref(repo.config(), branch),
         Some(_) => same_name,
-    }
+    })
 }
 
 /// The ref that `branch` merges from, or its own if none is set.
@@ -60,13 +66,21 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
 }
 
 /// Whether `HEAD` names a commit, which it doesn't before the first one.
-pub fn head_exists(cwd: &Path) -> bool {
-    Command::new("git")
+///
+/// Errors when git can't tell, as outside a repository.
+pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
+    let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .is_ok_and(|out| out.status.success())
+        .output()?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(Error::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        )),
+    }
 }
 
 /// The value of `key`, if it's set and not empty.
@@ -268,7 +282,9 @@ mod tests {
         commit_helper::commit_file(&tmp, "a.txt", b"hi");
         // init_repo uses --initial-branch=main.
         assert_eq!(
-            current_refspec(&crate::Repo::open(tmp.path()).unwrap()).as_deref(),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap())
+                .unwrap()
+                .as_deref(),
             Some("refs/heads/main"),
         );
     }
@@ -284,7 +300,9 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            current_refspec(&crate::Repo::open(tmp.path()).unwrap()).as_deref(),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap())
+                .unwrap()
+                .as_deref(),
             Some("refs/heads/tracked"),
         );
     }
@@ -371,7 +389,7 @@ mod tests {
             .status()
             .unwrap();
         assert_eq!(
-            current_refspec(&crate::Repo::open(tmp.path()).unwrap()),
+            current_refspec(&crate::Repo::open(tmp.path()).unwrap()).unwrap(),
             None
         );
     }

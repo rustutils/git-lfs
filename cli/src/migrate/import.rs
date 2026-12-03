@@ -266,7 +266,7 @@ fn import_no_rewrite(
             "--no-rewrite requires one or more paths".into(),
         ));
     }
-    if !git_lfs_git::refs::head_exists(repo.cwd()) {
+    if !git_lfs_git::refs::head_exists(repo.cwd())? {
         return Err(MigrateError::Other(
             "--no-rewrite requires an existing HEAD commit".into(),
         ));

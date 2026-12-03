@@ -177,6 +177,7 @@ impl LfsFetcher {
             EndpointOperation::Upload => git_lfs_git::refs::push_refspec(repo, remote),
             EndpointOperation::Download => git_lfs_git::refs::current_refspec(repo),
         }
+        .map_err(std::io::Error::other)?
         .map(Ref::new);
         Ok(Self {
             runtime,

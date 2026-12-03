@@ -84,7 +84,8 @@ pub fn lock(
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref());
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
+        .map_err(|e| LockCommandError::Build(e.to_string()))?;
 
     let mut success = true;
     let mut locks: Vec<Lock> = Vec::new();
@@ -201,7 +202,8 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
         return Ok(());
     }
 
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref());
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
+        .map_err(|e| LockCommandError::Build(e.to_string()))?;
     let kind = if opts.verify { "verifiable" } else { "remote" };
     let saved = lock_cache::search_path(repo, refspec.as_deref(), kind)
         .map_err(|e| LockCommandError::Build(e.to_string()))?;
@@ -376,7 +378,8 @@ pub fn unlock(
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())
         .map_err(LockCommandError::Build)?;
     let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref());
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
+        .map_err(|e| LockCommandError::Build(e.to_string()))?;
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(repo.config());
     let mut success = true;
     let mut report: Vec<UnlockJsonEntry> = Vec::new();
@@ -562,9 +565,9 @@ fn resolve_refspec(
     repo: &git_lfs_git::Repo,
     override_ref: Option<&str>,
     remote: Option<&str>,
-) -> Option<String> {
+) -> Result<Option<String>, git_lfs_git::Error> {
     if let Some(s) = override_ref {
-        return Some(s.to_owned());
+        return Ok(Some(s.to_owned()));
     }
     git_lfs_git::refs::push_refspec(repo, remote)
 }

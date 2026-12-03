@@ -23,7 +23,7 @@ pub struct Repo {
     cwd: PathBuf,
     config: Config,
     layout: Result<Layout, String>,
-    current_branch: OnceLock<Option<String>>,
+    current_branch: OnceLock<Result<Option<String>, String>>,
     remotes: OnceLock<Result<Vec<String>, String>>,
 }
 
@@ -41,7 +41,8 @@ struct Layout {
 impl Repo {
     /// Look at the repository containing `cwd` and read its config.
     ///
-    /// Fails only if `git` can't be run.
+    /// Fails if `git` can't be run or can't read the config. Being
+    /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
         let layout = read_layout(cwd)?;
         let (work_tree, bare) = match &layout {
@@ -148,19 +149,32 @@ impl Repo {
 
     /// The short name of the current branch.
     ///
-    /// `None` on a detached `HEAD` and outside a repository.
-    pub fn current_branch(&self) -> Option<&str> {
+    /// `None` on a detached `HEAD` and outside a repository. Errors when
+    /// git can't read `HEAD`.
+    pub fn current_branch(&self) -> Result<Option<&str>, Error> {
         self.current_branch
-            .get_or_init(|| read_current_branch(&self.cwd))
-            .as_deref()
+            .get_or_init(|| {
+                if !self.exists() {
+                    return Ok(None);
+                }
+                read_current_branch(&self.cwd).map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map(Option::as_deref)
+            .map_err(|message| Error::Failed(message.clone()))
     }
 
     /// The names of the remotes, in the order `git remote` lists them.
     ///
-    /// Empty when `git remote` fails, as outside a repository.
+    /// Empty outside a repository.
     pub fn remotes(&self) -> Result<&[String], Error> {
         self.remotes
-            .get_or_init(|| read_remotes(&self.cwd).map_err(|e| e.to_string()))
+            .get_or_init(|| {
+                if !self.exists() {
+                    return Ok(Vec::new());
+                }
+                read_remotes(&self.cwd).map_err(|e| e.to_string())
+            })
             .as_deref()
             .map_err(|message| Error::Failed(message.clone()))
     }
@@ -214,31 +228,28 @@ fn read_layout(cwd: &Path) -> Result<Result<Layout, String>, Error> {
 }
 
 /// The short name of the branch `HEAD` points at, if it points at one.
-fn read_current_branch(cwd: &Path) -> Option<String> {
+fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["symbolic-ref", "--short", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .output()?;
+    match out.status.code() {
+        Some(0) => {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+            Ok((!s.is_empty()).then_some(s))
+        }
+        // 1 is a detached `HEAD`.
+        Some(1) => Ok(None),
+        _ => Err(Error::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        )),
     }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
 }
 
-/// The output of `git remote`, or nothing if it fails.
+/// The output of `git remote`.
 fn read_remotes(cwd: &Path) -> Result<Vec<String>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["remote"])
-        .output()?;
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    Ok(crate::run_git(cwd, &["remote"])?
         .lines()
         .filter(|l| !l.is_empty())
         .map(str::to_owned)
@@ -323,7 +334,7 @@ mod tests {
         assert_eq!(repo.git_dir().unwrap(), root.join(".git/worktrees/wt"));
         assert_eq!(repo.common_dir().unwrap(), root.join(".git"));
         assert_eq!(repo.lfs_dir().unwrap(), root.join(".git/lfs"));
-        assert_eq!(repo.current_branch(), Some("wt"));
+        assert_eq!(repo.current_branch().unwrap(), Some("wt"));
     }
 
     #[test]
@@ -348,7 +359,7 @@ mod tests {
         assert!(repo.common_dir().is_err());
         assert!(repo.work_tree().is_err());
         assert!(repo.lfs_dir().is_err());
-        assert_eq!(repo.current_branch(), None);
+        assert_eq!(repo.current_branch().unwrap(), None);
         assert!(repo.remotes().unwrap().is_empty());
     }
 
@@ -368,16 +379,16 @@ mod tests {
         commit_file(&tmp, "a.txt", b"a");
         git(root, &["remote", "add", "origin", "https://example.com/a"]);
         let repo = Repo::open(root).unwrap();
-        assert_eq!(repo.current_branch(), Some("main"));
+        assert_eq!(repo.current_branch().unwrap(), Some("main"));
         assert_eq!(repo.remotes().unwrap(), ["origin"]);
 
         git(root, &["checkout", "--quiet", "-b", "other"]);
         git(root, &["remote", "add", "second", "https://example.com/b"]);
-        assert_eq!(repo.current_branch(), Some("main"));
+        assert_eq!(repo.current_branch().unwrap(), Some("main"));
         assert_eq!(repo.remotes().unwrap(), ["origin"]);
 
         let again = Repo::open(root).unwrap();
-        assert_eq!(again.current_branch(), Some("other"));
+        assert_eq!(again.current_branch().unwrap(), Some("other"));
         assert_eq!(again.remotes().unwrap(), ["origin", "second"]);
     }
 
@@ -387,7 +398,28 @@ mod tests {
         commit_file(&tmp, "a.txt", b"a");
         git(tmp.path(), &["checkout", "--quiet", "--detach"]);
         let repo = Repo::open(tmp.path()).unwrap();
-        assert_eq!(repo.current_branch(), None);
+        assert_eq!(repo.current_branch().unwrap(), None);
+    }
+
+    #[test]
+    fn git_failing_is_an_error_not_an_empty_answer() {
+        let tmp = init_repo();
+        commit_file(&tmp, "a.txt", b"a");
+        let repo = Repo::open(tmp.path()).unwrap();
+        // Every git command fails once the config can't be parsed.
+        let path = tmp.path().join(".git/config");
+        let mut config = std::fs::read_to_string(&path).unwrap();
+        config.push_str("[bad\n");
+        std::fs::write(&path, config).unwrap();
+
+        assert!(Repo::open(tmp.path()).is_err());
+        assert!(repo.current_branch().is_err());
+        assert!(repo.remotes().is_err());
+        assert!(crate::refs::current_refspec(&repo).is_err());
+        assert!(crate::refs::push_refspec(&repo, None).is_err());
+        assert!(crate::endpoint::push_remote(&repo).is_err());
+        assert!(crate::refs::head_exists(tmp.path()).is_err());
+        assert!(crate::scanner::scan_stashed(tmp.path()).is_err());
     }
 
     #[test]

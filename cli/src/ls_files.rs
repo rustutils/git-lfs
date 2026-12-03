@@ -98,7 +98,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         scan_tree(repo.cwd(), r)?
     } else {
         // The index, then HEAD. Before the first commit, only the index.
-        let has_head = git_lfs_git::refs::head_exists(repo.cwd());
+        let has_head = git_lfs_git::refs::head_exists(repo.cwd())?;
         // Git's empty tree stands in for HEAD before the first commit.
         let ref_or_empty = if has_head {
             "HEAD".to_owned()

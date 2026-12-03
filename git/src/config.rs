@@ -211,9 +211,8 @@ pub struct Config {
 impl Config {
     /// Read the config that applies in `cwd`.
     ///
-    /// Outside a repository that's the global and system config. Config
-    /// that git can't read, as when `GIT_WORK_TREE` names a missing
-    /// path, reads as empty, as do the lookups it replaces.
+    /// Outside a repository that's the global and system config. Errors
+    /// when git can't read it, as with a syntax error in a config file.
     ///
     /// `.lfsconfig` is read from the working tree, then the index, then
     /// `HEAD`, and the first one found is used. A bare repository reads
@@ -233,11 +232,12 @@ impl Config {
             .arg(cwd)
             .args(["config", "--includes", "--list", "--null"])
             .output()?;
-        let git = if out.status.success() {
-            parse_list_entries(&out.stdout)
-        } else {
-            ConfigList::new()
-        };
+        if !out.status.success() {
+            return Err(Error::Failed(
+                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+            ));
+        }
+        let git = parse_list_entries(&out.stdout);
         let root = work_tree.unwrap_or(cwd);
         let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, root, bare) {
             Ok(entries) => (entries.unwrap_or_default(), None),

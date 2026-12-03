@@ -454,19 +454,26 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
 /// `lfs/gitscanner_log.go`. Returns an empty list when there is no stash.
 /// The same LFS object can appear more than once.
 pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
-    let stash_shas: Vec<String> = match Command::new("git")
+    let has_stash = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["log", "-g", "--format=%h", "refs/stash", "--"])
-        .output()
-    {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+        .args(["rev-parse", "--verify", "--quiet", "refs/stash"])
+        .output()?;
+    match has_stash.status.code() {
+        Some(0) => {}
+        Some(1) => return Ok(Vec::new()),
+        _ => {
+            return Err(Error::Failed(
+                String::from_utf8_lossy(&has_stash.stderr).trim().to_owned(),
+            ));
+        }
+    }
+    let stash_shas: Vec<String> =
+        crate::run_git(cwd, &["log", "-g", "--format=%h", "refs/stash", "--"])?
             .lines()
             .map(|l| l.trim().to_owned())
             .filter(|s| !s.is_empty())
-            .collect(),
-        _ => return Ok(Vec::new()),
-    };
+            .collect();
     if stash_shas.is_empty() {
         return Ok(Vec::new());
     }

@@ -118,7 +118,7 @@ pub fn push(
     let ref_strs: Vec<&str> = effective_args.iter().map(String::as_str).collect();
     let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
     let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-    let refspec = remote_ref_for(repo, remote, effective_args);
+    let refspec = remote_ref_for(repo, remote, effective_args)?;
     upload_in_range(repo, remote, &ref_strs, &excludes, refspec, opts.dry_run)
 }
 
@@ -128,35 +128,38 @@ pub fn push(
 /// A batch carries one ref. Upstream uploads each ref on its own, with
 /// its own. `None` leaves it to the current branch, as for several refs
 /// and for arguments that aren't a branch or a tag.
-fn remote_ref_for(repo: &git_lfs_git::Repo, remote: &str, refs: &[String]) -> Option<String> {
-    let mut targets = refs
-        .iter()
-        .map(|name| {
-            let out = Command::new("git")
-                .arg("-C")
-                .arg(repo.cwd())
-                .args(["rev-parse", "--symbolic-full-name", name, "--"])
-                .output()
-                .ok()?;
-            let full = String::from_utf8_lossy(&out.stdout);
-            let full = full.lines().next()?;
-            match full.strip_prefix("refs/heads/") {
-                Some(branch) => Some(git_lfs_git::refs::push_refspec_for(
-                    repo,
-                    Some(remote),
-                    branch,
-                )),
-                None if full.starts_with("refs/tags/") => Some(full.to_owned()),
-                None => None,
-            }
-        })
-        .collect::<Option<Vec<String>>>()?;
+fn remote_ref_for(
+    repo: &git_lfs_git::Repo,
+    remote: &str,
+    refs: &[String],
+) -> Result<Option<String>, git_lfs_git::Error> {
+    let mut targets = Vec::new();
+    for name in refs {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo.cwd())
+            .args(["rev-parse", "--symbolic-full-name", name, "--"])
+            .output()?;
+        let full = String::from_utf8_lossy(&out.stdout);
+        let Some(full) = full.lines().next() else {
+            return Ok(None);
+        };
+        match full.strip_prefix("refs/heads/") {
+            Some(branch) => targets.push(git_lfs_git::refs::push_refspec_for(
+                repo,
+                Some(remote),
+                branch,
+            )?),
+            None if full.starts_with("refs/tags/") => targets.push(full.to_owned()),
+            None => return Ok(None),
+        }
+    }
     targets.sort();
     targets.dedup();
-    match targets.len() {
+    Ok(match targets.len() {
         1 => targets.pop(),
         _ => None,
-    }
+    })
 }
 
 /// Upload the objects named by `oids` from the local store.
