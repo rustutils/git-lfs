@@ -250,8 +250,7 @@ fn emit_json(pointers: &[PointerEntry], store: &Store, cwd: &Path) -> Result<(),
     use serde::Serialize as _;
     JsonOutput { files }.serialize(&mut ser)?;
     buf.push(b'\n');
-    use std::io::Write;
-    std::io::stdout().write_all(&buf)?;
+    crate::stdio::write_stdout_bytes(&buf);
     Ok(())
 }
 

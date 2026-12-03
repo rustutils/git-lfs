@@ -16,6 +16,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- A command whose output is cut short, as in `git lfs env | head -1`, ends
+  quietly with SIGPIPE, like Git and upstream. Before, it panicked and exited
+  101. A write that fails for another reason, such as a full disk, is
+  ignored, as upstream ignores it.
 - An error exits 2 and prints its message alone, like upstream. Before, an
   error without a case of its own exited 1, with a `git-lfs:` prefix. This
   includes errors from `git lfs migrate`, whose message for a ref that can't

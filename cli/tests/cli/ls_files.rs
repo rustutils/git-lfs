@@ -622,3 +622,18 @@ fn ls_files_with_an_unknown_ref_exits_2() {
     assert!(!run.stderr().starts_with("git-lfs:"), "{run}");
     run.has("bogusref");
 }
+
+/// Not in t-ls-files: output written in one piece, such as the JSON, ends
+/// with SIGPIPE too when stdout is closed early.
+#[test]
+fn ls_files_json_with_a_closed_stdout() {
+    let t = Test::new();
+    let repo = tracked(&t, "repo-closed-stdout");
+    let run = repo
+        .lfs_command()
+        .args(["ls-files", "--json"])
+        .closed_stdout()
+        .run();
+    assert_eq!(run.signal(), Some(13), "{run}");
+    assert_eq!(run.stderr(), "", "{run}");
+}

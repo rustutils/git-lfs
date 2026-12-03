@@ -45,6 +45,10 @@ git-lfs-transfer = { workspace = true }
 git-lfs-creds    = { workspace = true }
 git-lfs-filter   = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+# To end the process with SIGPIPE when stdout is closed.
+libc = { workspace = true }
+
 [dev-dependencies]
 lfstest-server = { workspace = true }
 tokio      = { workspace = true, features = ["macros", "rt-multi-thread"] }

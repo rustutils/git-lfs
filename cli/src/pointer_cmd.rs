@@ -57,7 +57,6 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
     let mut something = false;
     let mut built_oid: Option<String> = None;
 
-    let stdout = std::io::stdout();
     let stderr = std::io::stderr();
 
     let use_extensions = !opts.no_extensions && !opts.extensions.is_empty();
@@ -105,7 +104,6 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
         // Flush before switching streams, so output merged with `2>&1`
         // keeps its order.
         let mut e = stderr.lock();
-        let mut o = stdout.lock();
         writeln!(e, "Git LFS pointer for {}", path.display())?;
         if use_extensions {
             writeln!(
@@ -115,8 +113,8 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
         }
         writeln!(e)?;
         e.flush()?;
-        write!(o, "{encoded}")?;
-        o.flush()?;
+        print!("{encoded}");
+        crate::stdio::flush_stdout();
         if comparing {
             // The extra blank line separates this from the next section.
             let blob_oid = git_blob_oid(encoded.as_bytes());

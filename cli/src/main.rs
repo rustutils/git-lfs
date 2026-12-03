@@ -4,6 +4,10 @@ use std::process::ExitCode;
 use clap::{Arg, CommandFactory, FromArgMatches};
 use git_lfs_store::Store;
 
+// First, so that its `print!` family replaces std's in every module.
+#[macro_use]
+mod stdio;
+
 mod action_auth;
 mod checkout;
 mod checkout_file;

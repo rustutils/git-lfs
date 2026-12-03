@@ -679,6 +679,7 @@ dependencies = [
  "git-lfs-transfer",
  "globset",
  "lfstest-server",
+ "libc",
  "log",
  "md-5",
  "reflink-copy",

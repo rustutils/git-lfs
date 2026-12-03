@@ -57,8 +57,7 @@ pub fn last(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
 pub fn show(repo: &git_lfs_git::Repo, name: &str) -> Result<u8, LogsError> {
     let dir = log_dir(repo)?;
     let bytes = fs::read(dir.join(name)).map_err(|_| LogsError::Read(name.to_owned()))?;
-    use std::io::Write;
-    std::io::stdout().write_all(&bytes)?;
+    crate::stdio::write_stdout_bytes(&bytes);
     Ok(0)
 }
 

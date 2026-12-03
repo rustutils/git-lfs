@@ -1,0 +1,96 @@
+//! Printing that stops like upstream when the reader goes away.
+//!
+//! std's `print!` family panics when a write fails, so `git lfs env | head
+//! -1` used to end in a panic. The macros here replace them for the whole
+//! crate. A write to a closed pipe ends the process the way it ends Go
+//! programs and Git, with SIGPIPE. Other write errors, such as a full disk,
+//! are ignored, as Go's `fmt.Println` ignores them.
+//!
+//! SIGPIPE stays ignored otherwise, as Rust sets it up. Writing to a child
+//! process that has exited, such as a credential helper that doesn't read
+//! its input, gives an error instead of ending the process.
+
+use std::fmt;
+use std::io::{self, Write};
+
+/// Like std's `print!`, but see the module docs.
+macro_rules! print {
+    ($($arg:tt)*) => {
+        $crate::stdio::write_stdout(format_args!($($arg)*))
+    };
+}
+
+/// Like std's `println!`, but see the module docs.
+macro_rules! println {
+    () => {
+        $crate::stdio::write_stdout(format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        $crate::stdio::write_stdout(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// Like std's `eprint!`, but see the module docs.
+macro_rules! eprint {
+    ($($arg:tt)*) => {
+        $crate::stdio::write_stderr(format_args!($($arg)*))
+    };
+}
+
+/// Like std's `eprintln!`, but see the module docs.
+macro_rules! eprintln {
+    () => {
+        $crate::stdio::write_stderr(format_args!("\n"))
+    };
+    ($($arg:tt)*) => {
+        $crate::stdio::write_stderr(format_args!("{}\n", format_args!($($arg)*)))
+    };
+}
+
+/// Write to stdout, for [`print!`] and [`println!`].
+pub fn write_stdout(args: fmt::Arguments<'_>) {
+    handle(io::stdout().write_fmt(args));
+}
+
+/// Write to stderr, for [`eprint!`] and [`eprintln!`].
+pub fn write_stderr(args: fmt::Arguments<'_>) {
+    handle(io::stderr().write_fmt(args));
+}
+
+/// Write `bytes` to stdout and flush it.
+pub fn write_stdout_bytes(bytes: &[u8]) {
+    let mut out = io::stdout().lock();
+    handle(out.write_all(bytes).and_then(|()| out.flush()));
+}
+
+/// Flush stdout, so output that follows on stderr comes after it.
+pub fn flush_stdout() {
+    handle(io::stdout().flush());
+}
+
+fn handle(result: io::Result<()>) {
+    if let Err(e) = result
+        && e.kind() == io::ErrorKind::BrokenPipe
+    {
+        die_of_sigpipe();
+    }
+}
+
+/// End the process with SIGPIPE, as if it hadn't been ignored.
+///
+/// A shell then reports exit status 141, as for Git and upstream.
+#[cfg(unix)]
+fn die_of_sigpipe() {
+    // SAFETY: Restoring the default action and raising the signal end
+    // the process. No handler of ours runs.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        libc::raise(libc::SIGPIPE);
+    }
+    // The signal is delivered before `raise` returns.
+    std::process::exit(141);
+}
+
+/// Windows has no SIGPIPE. Go ignores the error there, and so do we.
+#[cfg(not(unix))]
+fn die_of_sigpipe() {}

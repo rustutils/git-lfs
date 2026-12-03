@@ -456,7 +456,7 @@ impl Test {
         Cmd {
             command,
             stdin: Some(Vec::new()),
-            merged: false,
+            output: OutputMode::Separate,
         }
     }
 }
@@ -813,7 +813,17 @@ pub struct Cmd {
     command: Command,
     /// `None` for `/dev/null`.
     stdin: Option<Vec<u8>>,
-    merged: bool,
+    output: OutputMode,
+}
+
+/// Where a [`Cmd`] writes its output.
+enum OutputMode {
+    /// Stdout and stderr each to their own pipe.
+    Separate,
+    /// Both to one pipe, like the shell's `2>&1`.
+    Merged,
+    /// Stdout to a pipe that nobody reads, as in `| head -0`.
+    ClosedStdout,
 }
 
 impl Cmd {
@@ -852,7 +862,14 @@ impl Cmd {
     /// Send stderr to stdout, in the order they're written, like the
     /// shell's `2>&1`. The run's stderr is then empty.
     pub fn merged(mut self) -> Self {
-        self.merged = true;
+        self.output = OutputMode::Merged;
+        self
+    }
+
+    /// Give the command a stdout pipe whose reading end is already closed,
+    /// so its first write fails. The run's stdout is then empty.
+    pub fn closed_stdout(mut self) -> Self {
+        self.output = OutputMode::ClosedStdout;
         self
     }
 
@@ -860,20 +877,28 @@ impl Cmd {
         let Cmd {
             mut command,
             stdin: input,
-            merged,
+            output,
         } = self;
         let description = std::iter::once(command.get_program())
             .chain(command.get_args())
             .map(|a| a.to_string_lossy())
             .collect::<Vec<_>>()
             .join(" ");
-        let merged = if merged {
-            let (reader, writer) = std::io::pipe().unwrap();
-            command.stdout(writer.try_clone().unwrap()).stderr(writer);
-            Some(reader)
-        } else {
-            command.stdout(Stdio::piped()).stderr(Stdio::piped());
-            None
+        let merged = match output {
+            OutputMode::Separate => {
+                command.stdout(Stdio::piped()).stderr(Stdio::piped());
+                None
+            }
+            OutputMode::Merged => {
+                let (reader, writer) = std::io::pipe().unwrap();
+                command.stdout(writer.try_clone().unwrap()).stderr(writer);
+                Some(reader)
+            }
+            OutputMode::ClosedStdout => {
+                let (_, writer) = std::io::pipe().unwrap();
+                command.stdout(writer).stderr(Stdio::piped());
+                None
+            }
         };
         let stdin = if input.is_some() {
             Stdio::piped()
@@ -939,6 +964,11 @@ impl Run {
     /// The exit code, or `None` if a signal ended the command.
     pub fn code(&self) -> Option<i32> {
         self.output.status.code()
+    }
+
+    /// The signal that ended the command, if one did.
+    pub fn signal(&self) -> Option<i32> {
+        std::os::unix::process::ExitStatusExt::signal(&self.output.status)
     }
 
     pub fn stdout(&self) -> String {

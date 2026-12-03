@@ -894,3 +894,15 @@ fn env_with_access_for_a_url_prefix_in_lfsconfig() {
         .ok()
         .has(&format!("Endpoint={url} (auth=negotiate)"));
 }
+
+/// Not from the shell suite. When stdout is closed early, as in `git lfs
+/// env | head -1`, SIGPIPE ends the program quietly, as it ends upstream
+/// and Git.
+#[test]
+fn env_with_a_closed_stdout() {
+    let t = Test::new();
+    let repo = t.init("env-closed-stdout");
+    let run = repo.lfs_command().args(["env"]).closed_stdout().run();
+    assert_eq!(run.signal(), Some(13), "{run}");
+    run.lacks("panicked");
+}

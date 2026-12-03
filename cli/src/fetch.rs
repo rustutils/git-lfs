@@ -14,7 +14,6 @@
 //! drop objects by path, and objects already in the store are dropped
 //! unless `--refetch` is given.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -538,9 +537,8 @@ fn print_json_transfers(
     let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
     serde::Serialize::serialize(&doc, &mut ser)
         .map_err(|e| FetchCommandError::Io(std::io::Error::other(e.to_string())))?;
-    let mut out = std::io::stdout().lock();
-    out.write_all(&buf)?;
-    out.write_all(b"\n")?;
+    buf.push(b'\n');
+    crate::stdio::write_stdout_bytes(&buf);
     Ok(())
 }
 
