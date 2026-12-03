@@ -540,10 +540,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                         return Ok(2);
                     }
                 }
-                Err(fetch::FetchCommandError::Usage(msg)) if msg == "Not in a Git repository." => {
+                Err(e @ fetch::FetchCommandError::NotInRepo) => {
                     // On stdout, like upstream: t-fetch.sh only captures
                     // stdout.
-                    println!("{msg}");
+                    println!("{e}");
                     return Ok(128);
                 }
                 Err(fetch::FetchCommandError::Prune(e)) if e.exits_2() => {
@@ -565,10 +565,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
         }) => {
             match pull::pull_with_filter(repo, &args, &include, &exclude) {
                 Ok(()) => {}
-                Err(pull::PullCommandError::Fetch(fetch::FetchCommandError::Usage(msg)))
-                    if msg == "Not in a Git repository." =>
-                {
-                    println!("{msg}");
+                Err(pull::PullCommandError::Fetch(e @ fetch::FetchCommandError::NotInRepo)) => {
+                    println!("{e}");
                     return Ok(128);
                 }
                 Err(e @ pull::PullCommandError::FetchFailures(_)) => {

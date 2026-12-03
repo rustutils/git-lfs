@@ -38,6 +38,9 @@ pub enum FetchCommandError {
     /// An error whose message is shown as is.
     #[error("{0}")]
     Usage(String),
+    /// Run outside any repository.
+    #[error("Not in a Git repository.")]
+    NotInRepo,
     /// `--prune` failed.
     #[error(transparent)]
     Prune(Box<crate::prune::PruneError>),
@@ -80,11 +83,11 @@ pub fn fetch(
     repo: &git_lfs_git::Repo,
     opts: &FetchOptions<'_>,
 ) -> Result<FetchOutcome, FetchCommandError> {
-    // The dispatcher matches this message and exits 128, like upstream.
+    // The dispatcher prints this on stdout and exits 128, like upstream.
     // `--git-dir` also succeeds in a bare repository and when
     // `GIT_WORK_TREE` points away from the current directory.
     if !repo.exists() {
-        return Err(FetchCommandError::Usage("Not in a Git repository.".into()));
+        return Err(FetchCommandError::NotInRepo);
     }
 
     // With `--stdin`, the refs come from stdin, and the only argument
