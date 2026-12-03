@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use git_lfs_filter::{CleanError, ExtensionCommands, build_pointer_with_extensions};
-use git_lfs_pointer::{Oid, Pointer};
+use git_lfs_pointer::{Pointer, copy_and_hash};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
@@ -85,21 +85,16 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
             )?
         } else {
             // Hashed as it's read, so a large file isn't held in memory.
-            let hashed = std::fs::File::open(path).and_then(|mut file| {
-                let mut hasher = Sha256::new();
-                let size = std::io::copy(&mut file, &mut hasher)?;
-                Ok((hasher, size))
-            });
-            let (hasher, size) = match hashed {
-                Ok(hashed) => hashed,
+            let hashed = std::fs::File::open(path)
+                .and_then(|mut file| copy_and_hash(&mut file, &mut std::io::sink()));
+            match hashed {
+                Ok((oid, size)) => Pointer::new(oid, size),
                 Err(e) => {
                     // The format of Go's `os.Open` errors.
                     eprintln!("open {}: {}", path.display(), e);
                     return Ok(1);
                 }
-            };
-            let oid_bytes: [u8; 32] = hasher.finalize().into();
-            Pointer::new(Oid::from_bytes(oid_bytes), size)
+            }
         };
         let encoded = pointer.encode();
 
@@ -320,7 +315,7 @@ mod tests {
 
     #[test]
     fn check_valid_pointer_returns_zero() {
-        let p = Pointer::new(Oid::EMPTY, 0).encode();
+        let p = Pointer::new(git_lfs_pointer::Oid::EMPTY, 0).encode();
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("p.txt");
         std::fs::write(&path, &p).unwrap();

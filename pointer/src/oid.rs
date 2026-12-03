@@ -1,5 +1,8 @@
 use std::fmt;
+use std::io::{self, Read, Write};
 use std::str::FromStr;
+
+use sha2::{Digest, Sha256};
 
 /// [`Oid::EMPTY`] in hex: the SHA-256 of empty input.
 ///
@@ -30,6 +33,14 @@ impl Oid {
         Self(bytes)
     }
 
+    /// The OID of `content`: its SHA-256.
+    ///
+    /// For content that isn't in memory, [`copy_and_hash`] reads it in
+    /// pieces.
+    pub fn digest(content: &[u8]) -> Self {
+        Self(Sha256::digest(content).into())
+    }
+
     /// Parse an OID from 64 lowercase hex characters.
     pub fn from_hex(s: &str) -> Result<Self, OidParseError> {
         if s.len() != 64 {
@@ -49,6 +60,42 @@ impl Oid {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+}
+
+/// Copy `reader` to `writer`, and return the [`Oid`] and size of what was
+/// copied.
+///
+/// The content is read in pieces, so it needn't fit in memory. To only
+/// hash it, pass [`io::sink`] as `writer`. `writer` isn't flushed.
+///
+/// ```
+/// use git_lfs_pointer::{Oid, copy_and_hash};
+///
+/// let mut copy = Vec::new();
+/// let (oid, size) = copy_and_hash(&mut &b"hello"[..], &mut copy).unwrap();
+/// assert_eq!(oid, Oid::digest(b"hello"));
+/// assert_eq!((size, copy.as_slice()), (5, &b"hello"[..]));
+/// ```
+pub fn copy_and_hash<R, W>(reader: &mut R, writer: &mut W) -> io::Result<(Oid, u64)>
+where
+    R: Read + ?Sized,
+    W: Write + ?Sized,
+{
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut size: u64 = 0;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        hasher.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+        size += n as u64;
+    }
+    Ok((Oid(hasher.finalize().into()), size))
 }
 
 fn hex_digit(b: u8) -> Result<u8, OidParseError> {
@@ -96,6 +143,17 @@ pub enum OidParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_and_hash_matches_digest_across_buffers() {
+        assert_eq!(Oid::digest(b""), Oid::EMPTY);
+        let content: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
+        let mut copy = Vec::new();
+        let (oid, size) = copy_and_hash(&mut content.as_slice(), &mut copy).unwrap();
+        assert_eq!(oid, Oid::digest(&content));
+        assert_eq!(size, content.len() as u64);
+        assert_eq!(copy, content);
+    }
 
     #[test]
     fn empty_const_matches_empty_hex() {

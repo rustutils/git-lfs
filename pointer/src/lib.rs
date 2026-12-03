@@ -34,7 +34,7 @@
 
 mod oid;
 
-pub use oid::{EMPTY_HEX, Oid, OidParseError};
+pub use oid::{EMPTY_HEX, Oid, OidParseError, copy_and_hash};
 
 /// The version URL we always emit. Older aliases parse but re-encode to this.
 pub const VERSION_LATEST: &str = "https://git-lfs.github.com/spec/v1";

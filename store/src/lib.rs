@@ -35,13 +35,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use git_lfs_pointer::Oid;
-use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 /// The null device, which [`Store::object_path`] returns for [`Oid::EMPTY`].
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
-
-const COPY_BUFFER: usize = 64 * 1024;
 
 /// A local LFS object store.
 #[derive(Debug, Clone)]
@@ -484,22 +481,10 @@ impl Store {
     fn stream_to_tmp(&self, src: &mut impl Read) -> io::Result<(Oid, u64, NamedTempFile)> {
         self.create_dir_all_with_mode(&self.tmp_dir())?;
         let mut tmp = NamedTempFile::new_in(self.tmp_dir())?;
-        let mut hasher = Sha256::new();
-        let mut total: u64 = 0;
-        let mut buf = vec![0u8; COPY_BUFFER];
         let file = tmp.as_file_mut();
-        loop {
-            let n = src.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            file.write_all(&buf[..n])?;
-            total += n as u64;
-        }
+        let (oid, total) = git_lfs_pointer::copy_and_hash(src, file)?;
         file.flush()?;
-        let bytes: [u8; 32] = hasher.finalize().into();
-        Ok((Oid::from_bytes(bytes), total, tmp))
+        Ok((oid, total, tmp))
     }
 
     fn commit(&self, oid: Oid, tmp: NamedTempFile) -> io::Result<()> {

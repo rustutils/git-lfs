@@ -7,13 +7,11 @@ use std::process::{Command, Stdio};
 
 use git_lfs_pointer::{Oid, Pointer};
 use git_lfs_store::Store;
-use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::FetchError;
+use crate::clean::hash_and_write;
 use crate::{ExtensionCommands, detect_pointer};
-
-const COPY_BUFFER: usize = 64 * 1024;
 
 /// Result of running the [`smudge`] filter on a piece of input.
 #[derive(Debug)]
@@ -298,22 +296,6 @@ fn apply_smudge_chain<W: Write>(
     // Written only once every extension's output has checked out.
     io::copy(&mut std::fs::File::open(current_tmp.path())?, output)?;
     Ok(())
-}
-
-fn hash_and_write<R: Read>(src: &mut R, dst: &mut std::fs::File) -> io::Result<Oid> {
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; COPY_BUFFER];
-    loop {
-        let n = src.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        dst.write_all(&buf[..n])?;
-    }
-    dst.flush()?;
-    let bytes: [u8; 32] = hasher.finalize().into();
-    Ok(Oid::from_bytes(bytes))
 }
 
 #[cfg(test)]

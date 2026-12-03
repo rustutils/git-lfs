@@ -6,12 +6,9 @@ use std::process::{Command, Stdio};
 
 use git_lfs_pointer::{Extension, Oid, Pointer};
 use git_lfs_store::{Store, StoreError};
-use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::{ExtensionCommands, detect_pointer};
-
-const COPY_BUFFER: usize = 64 * 1024;
 
 /// Result of running the [`clean`] filter on a piece of input.
 #[derive(Debug)]
@@ -143,19 +140,8 @@ pub fn build_pointer_with_extensions<R: Read>(
 ) -> Result<Pointer, CleanError> {
     let extensions = with_clean(extensions);
     if extensions.is_empty() {
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; COPY_BUFFER];
-        let mut size: u64 = 0;
-        loop {
-            let n = input.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-            size += n as u64;
-        }
-        let bytes: [u8; 32] = hasher.finalize().into();
-        return Ok(Pointer::new(Oid::from_bytes(bytes), size));
+        let (oid, size) = git_lfs_pointer::copy_and_hash(input, &mut io::sink())?;
+        return Ok(Pointer::new(oid, size));
     }
 
     let chain = run_chain(input, path, &extensions, tmp_dir)?;
@@ -254,20 +240,11 @@ fn build_pointer_extensions(
         .collect()
 }
 
-fn hash_and_write<R: Read>(src: &mut R, dst: &mut std::fs::File) -> io::Result<Oid> {
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; COPY_BUFFER];
-    loop {
-        let n = src.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        dst.write_all(&buf[..n])?;
-    }
+/// Copy `src` to `dst` and flush it, returning the OID of what was copied.
+pub(crate) fn hash_and_write<R: Read>(src: &mut R, dst: &mut std::fs::File) -> io::Result<Oid> {
+    let (oid, _) = git_lfs_pointer::copy_and_hash(src, dst)?;
     dst.flush()?;
-    let bytes: [u8; 32] = hasher.finalize().into();
-    Ok(Oid::from_bytes(bytes))
+    Ok(oid)
 }
 
 #[cfg(test)]
@@ -495,9 +472,7 @@ mod tests {
         let err = clean(&store, &mut &b"hello"[..], &mut out, "x", &exts).unwrap_err();
         assert!(matches!(err, CleanError::ExtensionFailed { .. }), "{err:?}");
         // The output was the input, so its OID is the input's.
-        let mut hasher = Sha256::new();
-        hasher.update(b"hello");
-        let oid = Oid::from_bytes(hasher.finalize().into());
+        let oid = Oid::digest(b"hello");
         assert!(!store.contains(oid), "the failed output was stored");
     }
 

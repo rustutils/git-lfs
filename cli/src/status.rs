@@ -13,9 +13,8 @@ use std::path::Path;
 use git_lfs_git::cat_file::CatFileBatch;
 use git_lfs_git::diff_index::{DiffEntry, diff_index};
 use git_lfs_git::scanner::{PointerEntry, scan_pointers};
-use git_lfs_pointer::Pointer;
+use git_lfs_pointer::{Oid, Pointer};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StatusError {
@@ -456,9 +455,7 @@ fn blob_info(
             });
         }
         // Upstream shows the content's SHA-256, not the blob ID.
-        let mut hasher = Sha256::new();
-        hasher.update(&blob.content);
-        let sha = hex32(hasher.finalize().into());
+        let sha = Oid::digest(&blob.content).to_string();
         return Ok(BlobInfo {
             kind: BlobKind::Git,
             sha7: Some(short(&sha)),
@@ -468,14 +465,11 @@ fn blob_info(
     // An all-zero ID means the working-tree file.
     let path = repo_root.join(name);
     // Hashed as it's read, so a large file isn't held in memory.
-    let hashed = std::fs::File::open(&path).and_then(|mut file| {
-        let mut hasher = Sha256::new();
-        std::io::copy(&mut file, &mut hasher)?;
-        Ok(hasher)
-    });
+    let hashed = std::fs::File::open(&path)
+        .and_then(|mut file| git_lfs_pointer::copy_and_hash(&mut file, &mut std::io::sink()));
     match hashed {
-        Ok(hasher) => {
-            let sha = hex32(hasher.finalize().into());
+        Ok((oid, _)) => {
+            let sha = oid.to_string();
             Ok(BlobInfo {
                 kind: BlobKind::File,
                 sha7: Some(short(&sha)),
@@ -496,15 +490,6 @@ fn is_zero_sha(sha: &str) -> bool {
 
 fn short(s: &str) -> String {
     s.chars().take(7).collect()
-}
-
-fn hex32(bytes: [u8; 32]) -> String {
-    use std::fmt::Write;
-    let mut s = String::with_capacity(64);
-    for b in bytes {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
 }
 
 #[cfg(test)]
