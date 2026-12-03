@@ -91,6 +91,9 @@ pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
 }
 
 /// Whether `GIT_TRACE` asks for trace output.
+///
+/// The same test as `git_lfs_creds::trace::enabled`, which this crate
+/// doesn't depend on.
 pub(crate) fn trace_enabled() -> bool {
     std::env::var_os("GIT_TRACE").is_some_and(|v| {
         let v = v.to_string_lossy().trim().to_lowercase();

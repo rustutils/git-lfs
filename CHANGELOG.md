@@ -24,6 +24,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   client certificate, or checked the server against the system's CAs. Only
   requests to a URL that the setting applies to are affected, and
   `http.sslVerify=false` still turns the CA file off.
+- `GIT_TRACE`, `GIT_CURL_VERBOSE` and `GIT_TRANSFER_TRACE` set to `false`,
+  `no` or `off` print nothing, like when set to `0`. Before, `GIT_TRACE=false`
+  silenced some trace lines and not others.
 
 ## [0.14.0] - 2026-12-03
 

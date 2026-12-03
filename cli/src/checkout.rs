@@ -119,7 +119,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     };
 
     // The shell tests grep the `filepathfilter:` trace lines.
-    let trace = trace_enabled();
+    let trace = git_lfs_creds::trace::enabled();
     let mut work: Vec<(&git_lfs_git::scanner::PointerEntry, &PathBuf)> = Vec::new();
     for p in &pointers {
         for rel in &p.paths {
@@ -323,17 +323,6 @@ fn refresh_index(cwd: &Path, paths: &[String]) -> std::io::Result<()> {
     // checkout failure.
     let _ = child.wait()?;
     Ok(())
-}
-
-/// Whether `GIT_TRACE` is set to anything but empty, 0, false, no, or off.
-fn trace_enabled() -> bool {
-    match std::env::var_os("GIT_TRACE") {
-        None => false,
-        Some(v) => {
-            let s = v.to_string_lossy().trim().to_lowercase();
-            !matches!(s.as_str(), "" | "0" | "false" | "no" | "off")
-        }
-    }
 }
 
 fn smudge_installed(config: &git_lfs_git::Config) -> bool {

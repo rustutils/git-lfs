@@ -5,7 +5,6 @@ use std::process::{Command, Stdio};
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
-use crate::trace::trace_enabled;
 
 /// A [`Helper`] that asks an askpass program for the username and password.
 ///
@@ -45,7 +44,7 @@ impl AskpassHelper {
         }
         let args = [prompt];
 
-        if trace_enabled() {
+        if crate::trace::enabled() {
             let mut e = std::io::stderr().lock();
             let _ = write!(e, "creds: filling with GIT_ASKPASS: {prog}");
             for a in &args {
@@ -64,7 +63,7 @@ impl AskpassHelper {
             Ok(o) => o,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // t-credentials-no-prompt.sh greps for this line.
-                if trace_enabled() {
+                if crate::trace::enabled() {
                     let mut e2 = std::io::stderr().lock();
                     let _ = writeln!(e2, "creds: failed to find GIT_ASKPASS command: {prog}");
                 }

@@ -140,7 +140,7 @@ fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<S
 }
 
 fn trace(message: &str) {
-    if std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0") {
+    if git_lfs_creds::trace::enabled() {
         eprintln!("{message}");
     }
 }

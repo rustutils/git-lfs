@@ -465,7 +465,7 @@ impl Transfer {
             // transferring.
             if (obj.actions.is_some() || standalone.is_some()) && !session.adapter_started {
                 session.adapter_started = true;
-                if trace_enabled() {
+                if git_lfs_creds::trace::enabled() {
                     eprintln!("tq: starting transfer adapter {adapter:?}");
                 }
                 session.workers = custom.map(|c| {
@@ -537,7 +537,7 @@ impl Transfer {
         // Zero attempts would send nothing, so it means one.
         let max_attempts = self.config.max_attempts.max(1);
         for attempt in 0..max_attempts {
-            if trace_enabled() {
+            if git_lfs_creds::trace::enabled() {
                 eprintln!("tq: sending batch of size {}", req.objects.len());
             }
             match api.batch(req).await {
@@ -561,7 +561,7 @@ impl Transfer {
                     }
                     let delay = server_delay.unwrap_or(backoff);
                     retry_count += 1;
-                    if trace_enabled() {
+                    if git_lfs_creds::trace::enabled() {
                         let secs = delay.as_secs_f64();
                         for obj in &req.objects {
                             // For a hex OID, {:?} quotes like Go's %q.
@@ -615,11 +615,6 @@ impl Session {
 struct RetryState {
     attempts: u32,
     backoff: Duration,
-}
-
-/// Whether `GIT_TRACE` is set to something other than empty or `0`.
-fn trace_enabled() -> bool {
-    std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Make one attempt at transferring an object from the batch response.
@@ -872,7 +867,7 @@ fn check_not_expired(rel: &str, action: &git_lfs_api::Action) -> Result<(), Tran
 /// Log under `GIT_TRACE` that a `Retry-After` delay was too long, in
 /// upstream's format.
 fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
-    if trace_enabled() {
+    if git_lfs_creds::trace::enabled() {
         eprintln!(
             "tq: refusing to retry {oid:?}, retry after {:.0}s exceeds maximum {}s",
             wait.as_secs_f64(),
@@ -887,7 +882,7 @@ fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
 /// separate steps of its queue, and its tests match both, so each retry
 /// prints both lines.
 fn emit_retry_trace(oid: &str, size: u64, count: u32, delay: Duration, err: &TransferError) {
-    if !trace_enabled() {
+    if !git_lfs_creds::trace::enabled() {
         return;
     }
     let secs = delay.as_secs_f64();

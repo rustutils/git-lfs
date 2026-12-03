@@ -33,7 +33,6 @@ use std::sync::Mutex;
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
-use crate::trace::trace_enabled;
 
 /// One `machine` or `default` block from a netrc file.
 ///
@@ -174,7 +173,7 @@ fn strip_port(host: &str) -> &str {
 }
 
 fn trace_netrc_fill(protocol: &str, host: &str, login: &str, path: &str) {
-    if !trace_enabled() {
+    if !crate::trace::enabled() {
         return;
     }
     let mut e = std::io::stderr().lock();
@@ -189,7 +188,7 @@ fn trace_netrc_fill(protocol: &str, host: &str, login: &str, path: &str) {
 }
 
 fn trace_netrc_simple(verb: &str, protocol: &str, host: &str, path: &str) {
-    if !trace_enabled() {
+    if !crate::trace::enabled() {
         return;
     }
     let mut e = std::io::stderr().lock();

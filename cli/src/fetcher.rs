@@ -611,22 +611,12 @@ pub(crate) fn read_sshtransfer_for(config: &Config, endpoint: &str) -> Option<St
 ///
 /// Prints the `sshtransfer` trace lines the upstream tests grep for.
 fn ssh_trace(args: std::fmt::Arguments) {
-    if !ssh_trace_enabled() {
+    if !git_lfs_creds::trace::enabled() {
         return;
     }
     use std::io::Write as _;
     let mut e = std::io::stderr().lock();
     let _ = writeln!(e, "{args}");
-}
-
-fn ssh_trace_enabled() -> bool {
-    match std::env::var_os("GIT_TRACE") {
-        None => false,
-        Some(v) => {
-            let s = v.to_string_lossy().trim().to_lowercase();
-            !matches!(s.as_str(), "" | "0" | "false" | "no" | "off")
-        }
-    }
 }
 
 /// SSH resolver for `sshtransfer = always`, which refuses to run
@@ -926,7 +916,7 @@ fn standalone_agent(
         .cloned()
         .or(builtin)
         .filter(|a| a.handles(upload));
-    if agent.is_none() && trace_enabled() {
+    if agent.is_none() && git_lfs_creds::trace::enabled() {
         eprintln!(
             "standalone agent {name:?} is not a registered custom transfer adapter; ignoring"
         );
@@ -951,10 +941,6 @@ fn standalone_file_adapter() -> CustomAdapter {
         download: true,
         upload: true,
     }
-}
-
-fn trace_enabled() -> bool {
-    std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Names of the built-in adapters, which a custom adapter can't replace.

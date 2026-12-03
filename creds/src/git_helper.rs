@@ -16,7 +16,6 @@ use std::process::{Command, Stdio};
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
-use crate::trace::trace_enabled;
 
 /// Runs `git credential` to fill, approve and reject credentials.
 ///
@@ -137,7 +136,7 @@ impl Helper for GitCredentialHelper {
 /// Only with `GIT_TRACE` set, so commands such as `git lfs lock` keep
 /// stderr clean otherwise.
 fn trace_call(subcommand: &str, query: &Query) {
-    if !trace_enabled() {
+    if !crate::trace::enabled() {
         return;
     }
     let mut e = std::io::stderr().lock();

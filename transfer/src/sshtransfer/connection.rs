@@ -638,12 +638,8 @@ fn build_argv(config: &Config) -> Vec<String> {
     argv
 }
 
-fn trace_enabled() -> bool {
-    std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
-}
-
 fn trace(args: std::fmt::Arguments) {
-    if !trace_enabled() {
+    if !git_lfs_creds::trace::enabled() {
         return;
     }
     let mut e = std::io::stderr().lock();
@@ -651,7 +647,7 @@ fn trace(args: std::fmt::Arguments) {
 }
 
 fn trace_exec(prog: &str, args: &[String]) {
-    if !trace_enabled() {
+    if !git_lfs_creds::trace::enabled() {
         return;
     }
     let _ = writeln!(std::io::stderr().lock(), "{}", exec_trace(prog, args));

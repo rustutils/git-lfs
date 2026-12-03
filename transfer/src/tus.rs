@@ -24,10 +24,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::io::ReaderStream;
 
 use crate::action_auth::{ActionAuth, RequestAuth};
-use crate::basic::{
-    auth_for, check_status, dump_verbose_response, extra_for, from_api, trace_enabled,
-    verbose_enabled, verify,
-};
+use crate::basic::{auth_for, check_status, dump_verbose_response, extra_for, from_api, verify};
 use crate::error::TransferError;
 use crate::event::Event;
 use crate::http_clients::HttpClients;
@@ -229,7 +226,7 @@ fn progress(events: Option<&UnboundedSender<Event>>, oid: &str, bytes_done: u64)
 
 /// Log a request in curl's verbose format, like upstream.
 fn dump_request(method: &str, url: &str, headers: &[(&str, String)]) {
-    if !verbose_enabled() {
+    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
         return;
     }
     let mut err = std::io::stderr().lock();
@@ -241,7 +238,7 @@ fn dump_request(method: &str, url: &str, headers: &[(&str, String)]) {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if trace_enabled() {
+    if git_lfs_creds::trace::enabled() {
         eprintln!("{args}");
     }
 }

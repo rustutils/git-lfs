@@ -119,7 +119,7 @@ pub fn trace_response(response: &Response) {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    let on = std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0");
+    let on = git_lfs_creds::trace::enabled();
     if on {
         eprintln!("{args}");
     }

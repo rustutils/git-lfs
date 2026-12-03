@@ -860,3 +860,42 @@ fn push_sends_the_ref_of_the_branch_pushed() {
     repo.lfs(["push", "origin", "main"]).ok();
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
+
+/// Not from the shell suite. `GIT_TRACE` set to a value that means off
+/// prints no trace lines, and any other value prints them all. Some lines
+/// used to be printed for `false`, `no` and `off`.
+#[test]
+fn push_traces_only_when_git_trace_is_on() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("push-git-trace-values");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+
+    for value in ["", "0", "false", "No", "off"] {
+        repo.lfs_command()
+            .args(["push", "--dry-run", "origin", "main"])
+            .env("GIT_TRACE", value)
+            .run()
+            .ok();
+        let run = repo
+            .lfs_command()
+            .args(["push", "origin", "main"])
+            .env("GIT_TRACE", value)
+            .run()
+            .ok();
+        for line in ["HTTP: ", "tq: ", "creds: ", "xfer: "] {
+            assert!(!run.output().contains(line), "GIT_TRACE={value:?}\n{run}");
+        }
+        repo.write("a.dat", format!("{value} again\n"));
+        repo.commit_all("change a.dat");
+    }
+
+    let run = repo
+        .lfs_command()
+        .args(["push", "origin", "main"])
+        .env("GIT_TRACE", "true")
+        .run()
+        .ok();
+    assert!(run.output().contains("HTTP: "), "{run}");
+}

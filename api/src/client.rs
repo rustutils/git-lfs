@@ -379,7 +379,7 @@ impl Client {
         // shell tests grep them (t-batch-transfer test 2 checks the object
         // order in an upload batch). reqwest prints nothing, so write the
         // dump ourselves.
-        if std::env::var_os("GIT_CURL_VERBOSE").is_some_and(|v| !v.is_empty() && v != "0") {
+        if git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
             let mut err = std::io::stderr().lock();
             let _ = writeln!(err, "> POST {url}");
             let _ = writeln!(err, "> Content-Type: {LFS_MEDIA_TYPE}");
@@ -544,8 +544,7 @@ impl Client {
         // can continue its handshake.
         let mut state: Vec<String> = Vec::new();
 
-        let verbose =
-            std::env::var_os("GIT_CURL_VERBOSE").is_some_and(|v| !v.is_empty() && v != "0");
+        let verbose = git_lfs_creds::trace::flag("GIT_CURL_VERBOSE");
 
         for attempt in 0..max {
             if verbose && let Some(masked) = self.auth.lock().unwrap().masked_header() {
@@ -612,7 +611,7 @@ impl Client {
                 } else {
                     self.reject_filled().await;
                 }
-                if trace_enabled() {
+                if git_lfs_creds::trace::enabled() {
                     let mut e = std::io::stderr().lock();
                     let _ = writeln!(e, "api: too many authentication attempts");
                 }
@@ -781,7 +780,7 @@ pub(crate) async fn body_bytes(resp: Response) -> std::io::Result<Vec<u8>> {
     }
     let mut out = Vec::new();
     std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut out)?;
-    if std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0") {
+    if git_lfs_creds::trace::enabled() {
         eprintln!("http: decompressed gzipped response");
     }
     Ok(out)
@@ -846,20 +845,6 @@ fn auth_from_creds(c: &Credentials) -> Auth {
         Auth::Basic {
             username: c.username.clone(),
             password: c.password.clone(),
-        }
-    }
-}
-
-/// Whether `GIT_TRACE` is on.
-///
-/// Any value other than empty, `0`, `false`, `no`, or `off` (in any case)
-/// turns it on.
-fn trace_enabled() -> bool {
-    match std::env::var_os("GIT_TRACE") {
-        None => false,
-        Some(v) => {
-            let s = v.to_string_lossy().trim().to_lowercase();
-            !matches!(s.as_str(), "" | "0" | "false" | "no" | "off")
         }
     }
 }

@@ -6,7 +6,6 @@ use std::sync::Mutex;
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
-use crate::trace::trace_enabled;
 
 /// A [`Helper`] that asks a list of helpers in order.
 ///
@@ -79,7 +78,7 @@ impl Helper for HelperChain {
                 Ok(None) => continue,
                 Err(e) => {
                     self.failed.lock().unwrap().insert(i);
-                    if trace_enabled() {
+                    if crate::trace::enabled() {
                         let mut err = std::io::stderr().lock();
                         let _ = writeln!(err, "credential fill error: {e}");
                     }

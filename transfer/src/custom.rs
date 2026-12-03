@@ -488,17 +488,8 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-/// Whether `GIT_TRACE` is set to something other than empty or `0`.
-fn trace_enabled() -> bool {
-    env_true("GIT_TRACE")
-}
-
-fn env_true(name: &str) -> bool {
-    std::env::var_os(name).is_some_and(|v| !v.is_empty() && v != "0" && v != "false")
-}
-
 fn trace(args: std::fmt::Arguments) {
-    if trace_enabled() {
+    if git_lfs_creds::trace::enabled() {
         eprintln!("{args}");
     }
 }
@@ -506,7 +497,9 @@ fn trace(args: std::fmt::Arguments) {
 /// Trace when `GIT_TRANSFER_TRACE` or `GIT_CURL_VERBOSE` is also set, like
 /// upstream's adapter debugging.
 fn transfer_trace(args: std::fmt::Arguments) {
-    if env_true("GIT_TRANSFER_TRACE") || env_true("GIT_CURL_VERBOSE") {
+    if git_lfs_creds::trace::flag("GIT_TRANSFER_TRACE")
+        || git_lfs_creds::trace::flag("GIT_CURL_VERBOSE")
+    {
         trace(args);
     }
 }

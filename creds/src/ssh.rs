@@ -48,8 +48,6 @@ use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
-use crate::trace::trace_enabled;
-
 /// The operation argument of `git-lfs-authenticate`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SshOperation {
@@ -421,7 +419,7 @@ impl SshAuthClient {
         argv.push(remote_command(path, operation));
         let (prog, argv) = self.program.command_line(argv);
 
-        if trace_enabled() {
+        if crate::trace::enabled() {
             let _ = writeln!(std::io::stderr().lock(), "{}", exec_trace(&prog, &argv));
         }
 
@@ -554,7 +552,7 @@ fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
 }
 
 fn trace(args: std::fmt::Arguments) {
-    if !trace_enabled() {
+    if !crate::trace::enabled() {
         return;
     }
     let mut e = std::io::stderr().lock();

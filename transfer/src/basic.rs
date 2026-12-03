@@ -111,7 +111,7 @@ pub(crate) async fn download(
     }
     if let Some(range) = &range_header {
         req = req.header(RANGE, range);
-        if trace_enabled() {
+        if git_lfs_creds::trace::enabled() {
             eprintln!(
                 "xfer: Attempting to resume download of {oid:?} from byte {}",
                 resume_offset.unwrap()
@@ -147,7 +147,7 @@ pub(crate) async fn download(
         .map(|v| v.trim().to_ascii_lowercase());
     let gzipped = content_encoding.as_deref() == Some("gzip");
     let zstd = content_encoding.as_deref() == Some("zstd");
-    if gzipped && trace_enabled() {
+    if gzipped && git_lfs_creds::trace::enabled() {
         eprintln!("http: decompressed gzipped response");
     }
     dump_verbose_response(&resp, gzipped);
@@ -157,7 +157,7 @@ pub(crate) async fn download(
     if let Some(offset) = resume_offset
         && resp.status().as_u16() == 416
     {
-        if trace_enabled() {
+        if git_lfs_creds::trace::enabled() {
             eprintln!(
                 "xfer: server rejected resume download request for {oid:?} from byte {offset}; re-downloading from start"
             );
@@ -187,7 +187,7 @@ pub(crate) async fn download(
         && resp.status().as_u16() == 206
         && content_range_start(&resp) != Some(offset)
     {
-        if trace_enabled() {
+        if git_lfs_creds::trace::enabled() {
             eprintln!(
                 "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
             );
@@ -211,7 +211,7 @@ pub(crate) async fn download(
     let server_resumed = matches!((resume_offset, resp.status().as_u16()), (Some(_), 206),);
     if let Some(offset) = resume_offset
         && server_resumed
-        && trace_enabled()
+        && git_lfs_creds::trace::enabled()
     {
         eprintln!("xfer: server accepted resume download request: {oid:?} from byte {offset}");
     }
@@ -238,7 +238,7 @@ pub(crate) async fn download(
 
     let async_reader = StreamReader::new(body_stream);
     let bridge = SyncIoBridge::new(async_reader);
-    if zstd && trace_enabled() {
+    if zstd && git_lfs_creds::trace::enabled() {
         eprintln!("http: decompressing zstd-encoded response");
     }
 
@@ -253,7 +253,7 @@ pub(crate) async fn download(
         } else if zstd {
             let reused = zstd_slot.as_ref().and_then(|s| s.lock().unwrap().take());
             let frame = reused.unwrap_or_else(|| {
-                if trace_enabled() {
+                if git_lfs_creds::trace::enabled() {
                     eprintln!("http: initialized zstd decoder");
                 }
                 FrameDecoder::new()
@@ -307,7 +307,7 @@ pub(crate) type ZstdSlot = Arc<std::sync::Mutex<Option<FrameDecoder>>>;
 /// Trace the closing of each slot's decoder, at the end of a batch.
 pub(crate) fn close_zstd_slots(slots: &[ZstdSlot]) {
     for slot in slots {
-        if slot.lock().unwrap().take().is_some() && trace_enabled() {
+        if slot.lock().unwrap().take().is_some() && git_lfs_creds::trace::enabled() {
             eprintln!("http: closed zstd decoder");
         }
     }
@@ -363,16 +363,6 @@ fn zstd_error(e: impl std::fmt::Display) -> std::io::Error {
     std::io::Error::other(format!("zstd: {e}"))
 }
 
-/// Whether `GIT_TRACE` is set to something other than empty or `0`.
-pub(crate) fn trace_enabled() -> bool {
-    std::env::var_os("GIT_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// Whether `GIT_CURL_VERBOSE` is set to something other than empty or `0`.
-pub(crate) fn verbose_enabled() -> bool {
-    std::env::var_os("GIT_CURL_VERBOSE").is_some_and(|v| !v.is_empty() && v != "0")
-}
-
 /// Log a download request in curl's verbose format.
 ///
 /// Action headers are printed as they are, credentials included.
@@ -382,7 +372,7 @@ fn dump_verbose_request(
     accept_encoding: Option<&str>,
     extra_headers: &std::collections::HashMap<String, String>,
 ) {
-    if !verbose_enabled() {
+    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
         return;
     }
     let mut err = std::io::stderr().lock();
@@ -407,7 +397,7 @@ fn dump_verbose_request(
 /// `Content-Length` are left out, as Go's client drops them when it
 /// decompresses.
 pub(crate) fn dump_verbose_response(resp: &Response, gzipped: bool) {
-    if !verbose_enabled() {
+    if !git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
         return;
     }
     let mut err = std::io::stderr().lock();
@@ -599,7 +589,7 @@ pub(crate) async fn upload(
         }
 
         // Log only the first request, not the redirected ones.
-        if !verbose_logged && verbose_enabled() {
+        if !verbose_logged && git_lfs_creds::trace::flag("GIT_CURL_VERBOSE") {
             let mut err = std::io::stderr().lock();
             let _ = writeln!(err, "> PUT {href}");
             if !chunked {
@@ -685,7 +675,7 @@ fn follow_redirect(resp: &Response, current: &str) -> Option<String> {
     let base = reqwest::Url::parse(current).ok()?;
     let new = base.join(location).ok()?;
     let new = new.to_string();
-    if trace_enabled() {
+    if git_lfs_creds::trace::enabled() {
         let old_no_q = current.split_once('?').map_or(current, |(p, _)| p);
         let new_no_q = new.split_once('?').map_or(new.as_str(), |(p, _)| p);
         let mut err = std::io::stderr().lock();
@@ -760,7 +750,7 @@ pub(crate) async fn verify(
     // Zero attempts would verify nothing, so it means one.
     let max_attempts = max_attempts.max(1);
     for attempt in 1..=max_attempts {
-        if trace_enabled() {
+        if git_lfs_creds::trace::enabled() {
             eprintln!("tq: verify {short} attempt #{attempt} (max: {max_attempts})");
         }
         let sent = loop {
@@ -776,14 +766,14 @@ pub(crate) async fn verify(
             Ok(resp) => match check_status(&resp, &action.href) {
                 Ok(()) => return Ok(()),
                 Err(e) => {
-                    if trace_enabled() {
+                    if git_lfs_creds::trace::enabled() {
                         eprintln!("tq: verify err: {e}");
                     }
                     last_err = Some(e);
                 }
             },
             Err(err) => {
-                if trace_enabled() {
+                if git_lfs_creds::trace::enabled() {
                     eprintln!("tq: verify err: {err}");
                 }
                 last_err = Some(err);
