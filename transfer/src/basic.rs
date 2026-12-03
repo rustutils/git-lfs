@@ -267,7 +267,7 @@ pub(crate) async fn download(
         Ok(total)
     })
     .await
-    .map_err(|join_err| std::io::Error::other(join_err.to_string()))??;
+    .map_err(|join_err| TransferError::Task(join_err.to_string()))??;
 
     Ok(total)
 }
@@ -482,7 +482,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| TransferError::Io(std::io::Error::other("missing upload action")))?;
+        .ok_or_else(|| TransferError::InvalidResponse("missing upload action".into()))?;
 
     let oid_parsed = Oid::from_hex(oid)?;
     let path = store.object_path(oid_parsed);
@@ -679,7 +679,7 @@ pub(crate) fn from_api(err: ApiError) -> TransferError {
     match err {
         ApiError::Transport(e) => TransferError::Http(e),
         ApiError::Redirect(message) => TransferError::Redirect(message),
-        other => TransferError::Io(std::io::Error::other(other.to_string())),
+        other => TransferError::Request(Box::new(other)),
     }
 }
 
@@ -753,8 +753,7 @@ pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), Tra
             }
         }
     }
-    let last = last_err
-        .unwrap_or_else(|| TransferError::Io(std::io::Error::other("verify exhausted retries")));
+    let last = last_err.expect("verify makes at least one attempt");
     Err(TransferError::VerifyExhausted(Box::new(last)))
 }
 

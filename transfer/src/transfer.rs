@@ -148,9 +148,7 @@ impl Transfer {
             Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(op).await {
                 Transport::Pool(pool) => ssh::batch(pool, &req).await,
                 Transport::Http(http) => self.batch_with_retry(&http.api, &req).await,
-                Transport::NoFallback(e) => {
-                    Err(TransferError::Io(std::io::Error::other(e.to_string())))
-                }
+                Transport::NoFallback(e) => Err(TransferError::Ssh(e)),
             },
         }
     }
@@ -356,7 +354,7 @@ impl Transfer {
                 }
                 Transport::Http(http) => self.batch_with_retry(&http.api, &req).await?,
                 Transport::NoFallback(e) => {
-                    return Err(TransferError::Io(std::io::Error::other(e.to_string())));
+                    return Err(TransferError::Ssh(e));
                 }
             },
         };
@@ -511,8 +509,7 @@ impl Transfer {
         }
 
         while let Some(joined) = join.join_next().await {
-            let (oid, result) =
-                joined.map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+            let (oid, result) = joined.map_err(|e| TransferError::Task(e.to_string()))?;
             let size = req_sizes.get(&oid).copied().unwrap_or(0);
             results.push((ObjectSpec { oid, size }, result));
         }
@@ -679,9 +676,7 @@ async fn process_object(
                         )
                         .await
                     }
-                    Transport::NoFallback(e) => {
-                        Err(TransferError::Io(std::io::Error::other(e.to_string())))
-                    }
+                    Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
                 }
             }
             .await
@@ -709,9 +704,7 @@ async fn process_object(
                         )
                         .await
                     }
-                    Transport::NoFallback(e) => {
-                        Err(TransferError::Io(std::io::Error::other(e.to_string())))
-                    }
+                    Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
                 }
             }
             .await

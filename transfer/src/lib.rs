@@ -58,7 +58,7 @@ mod tus;
 pub use action_auth::ActionAuth;
 pub use config::{HeaderSource, TransferConfig, UrlRewriter, UrlSetting};
 pub use custom::CustomAdapter;
-pub use error::{Report, TransferError};
+pub use error::{Report, SshCommand, TransferError};
 pub use event::Event;
 pub use http_clients::HttpClients;
 pub use transfer::Transfer;

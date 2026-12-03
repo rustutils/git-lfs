@@ -46,9 +46,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     } = *job;
     let extra_headers = job.config.extra_headers.as_ref();
     let action = actions.upload.as_ref().ok_or_else(|| {
-        TransferError::Io(std::io::Error::other(format!(
-            "No upload action for object: {oid}"
-        )))
+        TransferError::InvalidResponse(format!("No upload action for object: {oid}"))
     })?;
     let href = &action.href;
     let http = &clients.for_url(href)?;
@@ -79,14 +77,14 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
         .ok_or_else(|| {
-            TransferError::Io(std::io::Error::other(format!(
+            TransferError::InvalidResponse(format!(
                 "missing Upload-Offset header from tus.io HEAD response at {href:?}, contact server admin"
-            )))
+            ))
         })?;
     let offset: u64 = header.trim().parse().map_err(|_| {
-        TransferError::Io(std::io::Error::other(format!(
+        TransferError::InvalidResponse(format!(
             "invalid Upload-Offset value {header:?} in response from tus.io HEAD at {href:?}, contact server admin"
-        )))
+        ))
     })?;
     if offset >= size {
         trace(format_args!(

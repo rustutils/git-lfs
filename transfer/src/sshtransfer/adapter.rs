@@ -12,7 +12,7 @@ use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::error::TransferError;
+use crate::error::{SshCommand, TransferError};
 use crate::event::Event;
 use crate::sshtransfer::connection::ProtoStream;
 use crate::sshtransfer::pool::Pool;
@@ -43,9 +43,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
     let operation = req.operation;
 
     let resp = tokio::task::spawn_blocking(move || -> Result<BatchResponse, TransferError> {
-        let mut guard = pool
-            .acquire()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+        let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
@@ -55,15 +53,17 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
         let (status, resp_args, oid_lines) = conn
             .stream()
             .read_status_with_lines()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+            .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&status) {
             let detail = oid_lines.first().cloned().unwrap_or_default();
             // The whole reply was read, so the connection can go on, as
             // in upstream. Ending it could end the one the others share.
             guard.release();
-            return Err(TransferError::Io(std::io::Error::other(format!(
-                "SSH batch returned status {status}: {detail}"
-            ))));
+            return Err(TransferError::SshStatus {
+                command: SshCommand::Batch,
+                status,
+                message: format!("SSH batch returned status {status}: {detail}"),
+            });
         }
         let mut server_hash: Option<String> = None;
         for arg in &resp_args {
@@ -86,7 +86,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
         })
     })
     .await
-    .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))??;
+    .map_err(|e| TransferError::Task(e.to_string()))??;
 
     Ok(resp)
 }
@@ -107,24 +107,16 @@ fn parse_oid_lines(
     for line in lines {
         let mut parts = line.splitn(4, ' ');
         let oid = parts.next().ok_or_else(|| {
-            TransferError::Io(std::io::Error::other(format!(
-                "malformed batch line: {line:?}"
-            )))
+            TransferError::InvalidResponse(format!("malformed batch line: {line:?}"))
         })?;
         let size_str = parts.next().ok_or_else(|| {
-            TransferError::Io(std::io::Error::other(format!(
-                "malformed batch line: {line:?}"
-            )))
+            TransferError::InvalidResponse(format!("malformed batch line: {line:?}"))
         })?;
         let size: u64 = size_str.parse().map_err(|_| {
-            TransferError::Io(std::io::Error::other(format!(
-                "invalid size in batch line: {line:?}"
-            )))
+            TransferError::InvalidResponse(format!("invalid size in batch line: {line:?}"))
         })?;
         let action = parts.next().ok_or_else(|| {
-            TransferError::Io(std::io::Error::other(format!(
-                "missing action in batch line: {line:?}"
-            )))
+            TransferError::InvalidResponse(format!("missing action in batch line: {line:?}"))
         })?;
         let rest = parts.next().unwrap_or("");
 
@@ -197,9 +189,7 @@ pub async fn download(
     let args = ssh_args(size, action);
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), TransferError> {
-        let mut guard = pool
-            .acquire()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+        let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let cmd = format!("get-object {oid_owned}");
@@ -209,7 +199,7 @@ pub async fn download(
         let (status, resp_args) = conn
             .stream()
             .read_status_until_delim()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+            .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&status) {
             // After an error status, the data is a text message.
             let lines = conn.stream().read_text_lines_until_flush();
@@ -224,9 +214,11 @@ pub async fn download(
                     String::new()
                 }
             };
-            return Err(TransferError::Io(std::io::Error::other(format!(
-                "get-object {oid_owned} returned status {status}: {detail}"
-            ))));
+            return Err(TransferError::SshStatus {
+                command: SshCommand::GetObject,
+                status,
+                message: format!("get-object {oid_owned} returned status {status}: {detail}"),
+            });
         }
 
         let advertised_size = resp_args
@@ -242,7 +234,7 @@ pub async fn download(
         received
     })
     .await
-    .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+    .map_err(|e| TransferError::Task(e.to_string()))?;
 
     match (result, events) {
         (Ok(()), Some(s)) => {
@@ -273,11 +265,11 @@ fn receive_object<R: Read, W: Write>(
     let mut file = tempfile::NamedTempFile::new_in(store.incomplete_dir())?;
     let written = stream
         .copy_data_until_flush(file.as_file_mut())
-        .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+        .map_err(TransferError::Ssh)?;
     if written != advertised_size {
-        return Err(TransferError::Io(std::io::Error::other(format!(
+        return Err(TransferError::InvalidResponse(format!(
             "get-object {oid}: expected {advertised_size} bytes, got {written}",
-        ))));
+        )));
     }
     file.as_file_mut().seek(SeekFrom::Start(0))?;
     match store.insert_verified(expected_oid, file.as_file_mut()) {
@@ -311,7 +303,7 @@ pub async fn upload(
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| TransferError::Io(std::io::Error::other("missing upload action")))?;
+        .ok_or_else(|| TransferError::InvalidResponse("missing upload action".into()))?;
     // Like upstream, always send `verify-object`, even without a verify
     // action. Upstream always uses the upload action's `id` and `token`.
     let verify_action_owned = actions
@@ -327,9 +319,7 @@ pub async fn upload(
     let object_path = store.object_path(oid_parsed);
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), TransferError> {
-        let mut guard = pool
-            .acquire()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+        let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
 
         let mut file = std::fs::File::open(&object_path).map_err(TransferError::Io)?;
@@ -341,13 +331,15 @@ pub async fn upload(
         let (status, _args, lines) = conn
             .stream()
             .read_status_with_lines()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+            .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&status) {
             let detail = lines.first().cloned().unwrap_or_default();
             guard.release();
-            return Err(TransferError::Io(std::io::Error::other(format!(
-                "put-object {oid_owned} returned status {status}: {detail}"
-            ))));
+            return Err(TransferError::SshStatus {
+                command: SshCommand::PutObject,
+                status,
+                message: format!("put-object {oid_owned} returned status {status}: {detail}"),
+            });
         }
 
         let verify_arg_refs: Vec<&str> = verify_args.iter().map(String::as_str).collect();
@@ -358,19 +350,21 @@ pub async fn upload(
         let (vstatus, _vargs, vlines) = conn
             .stream()
             .read_status_with_lines()
-            .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+            .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&vstatus) {
             let detail = vlines.first().cloned().unwrap_or_default();
             guard.release();
-            return Err(TransferError::Io(std::io::Error::other(format!(
-                "verify-object {oid_owned} returned status {vstatus}: {detail}"
-            ))));
+            return Err(TransferError::SshStatus {
+                command: SshCommand::VerifyObject,
+                status: vstatus,
+                message: format!("verify-object {oid_owned} returned status {vstatus}: {detail}"),
+            });
         }
         guard.release();
         Ok(())
     })
     .await
-    .map_err(|e| TransferError::Io(std::io::Error::other(e.to_string())))?;
+    .map_err(|e| TransferError::Task(e.to_string()))?;
 
     match (result, events) {
         (Ok(()), Some(s)) => {

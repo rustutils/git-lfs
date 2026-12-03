@@ -264,6 +264,41 @@ fn batch_transfers_with_ssh_endpoint_keep_the_connection_after_a_failure() {
     assert_eq!(run.count("spawning pure SSH connection"), 1, "{run}");
 }
 
+/// Not from the shell suite. Pure SSH uploads are retried as in upstream:
+/// a `put-object` answered with 403 or 429, and not one answered with
+/// another error status, nor a failed `verify-object`.
+#[test]
+fn batch_transfers_with_ssh_endpoint_retry_as_upstream() {
+    for (command, status, retried) in [
+        ("put-object", 400, false),
+        ("put-object", 429, true),
+        ("verify-object", 500, false),
+    ] {
+        let t = Test::new();
+        t.pure_ssh();
+        let name = format!("batch-ssh-retry-{command}-{status}");
+        let repo = commit_files(&t, &name, &["test.dat"]);
+        repo.git(["config", "lfs.url", &t.ssh_remote(&name)]).ok();
+        repo.git(["config", "lfs.transfer.maxRetries", "2"]).ok();
+
+        let run = repo
+            .lfs_command()
+            .args(["push", "origin", "main"])
+            .env("GIT_TRACE", "1")
+            .env("LFSTEST_TRANSFER_FAIL", format!("{command} {status}"))
+            .merged()
+            .run();
+        // The server keeps what it was sent, so a retry finds the object
+        // there and succeeds.
+        let run = if retried { run.ok() } else { run.fails() };
+        assert_eq!(
+            run.count("tq: retrying object") > 0,
+            retried,
+            "{command} {status}\n{run}"
+        );
+    }
+}
+
 #[test]
 fn batch_transfers_with_ssh_endpoint_and_multiple_branches_git_lfs_transfer() {
     let t = Test::new();

@@ -142,7 +142,7 @@ impl Workers {
             inserted
         })
         .await
-        .map_err(|e| TransferError::Io(std::io::Error::other(e)))?;
+        .map_err(|e| TransferError::Task(e.to_string()))?;
         result.map_err(|e| custom_error(format!("downloaded file failed checks: {e}")))
     }
 
@@ -298,7 +298,7 @@ impl Worker {
     }
 
     async fn send(&mut self, message: &impl Serialize) -> Result<(), TransferError> {
-        let mut line = serde_json::to_string(message).map_err(std::io::Error::other)?;
+        let mut line = serde_json::to_string(message).map_err(|e| custom_error(e.to_string()))?;
         transfer_trace(format_args!(
             "xfer: Custom adapter worker {} sending message: {line}",
             self.id
@@ -323,7 +323,7 @@ impl Worker {
             self.id,
             line.trim()
         ));
-        serde_json::from_str(&line).map_err(|e| TransferError::Io(std::io::Error::other(e)))
+        serde_json::from_str(&line).map_err(|e| custom_error(e.to_string()))
     }
 
     async fn exchange(&mut self, message: &impl Serialize) -> Result<Response, TransferError> {

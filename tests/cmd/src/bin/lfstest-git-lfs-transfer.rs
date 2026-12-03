@@ -24,6 +24,10 @@
 //! It shares no protocol code with the client it tests, so the two can't
 //! agree on a mistake by construction. It doesn't apply
 //! `core.sharedRepository`.
+//!
+//! With `LFSTEST_TRANSFER_FAIL` set to a command and a status, such as
+//! `put-object 400`, it carries out that command as usual and then answers
+//! it with the status.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -230,6 +234,8 @@ struct Server<R: Read, W: Write> {
     /// The repository's `lfs` directory.
     lfs: PathBuf,
     upload: bool,
+    /// The command to fail, and the status to fail it with.
+    fail: Option<(String, u32)>,
 }
 
 impl<R: Read, W: Write> Server<R, W> {
@@ -614,7 +620,7 @@ impl<R: Read, W: Write> Server<R, W> {
             let mut words = command.splitn(2, |&b| b == b' ');
             let (name, arg) = (words.next().unwrap_or_default(), words.next());
             let not_allowed = || Err(Failure(403, "not allowed".into()));
-            let reply = match (name, arg, self.upload) {
+            let mut reply = match (name, arg, self.upload) {
                 (b"version", version, _) => self.version(version),
                 (b"batch", None, _) => self.batch(),
                 (b"put-object", Some(oid), true) => self.put_object(oid),
@@ -627,6 +633,11 @@ impl<R: Read, W: Write> Server<R, W> {
                 (b"quit", None, _) => return self.send(Ok(Reply::status(200))),
                 _ => Err(Failure(400, "unknown command".into())),
             };
+            if let Some((failing, status)) = &self.fail
+                && failing.as_bytes() == name
+            {
+                reply = Err(Failure(*status, "injected failure".into()));
+            }
             self.send(reply)?;
         }
     }
@@ -639,6 +650,13 @@ fn git_dir(path: &Path) -> Option<PathBuf> {
     [path.join(".git"), path.to_owned()]
         .into_iter()
         .find(|dir| is_git_dir(dir))
+}
+
+/// The command and status in `LFSTEST_TRANSFER_FAIL`, if it's set.
+fn injected_failure() -> Option<(String, u32)> {
+    let value = std::env::var("LFSTEST_TRANSFER_FAIL").ok()?;
+    let (command, status) = value.split_once(' ')?;
+    Some((command.to_owned(), status.parse().ok()?))
 }
 
 fn main() -> ExitCode {
@@ -665,6 +683,7 @@ fn main() -> ExitCode {
         output: BufWriter::new(io::stdout().lock()),
         lfs: lfs.clone(),
         upload,
+        fail: injected_failure(),
     };
     let dirs = ["objects", "incomplete", "tmp", "locks"];
     let result = dirs

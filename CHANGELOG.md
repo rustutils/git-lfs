@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Pure SSH transfers retry failures as upstream does: a failed `get-object`,
+  and a `put-object` answered with 403 or 429. Other errors, such as a failed
+  `verify-object`, a reply that can't be parsed, or a broken SSH protocol
+  exchange, fail the object at once. Before, they were retried up to
+  `lfs.transfer.maxRetries` times.
 - A Git config that Git can't read, such as one with a syntax error, is
   reported as ``Error reading `git config`: ...``, like upstream. Before, it
   read as empty without a word. A command that then can't ask Git for the

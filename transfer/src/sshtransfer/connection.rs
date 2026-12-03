@@ -76,6 +76,21 @@ pub enum ConnectionError {
     },
 }
 
+/// An I/O error is copied with its kind and message.
+impl Clone for ConnectionError {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Io(e) => Self::Io(io::Error::new(e.kind(), e.to_string())),
+            Self::Protocol(m) => Self::Protocol(m.clone()),
+            Self::Failed(m) => Self::Failed(m.clone()),
+            Self::Connect { cause, stderr } => Self::Connect {
+                cause: cause.clone(),
+                stderr: stderr.clone(),
+            },
+        }
+    }
+}
+
 /// How to spawn one [`Connection`].
 #[derive(Debug, Clone)]
 pub struct Config {

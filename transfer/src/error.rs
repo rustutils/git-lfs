@@ -4,12 +4,15 @@ use git_lfs_api::{ApiError, ObjectError};
 use git_lfs_pointer::{Oid, OidParseError};
 use git_lfs_store::StoreError;
 
+use crate::sshtransfer::connection::ConnectionError;
+
 /// Why a per-object transfer failed.
 ///
 /// Errors for which [`is_retryable`](Self::is_retryable) is true are retried
 /// up to [`TransferConfig::max_attempts`](crate::TransferConfig::max_attempts)
 /// times. Others fail the object at once.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TransferError {
     /// The batch response carried an error for this object.
     #[error("server error for object: {} ({})", .0.message, .0.code)]
@@ -40,10 +43,39 @@ pub enum TransferError {
     #[error("http error: {}", git_lfs_api::with_causes(.0))]
     Http(#[from] reqwest::Error),
 
-    /// Local I/O failure, or another failure carried as a message, such as
-    /// an SSH transport error.
+    /// Local I/O failure, or a pipe to a subprocess that broke.
     #[error("local io error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// The pure SSH connection couldn't be set up, or broke.
+    #[error("{0}")]
+    Ssh(#[from] ConnectionError),
+
+    /// A pure SSH command was answered with an error status.
+    ///
+    /// Retried as in upstream: a `get-object` always, and a `put-object`
+    /// answered with 403 or 429.
+    #[error("{message}")]
+    SshStatus {
+        command: SshCommand,
+        status: u16,
+        /// What to show, with the server's message.
+        message: String,
+    },
+
+    /// The server's reply was missing something or couldn't be parsed,
+    /// such as an upload without an upload action.
+    #[error("{0}")]
+    InvalidResponse(String),
+
+    /// A request to an action URL failed in a way other than its status
+    /// or its transport.
+    #[error("{0}")]
+    Request(Box<ApiError>),
+
+    /// A task doing part of the transfer panicked or was cancelled.
+    #[error("transfer task failed: {0}")]
+    Task(String),
 
     /// The local store failed.
     #[error("store error: {0}")]
@@ -202,6 +234,16 @@ impl TransferError {
                 matches!(status, 408 | 429 | 500..=599)
             }
             TransferError::Io(e) => !is_permanent(e.kind()),
+            TransferError::Ssh(ConnectionError::Io(e)) => !is_permanent(e.kind()),
+            TransferError::Ssh(_) => false,
+            TransferError::SshStatus {
+                command, status, ..
+            } => match command {
+                SshCommand::GetObject => true,
+                SshCommand::PutObject => matches!(status, 403 | 429),
+                SshCommand::Batch | SshCommand::VerifyObject => false,
+            },
+            TransferError::Request(e) => e.is_retryable(),
             TransferError::ActionExpired { .. } => true,
             TransferError::ServerObject(_)
             | TransferError::NoDownloadAction
@@ -217,6 +259,8 @@ impl TransferError {
             | TransferError::Custom(_)
             | TransferError::UnsupportedEncoding(_)
             | TransferError::HttpClient(_)
+            | TransferError::InvalidResponse(_)
+            | TransferError::Task(_)
             | TransferError::BatchRequest(_) => false,
             TransferError::BatchResponse(e) => e.is_retryable(),
         }
@@ -233,6 +277,16 @@ impl TransferError {
             _ => None,
         }
     }
+}
+
+/// A command of the pure SSH protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SshCommand {
+    Batch,
+    GetObject,
+    PutObject,
+    VerifyObject,
 }
 
 /// Whether an I/O error of this kind would happen again on a retry.
@@ -277,6 +331,34 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_statuses_are_retried_as_upstream() {
+        let status = |command, status| TransferError::SshStatus {
+            command,
+            status,
+            message: String::new(),
+        };
+        assert!(status(SshCommand::GetObject, 404).is_retryable());
+        assert!(status(SshCommand::PutObject, 403).is_retryable());
+        assert!(status(SshCommand::PutObject, 429).is_retryable());
+        assert!(!status(SshCommand::PutObject, 500).is_retryable());
+        assert!(!status(SshCommand::VerifyObject, 500).is_retryable());
+        assert!(!status(SshCommand::Batch, 500).is_retryable());
+    }
+
+    #[test]
+    fn errors_that_would_happen_again_are_not_retried() {
+        for err in [
+            TransferError::Ssh(ConnectionError::Protocol("bad packet".into())),
+            TransferError::InvalidResponse("missing upload action".into()),
+            TransferError::Task("panicked".into()),
+        ] {
+            assert!(!err.is_retryable(), "{err:?}");
+        }
+        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(TransferError::Ssh(ConnectionError::Io(reset)).is_retryable());
+    }
 
     #[test]
     fn io_errors_are_retried_unless_permanent() {
