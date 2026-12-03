@@ -15,8 +15,8 @@ shipped is in `CHANGELOG.md`, and per-suite test results are in
 - An audit of our own code's style and design.
 - A comparison against upstream, to find differences the tests don't catch.
 
-Open question: should the library crates keep sharing the binary's version
-number, and how stable does their API need to be? Decide before 1.0.
+The library crates keep sharing the binary's version number. Their public
+APIs get a pass before 1.0, so they can stay stable after it.
 
 ## Upstream
 
