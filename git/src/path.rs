@@ -54,7 +54,7 @@ pub fn git_common_dir(cwd: &Path) -> Result<PathBuf, Error> {
 ///
 /// This only looks at the path, not the file system, like Go's
 /// `filepath.Clean`.
-fn clean_curdir(p: &Path) -> PathBuf {
+pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out: Vec<Component> = Vec::new();
     for c in p.components() {

@@ -32,6 +32,7 @@ pub mod http_options;
 pub mod path;
 pub mod pktline;
 pub mod refs;
+pub mod repo;
 pub mod rev_list;
 pub mod scanner;
 mod wildmatch;
@@ -42,6 +43,7 @@ pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
 pub use path::{
     expand_tilde, git_common_dir, git_dir, lfs_alternate_dirs, lfs_dir, work_tree_root,
 };
+pub use repo::Repo;
 
 /// An error from running `git`.
 #[derive(Debug, thiserror::Error)]

@@ -220,6 +220,14 @@ impl Config {
     /// only `HEAD`. One that can't be parsed is left out, with
     /// [`lfsconfig_error`](Self::lfsconfig_error) set.
     pub fn load(cwd: &Path) -> Result<Self, Error> {
+        let root = repo_root(cwd);
+        Self::load_in(cwd, root.as_deref(), is_bare(cwd))
+    }
+
+    /// [`load`](Self::load) for a caller that already knows the root of
+    /// the working tree, if there is one, and whether the repository is
+    /// bare.
+    pub(crate) fn load_in(cwd: &Path, work_tree: Option<&Path>, bare: bool) -> Result<Self, Error> {
         let out = Command::new("git")
             .arg("-C")
             .arg(cwd)
@@ -230,8 +238,8 @@ impl Config {
         } else {
             ConfigList::new()
         };
-        let root = repo_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
-        let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, &root) {
+        let root = work_tree.unwrap_or(cwd);
+        let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, root, bare) {
             Ok(entries) => (entries.unwrap_or_default(), None),
             Err(e) => (ConfigList::new(), Some(e.to_string())),
         };
@@ -396,8 +404,7 @@ fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
 /// index, then `HEAD`, or only `HEAD` in a bare repository. The first one
 /// found wins. t-config 2 covers the index case, staging the file with
 /// `git read-tree` without writing it to the working tree.
-fn read_lfsconfig(cwd: &Path, root: &Path) -> Result<Option<ConfigList>, Error> {
-    let bare = is_bare(cwd);
+fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigList>, Error> {
     if !bare && root.join(".lfsconfig").is_file() {
         return read_lfsconfig_file(root).map(Some);
     }
