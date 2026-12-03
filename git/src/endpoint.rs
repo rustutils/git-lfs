@@ -32,6 +32,8 @@
 
 use std::path::Path;
 
+use percent_encoding::percent_decode_str;
+
 use crate::Repo;
 use crate::{Config, Error};
 
@@ -86,11 +88,7 @@ pub struct EndpointInfo {
 /// Whether an endpoint is for downloading or uploading.
 ///
 /// Uploads can have their own URLs, such as `lfs.pushurl`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Operation {
-    Download,
-    Upload,
-}
+pub use git_lfs_creds::Operation;
 
 /// Resolve the LFS endpoint URL for `remote` in the repository at `cwd`.
 ///
@@ -461,7 +459,10 @@ pub fn parse_ssh_url(rawurl: &str) -> Option<SshInfo> {
         // As a URL, the path is percent-decoded, as in upstream.
         return Some(SshInfo {
             user_and_host: host.user_and_host,
-            path: format!("/{}", percent_decode(path.trim_start_matches('/'))),
+            path: format!(
+                "/{}",
+                percent_decode_str(path.trim_start_matches('/')).decode_utf8_lossy()
+            ),
             port: host.port,
         });
     }
@@ -568,32 +569,6 @@ fn is_port(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok()
 }
 
-/// Decode `%XX` escapes in `s`. Invalid escapes are kept as they are.
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            // `from_str_radix` alone would take a sign, as in `%+5`.
-            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
-            .and_then(|h| std::str::from_utf8(h).ok())
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                i += 3;
-            }
-            (b, _) => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// Split a bare SSH URL `[user@]host:path` at the colon that starts the
 /// path: the first one, or the first after square brackets, as in
 /// `[::1]:path` and `user@[host:22]:path`.
@@ -684,11 +659,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn percent_decode_takes_only_hex_digits() {
-        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
-        // Not an escape: a sign isn't a hex digit.
-        assert_eq!(percent_decode("a%+5b"), "a%+5b");
-        assert_eq!(percent_decode("100%"), "100%");
+    fn ssh_url_path_decodes_only_hex_escapes() {
+        let info = parse_ssh_url("ssh://host/a%20b%2Fc%+5d%").unwrap();
+        // Not escapes: a sign isn't a hex digit, and `%` ends the input.
+        assert_eq!(info.path, "/a b/c%+5d%");
     }
 
     #[test]

@@ -14,7 +14,9 @@ categories             = ["development-tools", "parser-implementations"]
 
 [dependencies]
 log = { workspace = true }
+git-lfs-creds   = { workspace = true }
 git-lfs-pointer = { workspace = true }
+percent-encoding = { workspace = true }
 thiserror       = { workspace = true }
 gix-attributes  = { workspace = true }
 gix-glob        = { workspace = true }

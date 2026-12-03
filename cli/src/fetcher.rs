@@ -24,7 +24,7 @@ use git_lfs_creds::{
     SshAuthClient, SshAuthError, SshProgram, SshVariant,
 };
 use git_lfs_filter::FetchError;
-use git_lfs_git::endpoint::{Operation as EndpointOperation, SshInfo};
+use git_lfs_git::endpoint::SshInfo;
 use git_lfs_git::{Config, ConfigScope};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
@@ -68,18 +68,18 @@ impl LfsFetcher {
     /// Only fails if the runtime can't be built. An endpoint error is
     /// returned later, by the first method that needs the endpoint.
     pub fn from_repo(repo: &git_lfs_git::Repo, store: &Store) -> std::io::Result<Self> {
-        Self::from_repo_with_remote(repo, store, None, EndpointOperation::Download)
+        Self::from_repo_with_remote(repo, store, None, Operation::Download)
     }
 
     /// Build a fetcher for the `operation` endpoint of `remote`.
     ///
     /// push and pre-push pass the remote being pushed to and
-    /// [`Upload`](EndpointOperation::Upload), so its push endpoint is used.
+    /// [`Upload`](Operation::Upload), so its push endpoint is used.
     pub fn from_repo_with_remote(
         repo: &git_lfs_git::Repo,
         store: &Store,
         remote: Option<&str>,
-        operation: EndpointOperation,
+        operation: Operation,
     ) -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -170,8 +170,8 @@ impl LfsFetcher {
         };
         // An upload names the ref a push updates, as a lock does.
         let refspec = match operation {
-            EndpointOperation::Upload => git_lfs_git::refs::push_refspec(repo, remote),
-            EndpointOperation::Download => git_lfs_git::refs::current_refspec(repo),
+            Operation::Upload => git_lfs_git::refs::push_refspec(repo, remote),
+            Operation::Download => git_lfs_git::refs::current_refspec(repo),
         }
         .map_err(std::io::Error::other)?
         .map(Ref::new);
@@ -445,17 +445,16 @@ pub fn build_api_client(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
 ) -> Result<ApiClient, String> {
-    let endpoint =
-        git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, EndpointOperation::Upload)
-            .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
+    let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Upload)
+        .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
     let http = crate::http_client::build(repo.config(), &endpoint.url);
-    build_api_client_with(repo, remote, EndpointOperation::Upload, http)
+    build_api_client_with(repo, remote, Operation::Upload, http)
 }
 
 fn build_api_client_with(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
-    operation: EndpointOperation,
+    operation: Operation,
     http: Result<reqwest::Client, String>,
 ) -> Result<ApiClient, String> {
     let info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation)
@@ -484,10 +483,8 @@ fn build_api_client_with(
         let default = default_remote(repo);
         let remote_name = remote.unwrap_or(&default);
         let pushurl = match operation {
-            EndpointOperation::Upload => {
-                repo.config().get(&format!("remote.{remote_name}.pushurl"))
-            }
-            EndpointOperation::Download => None,
+            Operation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
+            Operation::Download => None,
         };
         let mut git_url = pushurl
             .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
@@ -570,14 +567,14 @@ fn storage_auth(
     repo: &git_lfs_git::Repo,
     endpoint_url: &str,
     remote: Option<&str>,
-    operation: EndpointOperation,
+    operation: Operation,
 ) -> Option<Arc<dyn git_lfs_transfer::ActionAuth>> {
     let endpoint = url::Url::parse(&http_compatible_endpoint(endpoint_url).ok()?).ok()?;
     let default = default_remote(repo);
     let remote_name = remote.unwrap_or(&default);
     let remote_url = match operation {
-        EndpointOperation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
-        EndpointOperation::Download => None,
+        Operation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
+        Operation::Download => None,
     }
     .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
     .and_then(|u| url::Url::parse(u).ok());
@@ -873,7 +870,7 @@ const STANDALONE_FILE: &str = "lfs-standalone-file";
 fn standalone_agent(
     config: &Config,
     endpoint_url: Option<&str>,
-    operation: EndpointOperation,
+    operation: Operation,
     customs: &[CustomAdapter],
 ) -> Option<CustomAdapter> {
     let name = match endpoint_url {
@@ -883,7 +880,7 @@ fn standalone_agent(
         None => config.get("lfs.standalonetransferagent"),
     }
     .filter(|n| !n.is_empty())?;
-    let upload = operation == EndpointOperation::Upload;
+    let upload = operation == Operation::Upload;
     let builtin = (name == STANDALONE_FILE).then(standalone_file_adapter);
     let agent = customs
         .iter()

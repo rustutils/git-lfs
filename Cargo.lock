@@ -721,6 +721,7 @@ name = "git-lfs-creds"
 version = "0.14.0"
 dependencies = [
  "log",
+ "percent-encoding",
  "serde",
  "serde_json",
  "tempfile",
@@ -745,10 +746,12 @@ name = "git-lfs-git"
 version = "0.14.0"
 dependencies = [
  "bstr",
+ "git-lfs-creds",
  "git-lfs-pointer",
  "gix-attributes",
  "gix-glob",
  "log",
+ "percent-encoding",
  "sha2",
  "tempfile",
  "thiserror",
@@ -1290,6 +1293,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "md-5",
+ "percent-encoding",
  "rcgen",
  "reqwest",
  "rsa",
