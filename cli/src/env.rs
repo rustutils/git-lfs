@@ -23,13 +23,7 @@ const FILTER_KEYS: &[&str] = &[
     "filter.lfs.clean",
 ];
 
-#[derive(Debug, thiserror::Error)]
-pub enum EnvError {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-}
-
-pub fn run(repo: &git_lfs_git::Repo) -> Result<(), EnvError> {
+pub fn run(repo: &git_lfs_git::Repo) {
     warn_clashes(repo.config());
     println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
     println!("{}", git_version());
@@ -112,8 +106,6 @@ pub fn run(repo: &git_lfs_git::Repo) -> Result<(), EnvError> {
         let value = repo.config().get(key).unwrap_or_default();
         println!("git config {key} = {value:?}");
     }
-
-    Ok(())
 }
 
 /// Warn about `lfs.*` keys set more than once with different values, in

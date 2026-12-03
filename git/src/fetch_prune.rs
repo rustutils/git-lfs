@@ -68,6 +68,18 @@ impl FetchPruneConfig {
     }
 }
 
+/// The time `days` days before `time`, but not before the Unix epoch.
+///
+/// A negative count is none. A setting with a huge value then means
+/// everything.
+pub fn days_before(time: std::time::SystemTime, days: i64) -> std::time::SystemTime {
+    let epoch = std::time::SystemTime::UNIX_EPOCH;
+    let days = u64::try_from(days).unwrap_or(0);
+    days.checked_mul(86_400)
+        .and_then(|secs| time.checked_sub(std::time::Duration::from_secs(secs)))
+        .map_or(epoch, |before| before.max(epoch))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,5 +145,20 @@ mod tests {
             let cfg = FetchPruneConfig::from_config(&Config::load(tmp.path()).unwrap());
             assert_eq!(cfg.fetch_recent_always, expected, "raw={raw:?}");
         }
+    }
+
+    #[test]
+    fn days_before_handles_any_count() {
+        use std::time::{Duration, SystemTime};
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(10 * 86_400);
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(
+            days_before(time, 3),
+            epoch + Duration::from_secs(7 * 86_400)
+        );
+        assert_eq!(days_before(time, -1), time);
+        // More than fits in 32 bits, which used to wrap around.
+        assert_eq!(days_before(time, i64::from(u32::MAX) + 2), epoch);
+        assert_eq!(days_before(time, i64::MAX), epoch);
     }
 }

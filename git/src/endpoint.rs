@@ -573,6 +573,8 @@ fn percent_decode(s: &str) -> String {
     while i < bytes.len() {
         let hex = bytes
             .get(i + 1..i + 3)
+            // `from_str_radix` alone would take a sign, as in `%+5`.
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
             .and_then(|h| std::str::from_utf8(h).ok())
             .and_then(|h| u8::from_str_radix(h, 16).ok());
         match (bytes[i], hex) {
@@ -677,6 +679,14 @@ fn append_lfs_path(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_decode_takes_only_hex_digits() {
+        assert_eq!(percent_decode("a%20b%2Fc"), "a b/c");
+        // Not an escape: a sign isn't a hex digit.
+        assert_eq!(percent_decode("a%+5b"), "a%+5b");
+        assert_eq!(percent_decode("100%"), "100%");
+    }
 
     #[test]
     fn fetch_head_line_url_follows_upstream_pattern() {

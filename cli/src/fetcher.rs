@@ -829,13 +829,6 @@ fn take_url_basic_auth(url: &mut url::Url) -> Auth {
     }
 }
 
-/// Build the [`TransferConfig`] from git config.
-///
-/// With `lfs.transfer.enablehrefrewrite`, action URLs are rewritten by
-/// `url.<base>.insteadOf`, and uploads first by `pushInsteadOf`. The rules
-/// are loaded once here, not per URL. Also reads `lfs.transfer.batchSize`,
-/// `lfs.concurrenttransfers`, `lfs.transfer.maxverifies`, and
-/// `lfs.<endpoint_url>.contenttype`.
 /// A setting that must be a positive number. As in upstream, any other
 /// value counts as unset, so the default applies.
 fn positive_setting(config: &Config, key: &str) -> Option<u32> {
@@ -994,6 +987,13 @@ fn extra_header_source(config: &Config) -> git_lfs_api::HeaderSource {
     Arc::new(move |url: &str| headers.for_url(url))
 }
 
+/// Build the [`TransferConfig`] from git config.
+///
+/// With `lfs.transfer.enablehrefrewrite`, action URLs are rewritten by
+/// `url.<base>.insteadOf`, and uploads first by `pushInsteadOf`. The rules
+/// are loaded once here, not per URL. Also reads `lfs.transfer.batchSize`,
+/// `lfs.concurrenttransfers`, `lfs.transfer.maxverifies`, and
+/// `lfs.<endpoint_url>.contenttype`.
 fn transfer_config_for(config: &Config, endpoint_url: Option<&str>) -> TransferConfig {
     let mut transfer = TransferConfig {
         extra_headers: Some(extra_header_source(config)),

@@ -2,8 +2,8 @@
 //!
 //! Lists objects with `git rev-list --objects`, keeps the blobs with
 //! `git cat-file --batch-check`, and reads the ones small enough to be
-//! pointers with `git cat-file --batch`. `--fixup` instead looks only at
-//! the tree of the first ref.
+//! pointers with `git cat-file --batch`. `--fixup` instead reads the tree
+//! of every commit in the range, with the attributes that apply there.
 
 use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};

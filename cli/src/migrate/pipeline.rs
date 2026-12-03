@@ -157,8 +157,10 @@ fn spawn_fast_import(cwd: &Path, marks_path: Option<&Path>) -> Result<Child, Mig
     if let Some(p) = marks_path {
         cmd.arg(format!("--export-marks={}", p.display()));
     }
+    // Nothing reads its stdout, so a pipe there could fill up and
+    // block it.
     cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped());
     cmd.spawn().map_err(MigrateError::Io)
 }

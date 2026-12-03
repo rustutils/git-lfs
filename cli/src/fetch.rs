@@ -769,11 +769,10 @@ fn recent_walk(
     use std::time::{Duration, SystemTime};
 
     let now = SystemTime::now();
-    let day = Duration::from_secs(86_400);
 
     let mut recent_refs: Vec<String> = Vec::new();
     if cfg.fetch_recent_refs_days > 0 {
-        let since = now - day * cfg.fetch_recent_refs_days as u32;
+        let since = git_lfs_git::fetch_prune::days_before(now, cfg.fetch_recent_refs_days);
         // Only remote refs of the remote named on the command line, or
         // of the default remote.
         let default = git_lfs_git::endpoint::default_remote(repo)?;
@@ -846,8 +845,9 @@ fn recent_walk(
                     .unwrap_or_else(|| (*r).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");
             }
-            let commits_since = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64)
-                - day * cfg.fetch_recent_commits_days as u32;
+            let tip = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64);
+            let commits_since =
+                git_lfs_git::fetch_prune::days_before(tip, cfg.fetch_recent_commits_days);
             for entry in git_lfs_git::scanner::scan_previous_versions(repo.cwd(), r, commits_since)?
             {
                 if have_oids.insert(entry.oid) {

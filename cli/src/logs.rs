@@ -52,8 +52,8 @@ pub fn last(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
 
 /// Print the log called `name`.
 ///
-/// A missing or unreadable log is a [`LogsError::Read`], which exits 1.
-/// Upstream exits 2.
+/// A missing or unreadable log is a [`LogsError::Read`], which the
+/// command reports with exit code 2, like upstream.
 pub fn show(repo: &git_lfs_git::Repo, name: &str) -> Result<u8, LogsError> {
     let dir = log_dir(repo)?;
     let bytes = fs::read(dir.join(name)).map_err(|_| LogsError::Read(name.to_owned()))?;

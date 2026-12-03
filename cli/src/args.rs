@@ -136,7 +136,7 @@ pub struct CleanArgs {
 /// output.
 #[derive(Args)]
 pub struct SmudgeArgs {
-    /// Working-tree path of the file being smudged (currently unused).
+    /// Working-tree path of the file being smudged.
     pub path: Option<PathBuf>,
     /// Skip automatic downloading of objects on clone or pull.
     ///
@@ -161,7 +161,7 @@ pub struct InstallArgs {
     // TODO(post-1.0): replace the --local/--system/--worktree/--file mutex
     // with a clap ArgGroup (multiple = false). Validation lives in
     // resolve_install_scope (cli/src/main.rs); kept manual because
-    // tests/t-install.sh:329 (and the t-install-worktree / t-uninstall /
+    // tests/t-install.sh (and the t-install-worktree / t-uninstall /
     // t-uninstall-worktree variants) assert upstream's exact wording
     // ("Only one of the --local, --system, --worktree, and --file
     // options can be specified."). Worth taking once we're free to
@@ -728,8 +728,7 @@ impl clap::builder::TypedValueParser for ShellParser {
 #[derive(Args)]
 pub struct PointerArgs {
     // TODO(post-1.0): replace the --strict/--no-strict, --check/--pointer,
-    // and --check/--file/--stdin manual checks (cli/src/pointer_cmd.rs:108,
-    // 218, 223, 230, 241) with clap arg_group/conflicts_with/requires.
+    // and --check/--file/--stdin manual checks (in cli/src/pointer_cmd.rs) with clap arg_group/conflicts_with/requires.
     // No shell test asserts this wording, so the constraint here is
     // softer than for the other commands — the deferral is purely about
     // upstream parity. Worth taking whenever.
@@ -903,11 +902,11 @@ pub enum MigrateCmd {
 pub struct MigrateImportArgs {
     // TODO(post-1.0): replace the manual --no-rewrite/--fixup/--above/
     // --include/--exclude/--everything cross-flag validation
-    // (cli/src/migrate/import.rs:53-77, plus the shared
+    // (cli/src/migrate/import.rs plus the shared
     // --everything/positional check in migrate/mod.rs::resolve_refs)
     // with clap arg_group/conflicts_with. Currently kept as-is because
-    // tests/t-migrate-fixup.sh:94,112,130 and t-migrate-import.sh:814,
-    // 825,836 assert upstream's exact wording (e.g. "--no-rewrite and
+    // tests/t-migrate-fixup.sh and t-migrate-import.sh
+    // assert upstream's exact wording (e.g. "--no-rewrite and
     // --fixup cannot be combined", "Cannot use --everything with
     // --include-ref or --exclude-ref"). Worth taking once we're free
     // to update those assertions.
@@ -1017,8 +1016,8 @@ pub struct MigrateImportArgs {
 #[derive(Args)]
 pub struct MigrateExportArgs {
     // TODO(post-1.0): make --include a required clap arg (it is required
-    // in practice — cli/src/migrate/export.rs:53). Currently kept as a
-    // runtime check because tests/t-migrate-export.sh:208 asserts
+    // in practice — cli/src/migrate/export.rs). Currently kept as a
+    // runtime check because tests/t-migrate-export.sh asserts
     // upstream's exact wording ("One or more files must be specified
     // with --include"); clap's "the following required arguments were
     // not provided: --include <INCLUDE>" would be a strict UX win but
@@ -1101,10 +1100,10 @@ pub struct MigrateExportArgs {
 pub struct MigrateInfoArgs {
     // TODO(post-1.0): replace the manual --everything/--include-ref/
     // --exclude-ref/--fixup/--pointers/--include/--exclude cross-flag
-    // validation (cli/src/migrate/info.rs:59-83, plus the shared
+    // validation (cli/src/migrate/info.rs plus the shared
     // --everything/positional check in migrate/mod.rs::resolve_refs)
     // with clap arg_group/conflicts_with. Currently kept as-is because
-    // tests/t-migrate-info.sh:903,922,941,977,995,1013,1031 assert
+    // tests/t-migrate-info.sh assert
     // upstream's exact wording (e.g. "Cannot use --fixup with
     // --pointers=follow"). The value-conditional --pointers checks
     // ("=follow" / "=no-follow") may not all collapse cleanly to
@@ -1248,7 +1247,7 @@ fn parse_clamped_count(value: &str) -> Result<usize, String> {
 pub struct CheckoutArgs {
     // TODO(post-1.0): replace this manual stage/--to validation with
     // clap arg_group/requires/conflicts_with. Currently kept as-is
-    // because tests/t-checkout.sh:897-909 assert upstream's exact error
+    // because tests/t-checkout.sh assert upstream's exact error
     // wording; clap's wording would be a strict UX improvement but a
     // behavioral diff. Worth taking once we're free to update those
     // assertions.
@@ -1521,10 +1520,10 @@ pub struct LocksArgs {
 #[derive(Args)]
 pub struct UnlockArgs {
     // TODO(post-1.0): replace the manual --id-xor-paths check
-    // (cli/src/lock.rs:301-306) with a clap ArgGroup
+    // (cli/src/lock.rs) with a clap ArgGroup
     // (required = true, multiple = false) covering --id and the
     // positional paths arg. Currently kept as-is because
-    // tests/t-unlock.sh:228,431,482 assert upstream's exact wording
+    // tests/t-unlock.sh assert upstream's exact wording
     // ("Exactly one of --id or a set of paths must be provided").
     // Worth taking once we're free to update those assertions.
     /// Paths to unlock. Upstream's CLI accepts a single path; ours

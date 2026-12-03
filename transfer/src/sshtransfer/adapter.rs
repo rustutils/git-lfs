@@ -184,7 +184,7 @@ fn parse_action_kv(rest: &str) -> Action {
 ///
 /// The body must have the size the server states in its `size`
 /// argument, or `size` if it states none. The object is stored only if
-/// its hash matches `oid`. The whole body is held in memory first.
+/// its hash matches `oid`.
 pub async fn download(
     pool: Arc<Pool>,
     store: Arc<Store>,

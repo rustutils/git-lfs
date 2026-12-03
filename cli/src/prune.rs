@@ -374,9 +374,10 @@ fn build_retain_set(
     let mut anchors: Vec<String> = vec!["HEAD".to_owned()];
 
     if do_recent && cfg.fetch_recent_refs_days > 0 {
-        let day = Duration::from_secs(86_400);
-        let prune_ref_days = cfg.fetch_recent_refs_days + cfg.prune_offset_days;
-        let since = SystemTime::now() - day * prune_ref_days as u32;
+        let prune_ref_days = cfg
+            .fetch_recent_refs_days
+            .saturating_add(cfg.prune_offset_days);
+        let since = git_lfs_git::fetch_prune::days_before(SystemTime::now(), prune_ref_days);
         // Unlike fetch, keep recent refs of every remote.
         let recent = git_lfs_git::refs::recent_branches(
             repo.cwd(),
@@ -395,14 +396,15 @@ fn build_retain_set(
     }
 
     if do_recent && cfg.fetch_recent_commits_days > 0 {
-        let day = Duration::from_secs(86_400);
-        let prune_commit_days = cfg.fetch_recent_commits_days + cfg.prune_offset_days;
+        let prune_commit_days = cfg
+            .fetch_recent_commits_days
+            .saturating_add(cfg.prune_offset_days);
         for r in &anchors {
             let Some(tip_unix) = ref_tip_unix(repo.cwd(), r) else {
                 continue;
             };
-            let commits_since = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64)
-                - day * prune_commit_days as u32;
+            let tip = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64);
+            let commits_since = git_lfs_git::fetch_prune::days_before(tip, prune_commit_days);
             for entry in scan_previous_versions(repo.cwd(), r, commits_since)? {
                 keep(entry, &mut retained);
             }

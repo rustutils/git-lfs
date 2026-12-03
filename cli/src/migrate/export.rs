@@ -8,8 +8,6 @@
 //! are. Afterwards, other local branches and tags that pointed at a
 //! rewritten commit are moved, local objects no longer referenced are
 //! deleted, and HEAD is force-checked out.
-//!
-//! Unlike import, this doesn't skip commits already on a remote.
 
 use git_lfs_git::attr::PathPatterns;
 use std::path::{Path, PathBuf};

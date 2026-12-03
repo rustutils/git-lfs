@@ -703,11 +703,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return Ok(code as u8);
         }
         Command::Env(EnvArgs) => {
-            env::run(repo)?;
+            env::run(repo);
         }
         Command::Ext(ExtArgs { cmd }) => match cmd {
-            None => ext::run(config)?,
-            Some(ExtCmd::List(ExtListArgs { names })) => ext::run_list(config, &names)?,
+            None => ext::run(config),
+            Some(ExtCmd::List(ExtListArgs { names })) => ext::run_list(config, &names),
         },
         Command::Update(UpdateArgs { force, manual }) => {
             match update::run(repo, force, manual) {

@@ -27,7 +27,7 @@ Without any options, git lfs smudge outputs the raw Git LFS content to standard 
 ### Arguments
 
 - `<PATH>`
-    Working-tree path of the file being smudged (currently unused)
+    Working-tree path of the file being smudged
 
 ### Flags
 

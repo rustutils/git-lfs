@@ -272,6 +272,13 @@ fn parse_length(header: &[u8; HEADER]) -> io::Result<u16> {
             "pkt-line length header is not ASCII",
         )
     })?;
+    // `from_str_radix` alone would take a sign.
+    if !header.iter().all(u8::is_ascii_hexdigit) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("pkt-line length header {s:?} is not hex"),
+        ));
+    }
     u16::from_str_radix(s, 16).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -500,6 +507,14 @@ mod tests {
             TextPacket::Text("a".into()).into_text().unwrap().as_deref(),
             Some("a")
         );
+    }
+
+    #[test]
+    fn read_rejects_a_signed_length() {
+        let err = Reader::new(Cursor::new(b"+00a123456"))
+            .read_packet()
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]

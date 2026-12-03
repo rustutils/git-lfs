@@ -256,17 +256,6 @@ fn is_permanent(kind: std::io::ErrorKind) -> bool {
     )
 }
 
-impl From<ApiError> for TransferError {
-    fn from(value: ApiError) -> Self {
-        match value {
-            ApiError::Transport(e) => TransferError::Http(e),
-            // Other errors keep only their message. Io is retryable, so
-            // this loses the ApiError's own retry classification.
-            other => TransferError::Io(std::io::Error::other(other.to_string())),
-        }
-    }
-}
-
 /// Outcome of a download or upload, by OID.
 ///
 /// Together the two lists cover every object in the batch response.

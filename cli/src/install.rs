@@ -528,9 +528,8 @@ pub struct UninstallOptions {
 /// Run `git lfs uninstall`.
 ///
 /// Unsets the filter settings, then removes the hooks unless `skip_repo`
-/// is set or there's no repository. Only hooks that are exactly the
-/// current template are removed. Upstream also removes older templates
-/// and blank hooks.
+/// is set or there's no repository. Only our own hooks are removed: the
+/// current template or an older one.
 ///
 /// A setting that can't be unset prints a warning, and the hooks are
 /// still removed, as in upstream. Returns whether the hooks were removed.

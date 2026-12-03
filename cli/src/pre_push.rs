@@ -22,8 +22,8 @@ use crate::push::{PushCommandError, PushOutcome, remote_tracking_refs, upload_in
 
 /// Run `git lfs pre-push`, reading the ref lines from `stdin`.
 ///
-/// Any value of `GIT_LFS_SKIP_PUSH` other than empty or `0` skips the
-/// upload. Upstream parses it as a boolean, so `false` doesn't skip there.
+/// A true value of `GIT_LFS_SKIP_PUSH` skips the upload. It's read as a
+/// boolean, like upstream, so `false` and `0` don't skip.
 pub fn pre_push<R: BufRead>(
     repo: &git_lfs_git::Repo,
     remote: &str,
@@ -84,8 +84,9 @@ pub fn pre_push<R: BufRead>(
         extra_args.push("--not".into());
         extra_args.push(format!("--remotes={name}"));
     } else if needs_remote_tracking {
-        // `remote` isn't a configured remote here, so this rarely finds
-        // any refs.
+        // `remote` isn't a configured remote, but refs under its name
+        // can be left from one that was, and a new branch has nothing
+        // else to be compared with.
         excludes.extend(remote_tracking_refs(repo.cwd(), remote)?);
     }
 
@@ -111,20 +112,7 @@ fn matching_remote_name(repo: &git_lfs_git::Repo, value: &str) -> Option<String>
     if value.is_empty() {
         return None;
     }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo.cwd())
-        .args(["remote"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    for name in String::from_utf8_lossy(&out.stdout).lines() {
-        let name = name.trim();
-        if name.is_empty() {
-            continue;
-        }
+    for name in repo.remotes().ok()? {
         if name == value {
             return Some(name.to_owned());
         }

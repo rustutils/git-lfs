@@ -12,18 +12,11 @@
 
 use git_lfs_git::Config;
 
-#[derive(Debug, thiserror::Error)]
-pub enum ExtError {
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-}
-
 /// Print every configured extension, in priority order.
-pub fn run(config: &Config) -> Result<(), ExtError> {
+pub fn run(config: &Config) {
     for ext in git_lfs_git::extension::list_extensions(config) {
         print_ext(&ext);
     }
-    Ok(())
 }
 
 /// Print the named extensions in argument order, or all of them if none
@@ -31,7 +24,7 @@ pub fn run(config: &Config) -> Result<(), ExtError> {
 ///
 /// An unknown name prints a header with that name and empty fields.
 /// Upstream prints an empty name in that header.
-pub fn run_list(config: &Config, names: &[String]) -> Result<(), ExtError> {
+pub fn run_list(config: &Config, names: &[String]) {
     if names.is_empty() {
         return run(config);
     }
@@ -47,7 +40,6 @@ pub fn run_list(config: &Config, names: &[String]) -> Result<(), ExtError> {
             }),
         }
     }
-    Ok(())
 }
 
 fn print_ext(ext: &git_lfs_git::extension::ExtensionConfig) {

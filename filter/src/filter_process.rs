@@ -33,6 +33,18 @@ pub enum FilterProcessError {
     UnknownCommand(String),
 }
 
+/// What Git said about a smudge request, for the `fetch` callback of
+/// [`filter_process`].
+#[derive(Debug, Clone, Copy)]
+pub struct SmudgeRequest<'a> {
+    /// The file's path in the working tree.
+    pub pathname: &'a str,
+    /// The commit or tree being checked out, from Git's `treeish`
+    /// metadata. Git leaves it out in some cases, such as a sparse
+    /// checkout.
+    pub treeish: Option<&'a str>,
+}
+
 /// Serve git's long-running filter protocol on `input` and `output`.
 ///
 /// `input` and `output` are usually stdin and stdout. Returns when git
@@ -60,18 +72,6 @@ pub enum FilterProcessError {
 /// their paths are listed on stderr at the end of the session as files that
 /// should have been pointers. The protocol's `delay` capability isn't
 /// supported.
-/// What Git said about a smudge request, for the `fetch` callback of
-/// [`filter_process`].
-#[derive(Debug, Clone, Copy)]
-pub struct SmudgeRequest<'a> {
-    /// The file's path in the working tree.
-    pub pathname: &'a str,
-    /// The commit or tree being checked out, from Git's `treeish`
-    /// metadata. Git leaves it out in some cases, such as a sparse
-    /// checkout.
-    pub treeish: Option<&'a str>,
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn filter_process<R, W, F>(
     store: &Store,

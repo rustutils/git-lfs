@@ -67,9 +67,11 @@ pub enum ConnectionError {
     Failed(String),
     /// The connection couldn't be set up, with what ssh printed, as
     /// upstream reports it.
-    #[error("{source}\nFailed to connect to remote SSH server: {stderr}")]
+    #[error("{cause}\nFailed to connect to remote SSH server: {stderr}")]
     Connect {
-        source: Box<ConnectionError>,
+        /// What went wrong. Not the error's `source`, since the message
+        /// already includes it.
+        cause: Box<ConnectionError>,
         stderr: String,
     },
 }
@@ -469,7 +471,7 @@ impl Connection {
                     Err(e)
                 } else {
                     Err(ConnectionError::Connect {
-                        source: Box::new(e),
+                        cause: Box::new(e),
                         stderr,
                     })
                 }
