@@ -162,6 +162,33 @@ test-macos:
     - cargo test --workspace
     - sccache --show-stats || true
 
+# The library crates' tests on Windows. The CLI tests mostly need a Unix
+# shell, so they don't run here. Windows VMs take minutes to start, so this
+# runs like the macOS job. The runner has PowerShell, Git for Windows and the
+# Visual Studio Build Tools, but no Rust and no image.
+test-windows:
+  stage: test
+  tags: [saas-windows-medium-amd64]
+  variables:
+    RUSTC_WRAPPER: ""
+  cache:
+    - *cache-registry
+  rules:
+    # Allowed to fail until the first runs pass.
+    - if: $CI_COMMIT_TAG || $CI_PIPELINE_SOURCE == "schedule"
+      allow_failure: true
+    - when: manual
+      allow_failure: true
+  before_script:
+    - Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+    - .\rustup-init.exe -y -q --default-toolchain none --no-modify-path
+    - $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+    - rustup show
+    - git --version
+  script:
+    - cargo test --locked -p git-lfs-pointer -p git-lfs-store -p git-lfs-git
+      -p git-lfs-creds -p git-lfs-api -p git-lfs-transfer -p git-lfs-filter
+
 package:
   extends: .rust
   stage: package

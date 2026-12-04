@@ -5,7 +5,8 @@
 //! exit with the documented "no creds" status (128), or record its stdin
 //! to a file we then assert against. This mirrors what real `git
 //! credential` exposes without requiring a configured helper on the test
-//! machine.
+//! machine. The fake is a shell script, so these run on Unix only.
+#![cfg(unix)]
 
 use std::fs;
 use std::io::Write;

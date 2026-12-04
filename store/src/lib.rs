@@ -53,7 +53,9 @@ pub struct Store {
 
 /// Permissions for new files and directories, following
 /// `core.sharedRepository` like upstream's `getMask` in `config/config.go`.
+/// Windows has no permission bits, so there it's parsed but not applied.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(unix), allow(dead_code))]
 struct ModePolicy {
     /// Permission bits to clear, like a umask.
     ///
@@ -62,6 +64,7 @@ struct ModePolicy {
     mask: u32,
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 impl ModePolicy {
     fn from_umask() -> Self {
         Self {
