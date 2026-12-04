@@ -10,6 +10,7 @@
 //! deleted, and HEAD is force-checked out.
 
 use git_lfs_git::attr::PathPatterns;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use git_lfs_store::Store;
@@ -51,7 +52,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 
     // Before the dirty check, since Git reports a symlinked
     // `.gitattributes` as modified. Only HEAD is checked.
-    if super::any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
+    if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
@@ -195,7 +196,7 @@ fn build_export_attrs(include: &[String], exclude: &[String]) -> (Vec<String>, V
 fn download_missing(
     repo: &git_lfs_git::Repo,
     store: &Store,
-    (include_refs, exclude_refs): (&[String], &[String]),
+    (include_refs, exclude_refs): (&[OsString], &[OsString]),
     (include, exclude): (&Option<PathPatterns>, &Option<PathPatterns>),
     remote: Option<&str>,
 ) -> Result<(), MigrateError> {
@@ -204,8 +205,14 @@ fn download_missing(
     if git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Download).is_err() {
         return Ok(());
     }
-    let inc: Vec<&str> = include_refs.iter().map(String::as_str).collect();
-    let exc: Vec<&str> = exclude_refs.iter().map(String::as_str).collect();
+    let revs = |refs: &[OsString]| -> Vec<String> {
+        refs.iter()
+            .map(|r| crate::ref_args::rev(repo.cwd(), r))
+            .collect()
+    };
+    let (include_revs, exclude_revs) = (revs(include_refs), revs(exclude_refs));
+    let inc: Vec<&str> = include_revs.iter().map(String::as_str).collect();
+    let exc: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)
         .map_err(|e| MigrateError::Other(e.to_string()))?;
     let specs: Vec<git_lfs_api::ObjectSpec> = pointers

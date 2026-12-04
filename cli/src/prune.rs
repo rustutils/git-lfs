@@ -382,11 +382,12 @@ fn build_retain_set(
             cfg.fetch_recent_refs_include_remotes,
             None,
         )?;
+        // By commit, as a name that isn't UTF-8 has lost its bytes.
         for r in recent {
-            if !anchors.contains(&r.full) {
-                anchors.push(r.full.clone());
+            if !anchors.contains(&r.oid) {
+                anchors.push(r.oid.clone());
             }
-            for entry in scan_tree(repo.cwd(), &r.full)? {
+            for entry in scan_tree(repo.cwd(), &r.oid)? {
                 keep(entry, &mut retained);
             }
         }
@@ -450,7 +451,8 @@ fn build_retain_set(
     Ok(retained)
 }
 
-/// Every local branch and tag, as full ref names.
+/// Every local branch and tag, as revisions: the full ref name, or the
+/// object it points at if the name isn't UTF-8.
 fn local_branches_and_tags(cwd: &Path) -> std::io::Result<Vec<String>> {
     let out = std::process::Command::new("git")
         .arg("-C")
@@ -468,10 +470,9 @@ fn local_branches_and_tags(cwd: &Path) -> std::io::Result<Vec<String>> {
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
+    Ok(crate::ref_args::lines(&out.stdout)
+        .iter()
+        .map(|r| crate::ref_args::rev(cwd, r))
         .collect())
 }
 

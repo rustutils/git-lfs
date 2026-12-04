@@ -717,3 +717,16 @@ fn migrate_outside_git_repository() {
         assert_eq!(run.stderr(), "Not in a Git repository.\n", "{run}");
     }
 }
+
+/// Not in t-migrate-info: `--everything` includes a branch whose name
+/// isn't UTF-8, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_info_everything_with_a_branch_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("info-not-utf8");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    repo.branch_not_utf8("b.bin", "b\n");
+    run_info(&repo, &["--everything"], true).ok().has("*.bin");
+}

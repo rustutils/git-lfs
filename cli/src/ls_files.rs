@@ -260,6 +260,8 @@ fn file_present(cwd: &Path, p: &PointerEntry) -> bool {
         .unwrap_or(false)
 }
 
+/// Every ref, as revisions: the full ref name, or the object it points at
+/// if the name isn't UTF-8.
 fn enumerate_refs(cwd: &Path) -> Result<Vec<String>, LsFilesError> {
     let out = std::process::Command::new("git")
         .arg("-C")
@@ -271,9 +273,8 @@ fn enumerate_refs(cwd: &Path) -> Result<Vec<String>, LsFilesError> {
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(String::from)
+    Ok(crate::ref_args::lines(&out.stdout)
+        .iter()
+        .map(|r| crate::ref_args::rev(cwd, r))
         .collect())
 }

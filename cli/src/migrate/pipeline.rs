@@ -7,6 +7,7 @@
 //! blocks on a full pipe, and echoed with a `[fast-export]` or
 //! `[fast-import]` prefix.
 
+use std::ffi::OsString;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -25,8 +26,8 @@ use super::transform::{Mode, Options as TransformOptions, Stats, Transform};
 /// rewritten one.
 pub fn run_pipeline(
     cwd: &Path,
-    include_refs: &[String],
-    exclude_refs: &[String],
+    include_refs: &[OsString],
+    exclude_refs: &[OsString],
     mut transform_opts: TransformOptions,
     mode: Mode,
     store: &Store,
@@ -102,8 +103,8 @@ fn fast_export_has_signed_commits() -> bool {
 
 fn spawn_fast_export(
     cwd: &Path,
-    include: &[String],
-    exclude: &[String],
+    include: &[OsString],
+    exclude: &[OsString],
 ) -> Result<Child, MigrateError> {
     // `--full-tree` lists every file in every commit, so the transform
     // never has to look at a parent. `--reference-excluded-parents`
@@ -141,7 +142,9 @@ fn spawn_fast_export(
         cmd.arg(r);
     }
     for r in exclude {
-        cmd.arg(format!("^{r}"));
+        let mut not = OsString::from("^");
+        not.push(r);
+        cmd.arg(not);
     }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -178,14 +181,16 @@ fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::
 }
 
 /// Print each ref's current value to stderr, so the user can undo.
-pub fn print_pre_migrate_refs(cwd: &Path, refs: &[String]) {
+pub fn print_pre_migrate_refs(cwd: &Path, refs: &[OsString]) {
     eprintln!("Pre-migrate ref values (record these for manual rollback):");
     for r in refs {
         let out = Command::new("git")
             .arg("-C")
             .arg(cwd)
-            .args(["rev-parse", r])
+            .arg("rev-parse")
+            .arg(r)
             .output();
+        let r = r.to_string_lossy();
         match out {
             Ok(o) if o.status.success() => {
                 let sha = String::from_utf8_lossy(&o.stdout).trim().to_owned();

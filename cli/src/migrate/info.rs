@@ -7,6 +7,7 @@
 
 use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use git_lfs_git::AttrSet;
@@ -99,8 +100,14 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
 
-    let include_strs: Vec<&str> = include_refs.iter().map(String::as_str).collect();
-    let exclude_strs: Vec<&str> = exclude_refs.iter().map(String::as_str).collect();
+    let revs = |refs: &[OsString]| -> Vec<String> {
+        refs.iter()
+            .map(|r| crate::ref_args::rev(repo.cwd(), r))
+            .collect()
+    };
+    let (include_revs, exclude_revs) = (revs(&include_refs), revs(&exclude_refs));
+    let include_strs: Vec<&str> = include_revs.iter().map(String::as_str).collect();
+    let exclude_strs: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;
 
     let mut bcheck = CatFileBatchCheck::spawn(repo.cwd())?;
@@ -171,8 +178,8 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
 fn info_fixup(
     repo: &git_lfs_git::Repo,
     opts: &InfoOptions,
-    include_refs: &[String],
-    exclude_refs: &[String],
+    include_refs: &[OsString],
+    exclude_refs: &[OsString],
 ) -> Result<(), MigrateError> {
     let info_attrs = super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default();
     let global_attrs = super::pipeline::read_global_attrs(repo.config()).unwrap_or_default();
@@ -250,13 +257,17 @@ fn info_fixup(
 /// The commits reachable from `include` but not from `exclude`.
 fn commits_in_range(
     cwd: &Path,
-    include: &[String],
-    exclude: &[String],
+    include: &[OsString],
+    exclude: &[OsString],
 ) -> Result<Vec<String>, MigrateError> {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(cwd).arg("rev-list");
     cmd.args(include);
-    cmd.args(exclude.iter().map(|r| format!("^{r}")));
+    cmd.args(exclude.iter().map(|r| {
+        let mut not = OsString::from("^");
+        not.push(r);
+        not
+    }));
     cmd.arg("--");
     let out = cmd.output()?;
     if !out.status.success() {

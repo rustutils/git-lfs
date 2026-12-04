@@ -26,6 +26,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   --super-prefix`.
 - `git lfs track` lists the patterns in the system attributes file, as
   upstream does.
+- A branch whose name isn't UTF-8 no longer makes `git lfs migrate`
+  with `--everything`, `git lfs ls-files --all`, and `git lfs prune` fail
+  with an unknown ref, and `git lfs fetch --recent` fetches its objects.
+  `git lfs migrate import` and `export` move it to the rewritten commit,
+  where they used to leave it and make a branch with the bytes replaced.
 
 ### Security
 

@@ -1068,3 +1068,18 @@ fn prune_stops_when_the_index_of_a_worktree_cannot_be_read() {
     prune_run(&repo, &["--force"]).fails();
     assert_kept(&repo, &[staged, IN_REPO]);
 }
+
+/// Not in t-prune: a branch whose name isn't UTF-8 keeps its objects, as
+/// in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn prune_keeps_the_objects_of_a_branch_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("prune-not-utf8");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("a");
+    repo.branch_not_utf8("b.dat", "b\n");
+    repo.lfs(["prune"]).ok();
+    repo.assert_local_object(&oid("b\n"), 2);
+}

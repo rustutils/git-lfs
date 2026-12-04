@@ -1633,3 +1633,37 @@ fn migrate_import_leaves_out_what_a_remote_tag_has() {
 
     assert_ref_unmoved(&repo, "HEAD", &before);
 }
+
+/// Not in t-migrate-import: `--everything` rewrites a branch whose name
+/// isn't UTF-8, under its own name, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_everything_with_a_branch_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("import-not-utf8");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    let before = repo.branch_not_utf8("b.txt", "b\n");
+    import(&repo, &["--everything", "--include=*.txt"]).ok();
+    let after = repo.not_utf8_branch();
+    assert_ne!(after, before);
+    repo.assert_pointer(&after, "b.txt", &oid("b\n"), 2);
+}
+
+/// Not in t-migrate-import: a branch whose name isn't UTF-8, at a commit
+/// that's rewritten, is moved to the new commit, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_moves_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("import-moves-not-utf8");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    repo.git([OsStr::new("branch"), OsStr::from_bytes(b"\xffb")])
+        .ok();
+    import(&repo, &["--include=*.txt"]).ok();
+    assert_eq!(repo.not_utf8_branch(), repo.rev_parse("HEAD"));
+}

@@ -91,6 +91,9 @@ fn config_value<'a>(config: &'a Config, key: &str) -> Option<&'a str> {
 #[non_exhaustive]
 pub struct RecentRef {
     /// Full ref name, such as `refs/heads/main`.
+    ///
+    /// Bytes that aren't UTF-8 are replaced, so name the ref to Git by
+    /// [`oid`](Self::oid) instead.
     pub full: String,
     /// Object ID the ref points at, in hex.
     pub oid: String,

@@ -27,6 +27,10 @@ use lfstest_server::Server;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
+/// The name of the branch [`Repo::branch_not_utf8`] makes.
+#[cfg(target_os = "linux")]
+const NOT_UTF8_BRANCH: &[u8] = b"\xffb";
+
 /// The `git-lfs` binary the tests run: the one Cargo built, or the one in
 /// `LFSTEST_GIT_LFS`, such as upstream's, to check a test against it.
 pub fn git_lfs() -> PathBuf {
@@ -684,6 +688,46 @@ impl Repo<'_> {
     pub fn blob(&self, rev: &str, path: &str) -> Option<String> {
         let run = self.git(["cat-file", "-p", &format!("{rev}:{path}")]);
         (run.code() == Some(0)).then(|| run.stdout())
+    }
+
+    /// Make the branch `\xffb`, whose name isn't UTF-8, with a commit on
+    /// HEAD that adds `path` with `contents`, and return to HEAD. Returns
+    /// the branch's commit.
+    #[cfg(target_os = "linux")]
+    pub fn branch_not_utf8(&self, path: &str, contents: &str) -> String {
+        use std::os::unix::ffi::OsStrExt;
+        let branch = OsStr::from_bytes(NOT_UTF8_BRANCH);
+        self.git([OsStr::new("checkout"), OsStr::new("-b"), branch])
+            .ok();
+        self.write(path, contents);
+        self.git(["add", path]).ok();
+        self.git(["commit", "-m", "not UTF-8"]).ok();
+        self.git(["checkout", "-"]).ok();
+        self.not_utf8_branch()
+    }
+
+    /// The commit of the branch [`branch_not_utf8`](Self::branch_not_utf8)
+    /// made, after checking that no ref was made with the bytes replaced
+    /// by U+FFFD in its place.
+    #[cfg(target_os = "linux")]
+    pub fn not_utf8_branch(&self) -> String {
+        use std::os::unix::ffi::OsStrExt;
+        let refs = self.git(["for-each-ref", "--format=%(refname)"]).ok();
+        let replaced = "\u{fffd}".as_bytes();
+        assert!(
+            !refs.stdout_bytes().windows(3).any(|w| w == replaced),
+            "{refs}"
+        );
+        let mut name = b"refs/heads/".to_vec();
+        name.extend_from_slice(NOT_UTF8_BRANCH);
+        let run = self
+            .git([
+                OsStr::new("rev-parse"),
+                OsStr::new("--verify"),
+                OsStr::from_bytes(&name),
+            ])
+            .ok();
+        run.stdout().trim().to_owned()
     }
 
     /// The object ID `rev` names.

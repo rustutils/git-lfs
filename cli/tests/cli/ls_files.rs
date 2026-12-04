@@ -637,3 +637,14 @@ fn ls_files_json_with_a_closed_stdout() {
     assert_eq!(run.signal(), Some(13), "{run}");
     assert_eq!(run.stderr(), "", "{run}");
 }
+
+/// Not in t-ls-files: `--all` includes a branch whose name isn't UTF-8,
+/// as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn ls_files_all_with_a_branch_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = tracked(&t, "repo-not-utf8");
+    repo.branch_not_utf8("b.dat", "b\n");
+    repo.lfs(["ls-files", "--all"]).ok().has("b.dat");
+}

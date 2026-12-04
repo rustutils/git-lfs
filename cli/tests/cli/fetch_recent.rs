@@ -315,3 +315,27 @@ fn fetch_recent_looks_at_the_default_remote_only() {
         "{run}"
     );
 }
+
+/// Not in t-fetch-recent: a recent branch whose name isn't UTF-8 is
+/// fetched too, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn fetch_recent_with_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let clone = clone(&t, &recent_config("10", "0"));
+    clone.git(["branch", "-D", "other_branch"]).ok();
+    clone
+        .git([
+            OsStr::new("branch"),
+            OsStr::from_bytes(b"\xffb"),
+            OsStr::new("origin/other_branch"),
+        ])
+        .ok();
+
+    clone.lfs(["fetch", "--recent", "origin"]).ok();
+
+    assert_objects(&clone, &[2, 3, 4, 5], &[0, 1]);
+}

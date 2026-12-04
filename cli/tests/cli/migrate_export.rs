@@ -589,3 +589,20 @@ fn migrate_export_pointer_with_a_huge_size() {
 
     assert_eq!(repo.blob("HEAD", "a.dat").as_deref(), Some("a\n"));
 }
+
+/// Not in t-migrate-export: `--everything` rewrites a branch whose name
+/// isn't UTF-8, under its own name, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_export_everything_with_a_branch_that_is_not_utf8() {
+    let t = Test::new();
+    let repo = t.init("export-not-utf8");
+    repo.lfs(["track", "*.txt"]).ok();
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    let before = repo.branch_not_utf8("b.txt", "b\n");
+    repo.assert_pointer(&before, "b.txt", &oid("b\n"), 2);
+    export(&repo, &["--everything", "--include=*.txt"]).ok();
+    let after = repo.not_utf8_branch();
+    assert_eq!(repo.blob(&after, "b.txt").as_deref(), Some("b\n"));
+}

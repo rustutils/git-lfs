@@ -13,6 +13,7 @@
 //! Every mode refuses to run with uncommitted changes unless `--yes` is
 //! given.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -78,7 +79,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         return import_fixup(repo, opts);
     }
 
-    if super::any_attrs_symlink(repo.cwd(), &["HEAD".to_owned()]) {
+    if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
         return Err(MigrateError::Other(
             "expected '.gitattributes' to be a file, got a symbolic link".into(),
         ));
@@ -185,7 +186,7 @@ pub(crate) fn escape_attr_path(p: &str) -> String {
 fn selected_refs(
     repo: &git_lfs_git::Repo,
     opts: &ImportOptions,
-) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(

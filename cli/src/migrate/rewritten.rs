@@ -106,15 +106,21 @@ pub(super) fn update_local_refs(
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    let raw = String::from_utf8_lossy(&out.stdout);
     let mut failed: Vec<String> = Vec::new();
     let mut tags: HashMap<String, Option<String>> = HashMap::new();
-    for line in raw.lines() {
-        let mut fields = line.splitn(3, ' ');
-        let (Some(sha), Some(kind), Some(refname)) = (fields.next(), fields.next(), fields.next())
+    for line in out.stdout.split(|&b| b == b'\n') {
+        // The name keeps its bytes, even if they aren't UTF-8, so the
+        // ref moved is the one listed.
+        let mut fields = line.splitn(3, |&b| b == b' ');
+        let (Some(sha), Some(kind), Some(name)) = (fields.next(), fields.next(), fields.next())
         else {
             continue;
         };
+        let (Ok(sha), Ok(kind)) = (std::str::from_utf8(sha), std::str::from_utf8(kind)) else {
+            continue;
+        };
+        let name = crate::ref_args::from_bytes(name);
+        let refname = name.to_string_lossy();
         let new_sha = match oid_map.get(sha) {
             Some(new) => new.clone(),
             None if kind != "tag" => continue,
@@ -130,7 +136,9 @@ pub(super) fn update_local_refs(
         let moved = std::process::Command::new("git")
             .arg("-C")
             .arg(cwd)
-            .args(["update-ref", refname, &new_sha, sha])
+            .arg("update-ref")
+            .arg(&name)
+            .args([&new_sha, sha])
             .output()
             .map_err(MigrateError::Io)?;
         if !moved.status.success() {

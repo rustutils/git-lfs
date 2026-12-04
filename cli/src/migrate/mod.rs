@@ -20,6 +20,7 @@ pub use import::{ImportOptions, import};
 pub use info::{InfoOptions, PointerMode, info};
 pub(crate) use pipeline::working_tree_dirty;
 
+use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Command;
 
@@ -67,16 +68,16 @@ impl RefSelection {
     pub(super) fn select(
         &self,
         repo: &git_lfs_git::Repo,
-    ) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+    ) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
         let (mut include_refs, mut exclude_refs) = resolve_refs(repo, self)?;
-        for r in &self.include_ref {
-            if !include_refs.contains(r) {
-                include_refs.push(r.clone());
+        for r in self.include_ref.iter().map(OsString::from) {
+            if !include_refs.contains(&r) {
+                include_refs.push(r);
             }
         }
-        for r in &self.exclude_ref {
-            if !exclude_refs.contains(r) {
-                exclude_refs.push(r.clone());
+        for r in self.exclude_ref.iter().map(OsString::from) {
+            if !exclude_refs.contains(&r) {
+                exclude_refs.push(r);
             }
         }
         validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
@@ -92,7 +93,7 @@ impl RefSelection {
 fn resolve_refs(
     repo: &git_lfs_git::Repo,
     sel: &RefSelection,
-) -> Result<(Vec<String>, Vec<String>), MigrateError> {
+) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
     if sel.everything {
         if !sel.branches.is_empty() {
             return Err(MigrateError::Usage(
@@ -111,16 +112,16 @@ fn resolve_refs(
         let Some(head) = repo.current_branch()? else {
             return Ok((Vec::new(), Vec::new()));
         };
-        return Ok((vec![head.to_owned()], Vec::new()));
+        return Ok((vec![head.into()], Vec::new()));
     }
 
     let mut include = Vec::new();
     let mut exclude = Vec::new();
     for arg in &sel.branches {
         if let Some(rest) = arg.strip_prefix('^') {
-            exclude.push(full_ref_name(repo.cwd(), rest));
+            exclude.push(full_ref_name(repo.cwd(), rest).into());
         } else {
-            include.push(full_ref_name(repo.cwd(), arg));
+            include.push(full_ref_name(repo.cwd(), arg).into());
         }
     }
     Ok((include, exclude))
@@ -165,17 +166,19 @@ fn full_ref_name(cwd: &Path, name: &str) -> String {
 /// Fail if any ref doesn't resolve to a commit.
 ///
 /// The message is upstream's, which the shell tests grep.
-fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(), MigrateError> {
+fn validate_refs(
+    cwd: &Path,
+    include: &[OsString],
+    exclude: &[OsString],
+) -> Result<(), MigrateError> {
     for r in include.iter().chain(exclude.iter()) {
+        let mut commit = r.clone();
+        commit.push("^{commit}");
         let out = Command::new("git")
             .arg("-C")
             .arg(cwd)
-            .args([
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{r}^{{commit}}"),
-            ])
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(commit)
             .output();
         let ok = matches!(out, Ok(o) if o.status.success());
         if !ok {
@@ -197,7 +200,7 @@ fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(
 fn exclude_remote_refs(
     repo: &git_lfs_git::Repo,
     sel: &RefSelection,
-    exclude_refs: &mut Vec<String>,
+    exclude_refs: &mut Vec<OsString>,
 ) -> Result<(), MigrateError> {
     if sel.everything
         || !sel.include_ref.is_empty()
@@ -211,7 +214,7 @@ fn exclude_remote_refs(
     }
     let mut excluded = list_remote_tracking_refs(repo.cwd());
     if !sel.skip_fetch {
-        excluded.extend(remote_tag_commits(repo)?);
+        excluded.extend(remote_tag_commits(repo)?.into_iter().map(OsString::from));
     }
     for r in excluded {
         if !exclude_refs.contains(&r) {
@@ -291,7 +294,7 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
 }
 
 /// Every ref under `refs/remotes/`, or none if `git` fails.
-pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<String> {
+pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -301,11 +304,7 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect()
+    crate::ref_args::lines(&out.stdout)
 }
 
 /// The refs `--everything` rewrites.
@@ -313,7 +312,7 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<String> {
 /// Every ref except remote-tracking ones and the special refs upstream's
 /// `isSpecialGitRef` skips: the stash, notes, bisect, and replace refs.
 /// Upstream also rewrites remote-tracking branches.
-pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<String>, MigrateError> {
+pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -325,23 +324,31 @@ pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<String>, MigrateError> {
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(_, name)| !name.starts_with("refs/remotes/") && !is_special_ref(name))
-        // A tag of a tree or a blob has no history to rewrite.
-        .filter(|(kind, name)| *kind == "commit" || peels_to_commit(cwd, name))
-        .map(|(_, name)| name.to_owned())
+    Ok(crate::ref_args::lines(&out.stdout)
+        .into_iter()
+        .filter_map(|line| {
+            let lossy = line.to_string_lossy();
+            let (kind, name) = lossy.split_once(' ')?;
+            if name.starts_with("refs/remotes/") || is_special_ref(name) {
+                return None;
+            }
+            // The name keeps its bytes, which `lossy` may not have.
+            let name = crate::ref_args::from_bytes(&line.as_encoded_bytes()[kind.len() + 1..]);
+            // A tag of a tree or a blob has no history to rewrite.
+            (kind == "commit" || peels_to_commit(cwd, &name)).then_some(name)
+        })
         .collect())
 }
 
 /// Whether `refname`, a tag object, leads to a commit.
-fn peels_to_commit(cwd: &Path, refname: &str) -> bool {
+fn peels_to_commit(cwd: &Path, refname: &OsStr) -> bool {
+    let mut commit = refname.to_owned();
+    commit.push("^{commit}");
     Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("{refname}^{{commit}}"))
+        .arg(commit)
         .output()
         .is_ok_and(|o| o.status.success())
 }
@@ -410,12 +417,14 @@ pub(super) fn ext_group(path: &str) -> String {
 ///
 /// Earlier commits aren't checked. A ref that `git ls-tree` fails on
 /// counts as no symlink.
-pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[String]) -> bool {
+pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[OsString]) -> bool {
     for r in refs {
         let out = std::process::Command::new("git")
             .arg("-C")
             .arg(cwd)
-            .args(["ls-tree", r, "--", ".gitattributes"])
+            .arg("ls-tree")
+            .arg(r)
+            .args(["--", ".gitattributes"])
             .output();
         let Ok(out) = out else { continue };
         if !out.status.success() {

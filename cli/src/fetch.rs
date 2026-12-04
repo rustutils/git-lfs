@@ -778,7 +778,9 @@ fn recent_walk(
 
     let now = SystemTime::now();
 
-    let mut recent_refs: Vec<String> = Vec::new();
+    // Each as the commit, to give Git, and the name, for messages. A name
+    // that isn't UTF-8 has lost its bytes, so Git couldn't find it.
+    let mut recent_refs: Vec<(String, String)> = Vec::new();
     if cfg.fetch_recent_refs_days > 0 {
         let since = git_lfs_git::fetch_prune::days_before(now, cfg.fetch_recent_refs_days);
         // Only remote refs of the remote named on the command line, or
@@ -816,7 +818,7 @@ fn recent_walk(
                     .unwrap_or(&r.full);
                 eprintln!("Fetching reference {short}");
             }
-            recent_refs.push(r.full);
+            recent_refs.push((r.oid, r.full));
         }
     }
 
@@ -825,13 +827,16 @@ fn recent_walk(
     // Scan the named refs' trees too: when the caller read the index
     // instead, it finds nothing without a `.gitattributes`, as in the
     // t-fetch-recent.sh fixtures.
-    let mut all_anchors: Vec<&str> = named_refs.iter().map(String::as_str).collect();
-    for r in &recent_refs {
-        if !all_anchors.contains(&r.as_str()) {
-            all_anchors.push(r.as_str());
+    let mut all_anchors: Vec<(&str, &str)> = named_refs
+        .iter()
+        .map(|r| (r.as_str(), r.as_str()))
+        .collect();
+    for (rev, name) in &recent_refs {
+        if !all_anchors.iter().any(|(r, _)| r == rev) {
+            all_anchors.push((rev, name));
         }
     }
-    for r in &all_anchors {
+    for (r, _) in &all_anchors {
         for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
             if have_oids.insert(entry.oid) {
                 pointers.push(entry);
@@ -841,16 +846,16 @@ fn recent_walk(
 
     // The window ends at each ref's tip commit, not at now.
     if cfg.fetch_recent_commits_days > 0 {
-        for r in &all_anchors {
+        for (r, name) in &all_anchors {
             let Some(tip_unix) = ref_tip_unix(repo.cwd(), r) else {
                 continue;
             };
             if announce {
                 let days = cfg.fetch_recent_commits_days;
                 let unit = if days == 1 { "day" } else { "days" };
-                let name = rev_parse(repo.cwd(), &["--abbrev-ref", r])
+                let name = rev_parse(repo.cwd(), &["--abbrev-ref", name])
                     .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| (*r).to_owned());
+                    .unwrap_or_else(|| (*name).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");
             }
             let tip = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64);
