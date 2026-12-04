@@ -130,6 +130,11 @@ come from reading the code.
   `Checking out` and `Uploading LFS objects` lines of `fetch`, `pull`,
   `checkout`, `prune` and `push`. Upstream writes them to stdout. That
   keeps stdout for output a script reads.
+- **An `http.sslVerify` that isn't a boolean leaves verification on**,
+  with a warning. Upstream reads a value it doesn't know, such as `ture`,
+  as false, and turns verification off.
+- **An encrypted `http.sslKey` fails the request when the credential
+  helpers have no passphrase for it.** Upstream crashes.
 - **An `http.sslCAInfo` file that can't be read fails the request**, as
   in Git. Upstream ignores the setting then, and checks the server
   against the system's CAs. A client certificate or key that can't be

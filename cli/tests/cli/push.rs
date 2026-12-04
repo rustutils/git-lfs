@@ -801,6 +801,9 @@ fn push_fails_on_a_client_certificate_it_cannot_use() {
     let cert = t.dir().join("client.crt");
     std::fs::write(&cert, t.server().client_cert_pem()).unwrap();
     let cert = cert.to_str().unwrap();
+    let key = t.dir().join("client.key");
+    std::fs::write(&key, t.server().client_key_pem()).unwrap();
+    let key = key.to_str().unwrap();
 
     repo.git(["config", "http.sslCert", missing]).ok();
     repo.git(["config", "http.sslKey", missing]).ok();
@@ -830,6 +833,8 @@ fn push_fails_on_a_client_certificate_it_cannot_use() {
             "Error decoding PEM block from \"/dev/null\"".to_owned(),
         ),
         (cert, cert, "Error reading client cert/key: ".to_owned()),
+        // PEM, but no certificate in it.
+        (key, key, "Error reading client cert/key: ".to_owned()),
     ];
     for (cert, key, message) in cases {
         repo.git(["config", "http.sslCert", cert]).ok();
@@ -883,6 +888,99 @@ fn push_fails_on_a_ca_file_it_cannot_read() {
         .has("hint: http.sslCAInfo should name a PEM file with the CA certificates");
 
     // With verification off the file isn't needed.
+    repo.git(["config", "http.sslVerify", "false"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}
+
+/// An encrypted `http.sslKey` fails the push when the credential helpers
+/// have no passphrase for it, or a wrong one. Without one, upstream
+/// crashes, as NOTES.md records.
+#[test]
+fn push_fails_on_an_encrypted_key_it_cannot_decrypt() {
+    let t = Test::new();
+    let name = "push-encrypted-key";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    let cert = t.dir().join("client.crt");
+    std::fs::write(&cert, t.server().client_cert_pem()).unwrap();
+    let key = t.dir().join("client-encrypted.key");
+    std::fs::write(&key, t.server().client_key_encrypted_pem()).unwrap();
+    repo.git(["config", "http.sslCert", cert.to_str().unwrap()])
+        .ok();
+    repo.git(["config", "http.sslKey", key.to_str().unwrap()])
+        .ok();
+    let message = format!("Error reading client key file {key:?}: ");
+
+    let run = repo
+        .lfs_command()
+        .args(["push", "origin", "main"])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .run();
+    assert_ne!(run.code(), Some(0), "{run}");
+    run.has(&message);
+
+    // The helper looks the passphrase up by the key's path.
+    let creds = format!("--{}", key.display()).replace('/', "-");
+    t.write_creds(&creds, "::wrong");
+    repo.lfs(["push", "origin", "main"]).fails().has(&message);
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+}
+
+/// A remote whose LFS endpoint is on the HTTPS server, with a commit to
+/// push.
+fn https_remote<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = t.remote_and_clone(name);
+    let endpoint = format!("{}/{name}.git/info/lfs", t.server().ssl_url());
+    repo.git(["config", "lfs.url", &endpoint]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo
+}
+
+/// An `http.sslCAInfo` whose only certificate can't be parsed trusts no
+/// server.
+#[test]
+fn push_with_a_ca_file_of_unusable_certificates_fails() {
+    let t = Test::new();
+    let name = "push-unusable-ca";
+    let repo = https_remote(&t, name);
+    let ca = t.dir().join("bad-ca.pem");
+    std::fs::write(
+        &ca,
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    )
+    .unwrap();
+    repo.git(["config", "http.sslCAInfo", ca.to_str().unwrap()])
+        .ok();
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has("no usable CA certificate in http.sslcainfo");
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+}
+
+/// An `http.sslVerify` that isn't a boolean leaves verification on, with a
+/// warning. Upstream turns it off, as NOTES.md records.
+#[test]
+fn push_with_an_invalid_ssl_verify_still_verifies() {
+    let t = Test::new();
+    let name = "push-invalid-sslverify";
+    let repo = https_remote(&t, name);
+    // A certificate that didn't issue the server's.
+    let ca = t.dir().join("other-ca.pem");
+    std::fs::write(&ca, t.server().client_cert_pem()).unwrap();
+    repo.git(["config", "http.sslCAInfo", ca.to_str().unwrap()])
+        .ok();
+
+    repo.git(["config", "http.sslVerify", "maybe"]).ok();
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has("warning: http.sslVerify has the invalid value \"maybe\"");
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+
     repo.git(["config", "http.sslVerify", "false"]).ok();
     repo.lfs(["push", "origin", "main"]).ok();
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
