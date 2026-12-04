@@ -1006,3 +1006,32 @@ fn push_counts_objects_uploaded_before_a_failed_batch() {
         &[&oid("status-batch-request-422")],
     );
 }
+
+/// Not from the shell suite: a branch whose name isn't UTF-8 can be
+/// pushed by name, on the command line or with `--stdin`, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn push_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let name = "push-not-utf8";
+    let repo = push_repo_setup(&t, name);
+    let branch = OsStr::from_bytes(b"br\xff");
+    repo.git([OsStr::new("branch"), branch]).ok();
+    repo.lfs([
+        OsStr::new("push"),
+        OsStr::new("--dry-run"),
+        OsStr::new("origin"),
+        branch,
+    ])
+    .ok()
+    .has(&format!("push {} => a.dat", oid("push a\n")));
+    repo.lfs_command()
+        .args(["push", "origin", "--stdin"])
+        .stdin(b"br\xff\n".to_vec())
+        .run()
+        .ok();
+    t.assert_server_objects(name, &[&oid("push a\n")], &[]);
+}

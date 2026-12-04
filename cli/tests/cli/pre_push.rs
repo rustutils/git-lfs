@@ -909,3 +909,22 @@ fn pre_push_with_local_path() {
     other.git(["checkout", "foo"]).ok();
     other.lfs(["fsck"]).ok();
 }
+
+/// Not in t-pre-push: Git gives the hook a branch name that isn't UTF-8
+/// as it is, and the push goes through, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn pre_push_with_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let name = "pre-push-not-utf8";
+    let repo = pre_push_setup(&t, name);
+    let branch = OsStr::from_bytes(b"br\xff");
+    repo.git([OsStr::new("checkout"), OsStr::new("-b"), branch])
+        .ok();
+    repo.git([OsStr::new("push"), OsStr::new("origin"), branch])
+        .ok();
+    t.assert_server_objects(name, &[&oid("hi\n")], &[]);
+}

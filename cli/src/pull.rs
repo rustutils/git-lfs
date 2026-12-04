@@ -37,7 +37,7 @@ pub enum PullCommandError {
 /// patterns.
 pub fn pull_with_filter(
     repo: &git_lfs_git::Repo,
-    args: &[String],
+    args: &[std::ffi::OsString],
     include: &[String],
     exclude: &[String],
 ) -> Result<(), PullCommandError> {

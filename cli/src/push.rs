@@ -11,6 +11,7 @@
 //! without actions and aren't sent again.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +19,7 @@ use git_lfs_api::ObjectSpec;
 use git_lfs_pointer::Oid;
 use git_lfs_transfer::Report;
 
-use crate::LfsFetcher;
+use crate::{LfsFetcher, ref_args};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PushCommandError {
@@ -53,9 +54,9 @@ pub struct PushOutcome {
 
 /// Arguments for [`push`].
 pub struct PushOptions<'a> {
-    pub args: &'a [String],
+    pub args: &'a [OsString],
     /// The non-empty lines of stdin, read when `stdin` is set.
-    pub stdin_lines: &'a [String],
+    pub stdin_lines: &'a [OsString],
     pub dry_run: bool,
     pub all: bool,
     pub stdin: bool,
@@ -88,7 +89,11 @@ pub fn push(
     };
 
     if opts.object_id {
-        return push_by_oid(repo, remote, effective_args, opts);
+        let oids: Vec<String> = effective_args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        return push_by_oid(repo, remote, &oids, opts);
     }
 
     if opts.all {
@@ -112,9 +117,10 @@ pub fn push(
     // Check refs first so a typo gets `Invalid ref argument` instead of
     // an error from `git rev-list`.
     for r in effective_args {
-        if !is_resolvable_ref(repo.cwd(), r) {
+        if !is_resolvable_ref(repo.cwd(), &ref_args::rev(repo.cwd(), r)) {
             return Err(PushCommandError::Usage(format!(
-                "Invalid ref argument: {r}"
+                "Invalid ref argument: {}",
+                r.to_string_lossy()
             )));
         }
     }
@@ -133,24 +139,26 @@ pub fn push(
 fn ref_updates(
     repo: &git_lfs_git::Repo,
     remote: &str,
-    refs: &[String],
+    refs: &[OsString],
 ) -> Result<Vec<RefUpdate>, git_lfs_git::Error> {
     let mut updates = Vec::with_capacity(refs.len());
     for name in refs {
         let out = Command::new("git")
             .arg("-C")
             .arg(repo.cwd())
-            .args(["rev-parse", "--symbolic-full-name", name, "--"])
+            .args(["rev-parse", "--symbolic-full-name"])
+            .arg(name)
+            .arg("--")
             .output()?;
         let full = String::from_utf8_lossy(&out.stdout);
         let full = full.lines().next().unwrap_or_default();
         let remote_ref = match full.strip_prefix("refs/heads/") {
             Some(branch) => git_lfs_git::refs::push_refspec_for(repo, Some(remote), branch)?,
             None if full.starts_with("refs/tags/") => full.to_owned(),
-            None => name.clone(),
+            None => name.to_string_lossy().into_owned(),
         };
         updates.push(RefUpdate {
-            local: name.clone(),
+            local: ref_args::rev(repo.cwd(), name),
             remote_ref: Some(remote_ref),
         });
     }
@@ -295,7 +303,7 @@ fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
 }
 
 /// Every local branch and tag, as full ref names.
-fn all_local_refs(cwd: &Path) -> Result<Vec<String>, PushCommandError> {
+fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, PushCommandError> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -311,11 +319,7 @@ fn all_local_refs(cwd: &Path) -> Result<Vec<String>, PushCommandError> {
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect())
+    Ok(ref_args::lines(&out.stdout))
 }
 
 /// A ref being pushed.
@@ -727,7 +731,8 @@ fn allow_incomplete_push(config: &git_lfs_git::Config) -> bool {
     config.bool("lfs.allowincompletepush", false)
 }
 
-/// Every ref under `refs/remotes/<remote>/`, as full ref names.
+/// Every ref under `refs/remotes/<remote>/`, as full ref names, or as
+/// [`ref_args::rev`] gives those that aren't UTF-8.
 pub(crate) fn remote_tracking_refs(
     cwd: &Path,
     remote: &str,
@@ -743,9 +748,8 @@ pub(crate) fn remote_tracking_refs(
             String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         ));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
+    Ok(ref_args::lines(&out.stdout)
+        .iter()
+        .map(|r| ref_args::rev(cwd, r))
         .collect())
 }

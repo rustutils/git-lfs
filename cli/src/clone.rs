@@ -101,7 +101,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
             // Without a checkout, only fetch, like upstream's `fetchRef`.
             // The index is empty, so the ref's tree is scanned instead.
             // Objects that fail are listed but don't fail the clone.
-            let head = ["HEAD".to_owned()];
+            let head = ["HEAD".into()];
             let opts = fetch::FetchOptions {
                 args: &head,
                 stdin_lines: &[],

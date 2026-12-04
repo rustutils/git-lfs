@@ -9,6 +9,7 @@
 //! on it. Concretely, the man pages and markdown documentation are
 //! automatically generated from the command-line definitions.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
@@ -399,7 +400,7 @@ pub struct FetchArgs {
     /// Optional remote name followed by refs. The first positional
     /// argument is treated as a remote name when it resolves; any
     /// following arguments are refs to fetch.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
 
     /// Specify `lfs.fetchinclude` just for this invocation; see
     /// INCLUDE AND EXCLUDE.
@@ -488,7 +489,7 @@ pub struct PullArgs {
     /// The first positional argument is treated as a remote name when
     /// it resolves; any following arguments are refs to fetch. With
     /// no arguments, the default remote is used.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
 
     /// Specify `lfs.fetchinclude` just for this invocation.
     #[arg(short = 'I', long, help_heading = FILTER)]
@@ -516,7 +517,7 @@ pub struct PushArgs {
     /// Refs (or, with `--object-id`, raw OIDs) to push. With `--all`,
     /// restricts the all-refs walk to these; with `--stdin`, ignored
     /// (a warning is emitted).
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
 
     /// Print the files that would be pushed, without actually pushing
     /// them.

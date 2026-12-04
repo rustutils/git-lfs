@@ -14,6 +14,7 @@
 //! drop objects by path, and objects already in the store are dropped
 //! unless `--refetch` is given.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -47,8 +48,8 @@ pub enum FetchCommandError {
 
 /// Arguments for [`fetch`].
 pub struct FetchOptions<'a> {
-    pub args: &'a [String],
-    pub stdin_lines: &'a [String],
+    pub args: &'a [OsString],
+    pub stdin_lines: &'a [OsString],
     pub dry_run: bool,
     pub json: bool,
     pub all: bool,
@@ -105,24 +106,33 @@ pub fn fetch(
 
     // A lone argument that is neither a remote nor a ref is reported as
     // an invalid remote, which t-fetch.sh checks.
+    let revs = |refs: &[OsString]| -> Vec<String> {
+        refs.iter()
+            .map(|r| crate::ref_args::rev(repo.cwd(), r))
+            .collect()
+    };
+    let is_remote = |arg: &OsString| is_remote_or_url(repo.config(), &arg.to_string_lossy());
     let (remote, ref_args): (Option<String>, Vec<String>) = if opts.stdin {
         let remote = opts
             .args
             .first()
-            .filter(|s| is_remote_or_url(repo.config(), s))
-            .cloned();
-        (remote, effective_args.to_vec())
+            .filter(|s| is_remote(s))
+            .map(|s| s.to_string_lossy().into_owned());
+        (remote, revs(effective_args))
     } else {
         match effective_args.split_first() {
-            Some((first, rest)) if is_remote_or_url(repo.config(), first) => {
-                (Some(first.clone()), rest.to_vec())
+            Some((first, rest)) if is_remote(first) => {
+                (Some(first.to_string_lossy().into_owned()), revs(rest))
             }
-            Some((first, rest)) if rest.is_empty() && !is_resolvable_ref(repo.cwd(), first) => {
+            Some((first, []))
+                if !is_resolvable_ref(repo.cwd(), &crate::ref_args::rev(repo.cwd(), first)) =>
+            {
                 return Err(FetchCommandError::Usage(format!(
-                    "Invalid remote name: {first:?}"
+                    "Invalid remote name: {:?}",
+                    first.to_string_lossy()
                 )));
             }
-            _ => (None, effective_args.to_vec()),
+            _ => (None, revs(effective_args)),
         }
     };
 
@@ -894,9 +904,8 @@ fn all_local_refs(cwd: &Path) -> Result<Vec<String>, FetchCommandError> {
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
+    Ok(crate::ref_args::lines(&out.stdout)
+        .iter()
+        .map(|r| crate::ref_args::rev(cwd, r))
         .collect())
 }

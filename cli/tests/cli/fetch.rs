@@ -959,3 +959,33 @@ fn fetch_fails_when_lfs_directory_has_wrong_permissions() {
     // So the test's directory can be removed.
     std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
+
+/// Not from the shell suite: a branch whose name isn't UTF-8 can be
+/// fetched by name, on the command line or with `--stdin`, as in
+/// upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn fetch_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let clone = clone(&t);
+    let branch = OsStr::from_bytes(b"br\xff");
+    clone
+        .git([OsStr::new("branch"), branch, OsStr::new("origin/newbranch")])
+        .ok();
+    clone
+        .lfs([OsStr::new("fetch"), OsStr::new("origin"), branch])
+        .ok();
+    clone.assert_local_object(&oid("b"), 1);
+
+    clone.remove_local_objects();
+    clone
+        .lfs_command()
+        .args(["fetch", "origin", "--stdin"])
+        .stdin(b"br\xff\n".to_vec())
+        .run()
+        .ok();
+    clone.assert_local_object(&oid("b"), 1);
+}

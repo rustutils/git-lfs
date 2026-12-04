@@ -39,6 +39,7 @@ mod pre_push;
 mod prune;
 mod pull;
 mod push;
+mod ref_args;
 mod smudge_fetcher;
 mod standalone_file;
 mod status;
@@ -314,16 +315,15 @@ pub(crate) fn open_store_with_alternates(
 
 /// The lines of stdin for `--stdin`, trimmed and without the empty ones.
 ///
-/// A line that isn't UTF-8 is kept, with the bad bytes replaced, so that
-/// it's reported as the invalid ref or object ID it is and the lines
-/// after it still count.
-fn read_stdin_lines() -> io::Result<Vec<String>> {
+/// A line needn't be UTF-8, as a ref name needn't be.
+fn read_stdin_lines() -> io::Result<Vec<std::ffi::OsString>> {
     let mut input = Vec::new();
     io::stdin().lock().read_to_end(&mut input)?;
     Ok(input
         .split(|&b| b == b'\n')
-        .map(|line| String::from_utf8_lossy(line).trim().to_owned())
+        .map(<[u8]>::trim_ascii)
         .filter(|line| !line.is_empty())
+        .map(ref_args::from_bytes)
         .collect())
 }
 
