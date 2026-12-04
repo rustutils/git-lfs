@@ -374,7 +374,7 @@ fn run_to_conflict(
         &store,
         &pointer,
         &mut out,
-        &lookup_path,
+        Path::new(&lookup_path),
         &smudge_extensions,
         Some(&repo_root_for_path),
     )?;

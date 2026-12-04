@@ -73,16 +73,8 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
                     return Ok(1);
                 }
             };
-            let leaf = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            build_pointer_with_extensions(
-                &mut file,
-                &leaf,
-                &opts.extensions,
-                &std::env::temp_dir(),
-            )?
+            let leaf = std::path::Path::new(path.file_name().unwrap_or_default());
+            build_pointer_with_extensions(&mut file, leaf, &opts.extensions, &std::env::temp_dir())?
         } else {
             // Hashed as it's read, so a large file isn't held in memory.
             let hashed = std::fs::File::open(path)

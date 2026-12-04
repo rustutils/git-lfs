@@ -36,3 +36,40 @@ fn ext() {
         assert_eq!(repo.lfs(args).ok().stdout(), want, "{args:?}");
     }
 }
+
+/// Not in t-ext: an extension gets a file name that isn't UTF-8 as it is,
+/// in place of `%f`, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn extension_gets_a_file_name_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let repo = t.init("ext-not-utf8");
+    let seen = repo.path().with_file_name("ext-not-utf8-seen");
+    let script = repo.path().with_file_name("ext-not-utf8-record");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\ncat\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let command = format!("{} %f", script.display());
+    repo.git(["config", "lfs.extension.record.clean", &command])
+        .ok();
+    repo.git(["config", "lfs.extension.record.smudge", &command])
+        .ok();
+    repo.git(["config", "lfs.extension.record.priority", "0"])
+        .ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    let file = OsStr::from_bytes(b"caf\xe9.dat");
+    std::fs::write(repo.path().join(file), "coffee\n").unwrap();
+    repo.git([OsStr::new("add"), file]).ok();
+
+    assert_eq!(std::fs::read(&seen).unwrap(), b"caf\xe9.dat");
+}

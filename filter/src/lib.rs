@@ -31,7 +31,9 @@
 //! [filter-process]: https://git-scm.com/docs/gitattributes#_long_running_filter_process
 //! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
 
+use std::ffi::OsString;
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
 use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 
@@ -40,11 +42,55 @@ use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 ///
 /// Splitting comes first, so a path with spaces stays one argument.
 /// `None` if the command is empty.
-pub(crate) fn extension_command(command: &str, path: &str) -> Option<(String, Vec<String>)> {
+pub(crate) fn extension_command(command: &str, path: &Path) -> Option<(String, Vec<OsString>)> {
     let mut pieces = command.split_whitespace();
     let prog = pieces.next()?.to_owned();
-    let args = pieces.map(|a| a.replace("%f", path)).collect();
+    let args = pieces
+        .map(|piece| {
+            let mut arg = OsString::new();
+            for (i, part) in piece.split("%f").enumerate() {
+                if i > 0 {
+                    arg.push(path);
+                }
+                arg.push(part);
+            }
+            arg
+        })
+        .collect();
     Some((prog, args))
+}
+
+/// A path as Git sent it, which needn't be UTF-8.
+///
+/// The bytes are kept on Unix. Elsewhere paths are Unicode, so bytes that
+/// aren't UTF-8 are replaced.
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(bytes).into()
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8_lossy(bytes).into_owned().into()
+    }
+}
+
+/// The bytes of `path` to give back to Git, the reverse of
+/// [`path_from_bytes`].
+pub(crate) fn path_to_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().into()
+    }
+    #[cfg(not(unix))]
+    {
+        match path.to_string_lossy() {
+            std::borrow::Cow::Borrowed(s) => s.as_bytes().into(),
+            std::borrow::Cow::Owned(s) => s.into_bytes().into(),
+        }
+    }
 }
 
 mod clean;
@@ -94,13 +140,19 @@ fn detect_pointer<R: Read>(input: &mut R) -> io::Result<(Vec<u8>, Option<Pointer
 
 #[cfg(test)]
 mod extension_tests {
+    use std::path::Path;
+
     use super::extension_command;
 
     #[test]
     fn a_path_with_spaces_stays_one_argument() {
-        let (prog, args) = extension_command("foo --file %f --flag", "my file.dat").unwrap();
+        let path = Path::new("my file.dat");
+        let (prog, args) = extension_command("foo --file %f --flag=%f.%f", path).unwrap();
         assert_eq!(prog, "foo");
-        assert_eq!(args, ["--file", "my file.dat", "--flag"]);
-        assert!(extension_command("  ", "x").is_none());
+        assert_eq!(
+            args,
+            ["--file", "my file.dat", "--flag=my file.dat.my file.dat"]
+        );
+        assert!(extension_command("  ", path).is_none());
     }
 }

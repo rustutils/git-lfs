@@ -90,7 +90,13 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, M
     let mut output_writer = BufWriter::new(out_file);
     // Extensions get the `--current` path as `%f`, since that's the file
     // Git writes the result to.
-    clean(&store, &mut input, &mut output_writer, current, &extensions)?;
+    clean(
+        &store,
+        &mut input,
+        &mut output_writer,
+        Path::new(current),
+        &extensions,
+    )?;
     use std::io::Write;
     output_writer.flush()?;
 
@@ -118,7 +124,7 @@ fn resolve_input(
         store,
         &mut src,
         &mut dst,
-        path,
+        Path::new(path),
         extensions,
         |p: &Pointer| fetcher.fetch(p),
     );

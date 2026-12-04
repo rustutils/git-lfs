@@ -82,14 +82,14 @@ fn format_fraction(done: u64, size: Option<u64>) -> String {
 ///
 /// For the filters, which handle one file at a time. Does nothing without
 /// `GIT_LFS_PROGRESS` or a name.
-pub(crate) fn log_file(event: &str, name: &str, size: u64) {
-    if name.is_empty() {
+pub(crate) fn log_file(event: &str, name: &Path, size: u64) {
+    if name.as_os_str().is_empty() {
         return;
     }
     // Opened once, for filter-process, which handles many files.
     static LOG: OnceLock<Option<ProgressLog>> = OnceLock::new();
     if let Some(log) = LOG.get_or_init(ProgressLog::from_env) {
-        log.line(event, 1, 1, size, Some(size), name);
+        log.line(event, 1, 1, size, Some(size), &name.to_string_lossy());
     }
 }
 

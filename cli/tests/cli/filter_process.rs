@@ -542,3 +542,44 @@ fn filter_process_downloads_delayed_files_in_one_batch() {
         assert_eq!(clone.read(&format!("{f}.dat")), format!("contents_{f}"));
     }
 }
+
+/// Not in the shell suite: a file whose name isn't UTF-8 is delayed too,
+/// and named back to Git exactly, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn filter_process_delays_a_file_name_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let name = "filter_process_delay_not_utf8";
+    t.remote(name);
+    let repo = t.clone(name, "repo");
+    repo.lfs(["track", "*.dat"]).ok();
+    let file = OsStr::from_bytes(b"caf\xe9.dat");
+    std::fs::write(repo.path().join(file), "coffee").unwrap();
+    repo.write("a.dat", "contents_a");
+    repo.commit_all("add two files");
+    repo.git(["push", "origin", "main"]).ok();
+
+    let dir = format!("{name}-assert");
+    let run = t
+        .repo("")
+        .command("git")
+        .args(
+            FILTER_PROCESS_ONLY
+                .iter()
+                .copied()
+                .chain(["clone", &t.remote_url(name), &dir]),
+        )
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok();
+    let batches = run.lines_with(&["tq: sending batch of size"]);
+    assert_eq!(batches.len(), 1, "{run}");
+    assert!(batches[0].ends_with("tq: sending batch of size 2"), "{run}");
+    let clone = t.repo(&dir);
+    assert_eq!(std::fs::read(clone.path().join(file)).unwrap(), b"coffee");
+    assert_eq!(clone.read("a.dat"), "contents_a");
+}

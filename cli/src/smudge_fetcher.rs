@@ -93,13 +93,13 @@ impl SmudgeFetcher {
                 return;
             }
         };
-        let mut names: HashMap<String, &str> = HashMap::new();
+        let mut names: HashMap<String, &std::path::Path> = HashMap::new();
         let mut specs = Vec::new();
         for object in objects {
             let oid = object.pointer.oid.to_string();
             if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(oid) {
                 specs.push(ObjectSpec::new(entry.key().clone(), object.pointer.size));
-                entry.insert(&object.pathname);
+                entry.insert(object.pathname.as_path());
             }
         }
         fetcher.set_progress_names(&names);

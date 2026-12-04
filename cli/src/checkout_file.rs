@@ -140,7 +140,7 @@ pub fn checkout_entry(
         store,
         pointer,
         &mut out,
-        &rel_str,
+        rel,
         smudge_extensions,
         Some(repo_root),
     )?;

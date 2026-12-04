@@ -37,6 +37,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- A pointer extension gets a file name that isn't UTF-8 as it is, in place
+  of `%f`, like upstream. Before, the bytes that aren't UTF-8 were replaced.
+  A checkout also delays such a file and downloads its object with the
+  others.
 - `git push` works with a branch whose name isn't UTF-8, and `git lfs
   push`, `fetch`, and `pull` accept such a ref as an argument or on stdin,
   like upstream. Before, the pre-push hook failed and the commands refused

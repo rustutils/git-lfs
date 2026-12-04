@@ -11,14 +11,15 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, Write};
+use std::path::{Path, PathBuf};
 
 use git_lfs_git::pktline;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 use crate::{
-    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, detect_pointer,
-    smudge_with_fetch, spool,
+    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, detect_pointer, path_from_bytes,
+    path_to_bytes, smudge_with_fetch, spool,
 };
 
 /// Things that can go wrong while running [`filter_process`].
@@ -47,7 +48,7 @@ pub enum FilterProcessError {
 #[non_exhaustive]
 pub struct SmudgeRequest<'a> {
     /// The file's path in the working tree.
-    pub pathname: &'a str,
+    pub pathname: &'a Path,
     /// The commit or tree being checked out, from Git's `treeish`
     /// metadata. Git leaves it out in some cases, such as a sparse
     /// checkout.
@@ -62,7 +63,7 @@ pub struct DelayedObject {
     /// The object's pointer.
     pub pointer: Pointer,
     /// The file's path in the working tree.
-    pub pathname: String,
+    pub pathname: PathBuf,
     /// The request's treeish, as in [`SmudgeRequest`].
     pub treeish: Option<String>,
 }
@@ -118,8 +119,8 @@ where
 ///
 /// When `skip_smudge` is set (as by `GIT_LFS_SKIP_SMUDGE`), smudge requests
 /// get the pointer back unchanged. So do paths for which
-/// `smudge_path_filter` returns false. Clean requests are unaffected by
-/// either.
+/// `smudge_path_filter` returns false. It gets the path with any bytes
+/// that aren't UTF-8 replaced. Clean requests are unaffected by either.
 ///
 /// Smudge requests whose content isn't a pointer are passed through, and
 /// their paths are listed on stderr at the end of the session as files that
@@ -145,12 +146,12 @@ where
 
     let can_delay = handshake(&mut reader, &mut writer)?;
 
-    let mut malformed: Vec<String> = Vec::new();
+    let mut malformed: Vec<PathBuf> = Vec::new();
     // Delayed requests whose objects haven't been downloaded yet.
     let mut pending: Vec<DelayedObject> = Vec::new();
     // The pointers of delayed files, by path, until Git asks for them
     // again, without the content.
-    let mut delayed: HashMap<String, Pointer> = HashMap::new();
+    let mut delayed: HashMap<PathBuf, Pointer> = HashMap::new();
 
     loop {
         // EOF between requests is how git ends the session.
@@ -165,14 +166,14 @@ where
 
         let Headers {
             map: headers,
-            lossy,
+            pathname,
         } = headers;
+        let pathname = pathname.as_path();
         let mut payload = Payload::new(&mut reader);
         let command = headers
             .get("command")
             .ok_or(FilterProcessError::MissingHeader("command"))?
             .clone();
-        let pathname = headers.get("pathname").map(String::as_str).unwrap_or("");
         let request = SmudgeRequest {
             pathname,
             treeish: headers.get("treeish").map(String::as_str),
@@ -191,15 +192,12 @@ where
                     content = spool(&mut pointer.encode().as_bytes(), &store.tmp_dir())?;
                 }
                 content.rewind()?;
-                if skip_smudge || !smudge_path_filter(pathname) {
+                if skip_smudge || !smudge_path_filter(&pathname.to_string_lossy()) {
                     process_smudge_passthrough(&mut writer, &mut content)?;
                     writer.flush()?;
                     continue;
                 }
-                // A path that isn't UTF-8 can't be named back to Git
-                // exactly, so it isn't delayed.
-                let may_delay =
-                    can_delay && !lossy && headers.get("can-delay").is_some_and(|v| v == "1");
+                let may_delay = can_delay && headers.get("can-delay").is_some_and(|v| v == "1");
                 if may_delay {
                     let (_, pointer) = detect_pointer(&mut content)?;
                     content.rewind()?;
@@ -239,7 +237,10 @@ where
                     fetch.fetch_delayed(&pending);
                 }
                 for object in pending.drain(..) {
-                    writer.write_text(&format!("pathname={}", object.pathname))?;
+                    let mut line = b"pathname=".to_vec();
+                    line.extend_from_slice(&path_to_bytes(&object.pathname));
+                    line.push(b'\n');
+                    writer.write_data(&line)?;
                 }
                 writer.write_flush()?;
                 writer.write_text("status=success")?;
@@ -256,7 +257,7 @@ where
     Ok(())
 }
 
-fn report_malformed(malformed: &[String]) {
+fn report_malformed(malformed: &[PathBuf]) {
     let stderr = io::stderr();
     let mut out = stderr.lock();
     let header = if malformed.len() == 1 {
@@ -272,7 +273,7 @@ fn report_malformed(malformed: &[String]) {
     };
     let _ = out.write_all(header.as_bytes());
     for name in malformed {
-        let _ = writeln!(out, "\t{name}");
+        let _ = writeln!(out, "\t{}", name.display());
     }
 }
 
@@ -331,52 +332,59 @@ fn handshake<R: Read, W: Write>(
 
 /// A request's headers.
 struct Headers {
+    /// Every header but `pathname`, with any bytes that aren't UTF-8
+    /// replaced.
     map: HashMap<String, String>,
-    /// Whether a header wasn't UTF-8, and had bytes replaced.
-    lossy: bool,
+    /// The `pathname` header, which needn't be UTF-8, or empty if there
+    /// wasn't one.
+    pathname: PathBuf,
 }
 
 fn read_headers<R: Read>(
     reader: &mut pktline::Reader<R>,
 ) -> Result<Option<Headers>, FilterProcessError> {
-    let first = read_header(reader)?;
-    let Some((first, mut lossy)) = first else {
+    let Some(first) = read_header(reader)? else {
         // Git doesn't send a bare flush here. Treat it as the end.
         return Ok(None);
     };
-    let mut map = HashMap::new();
-    insert_kv(&mut map, &first);
-    while let Some((line, replaced)) = read_header(reader)? {
-        insert_kv(&mut map, &line);
-        lossy |= replaced;
+    let mut headers = Headers {
+        map: HashMap::new(),
+        pathname: PathBuf::new(),
+    };
+    headers.insert(&first);
+    while let Some(line) = read_header(reader)? {
+        headers.insert(&line);
     }
-    Ok(Some(Headers { map, lossy }))
+    Ok(Some(headers))
 }
 
-/// Read one header line, and whether bytes were replaced, or `None` for a
-/// flush packet.
-///
-/// A file name needn't be UTF-8, and failing here would end the whole
-/// session. Bytes that aren't are replaced, which only changes the name
-/// shown in messages, matched against the fetch filters, and given to
-/// extensions.
-fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<(String, bool)>> {
+impl Headers {
+    /// Add the header `line`, `key=value`.
+    fn insert(&mut self, line: &[u8]) {
+        let Some(eq) = line.iter().position(|&b| b == b'=') else {
+            return;
+        };
+        let (key, value) = (&line[..eq], &line[eq + 1..]);
+        if key == b"pathname" {
+            self.pathname = path_from_bytes(value);
+        } else {
+            self.map.insert(
+                String::from_utf8_lossy(key).into_owned(),
+                String::from_utf8_lossy(value).into_owned(),
+            );
+        }
+    }
+}
+
+/// Read one header line, without its LF, or `None` for a flush packet.
+fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<Vec<u8>>> {
     let Some(mut bytes) = reader.read_packet()?.into_data()? else {
         return Ok(None);
     };
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
-    Ok(Some(match String::from_utf8(bytes) {
-        Ok(line) => (line, false),
-        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
-    }))
-}
-
-fn insert_kv(map: &mut HashMap<String, String>, line: &str) {
-    if let Some((k, v)) = line.split_once('=') {
-        map.insert(k.to_owned(), v.to_owned());
-    }
+    Ok(Some(bytes))
 }
 
 /// The content of one request: the data of each packet up to the flush
@@ -459,7 +467,7 @@ fn process_clean<R: Read, W: Write>(
     store: &Store,
     writer: &mut pktline::Writer<W>,
     payload: &mut Payload<'_, R>,
-    pathname: &str,
+    pathname: &Path,
     extensions: &[ExtensionCommands],
 ) -> Result<(), FilterProcessError> {
     let mut pointer = Vec::new();
@@ -470,7 +478,7 @@ fn process_clean<R: Read, W: Write>(
         Ok(_) => sink.write_all(&pointer),
         Err(e) => {
             // Git only learns success or error, so say why.
-            log::error!("git-lfs: can't clean {pathname}: {e}");
+            log::error!("git-lfs: can't clean {}: {e}", pathname.display());
             Err(io::Error::other(e.to_string()))
         }
     });
@@ -522,7 +530,9 @@ where
                 let line = e.download_error_line();
                 match &line {
                     Some(line) => log::error!("{line}"),
-                    None => log::error!("git-lfs: can't smudge {}: {e}", request.pathname),
+                    None => {
+                        log::error!("git-lfs: can't smudge {}: {e}", request.pathname.display())
+                    }
                 }
                 // Only a failed download is skipped, and nothing has been
                 // written yet, so the pointer goes out in its place.
@@ -725,7 +735,14 @@ mod tests {
         let (_t, store) = fixture();
         // Pre-populate the store via clean(), then ask filter-process to smudge.
         let mut pointer = Vec::new();
-        clean(&store, &mut { &b"smudge a\n"[..] }, &mut pointer, "", &[]).unwrap();
+        clean(
+            &store,
+            &mut { &b"smudge a\n"[..] },
+            &mut pointer,
+            std::path::Path::new(""),
+            &[],
+        )
+        .unwrap();
 
         let input = handshake_input()
             .text("command=smudge")
@@ -799,7 +816,14 @@ mod tests {
         // Build the pointer text by cleaning, then wipe the object so the
         // smudge will miss and exercise the fetch path.
         let mut pointer = Vec::new();
-        clean(&store, &mut { &content[..] }, &mut pointer, "", &[]).unwrap();
+        clean(
+            &store,
+            &mut { &content[..] },
+            &mut pointer,
+            std::path::Path::new(""),
+            &[],
+        )
+        .unwrap();
         let parsed = git_lfs_pointer::Pointer::parse(&pointer).unwrap();
         std::fs::remove_file(store.object_path(parsed.oid)).unwrap();
 
@@ -856,8 +880,12 @@ mod tests {
         }
 
         fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
-            self.batches
-                .push(objects.iter().map(|o| o.pathname.clone()).collect());
+            self.batches.push(
+                objects
+                    .iter()
+                    .map(|o| o.pathname.to_string_lossy().into_owned())
+                    .collect(),
+            );
             self.store.insert(&mut { self.content }).unwrap();
         }
     }
@@ -867,7 +895,14 @@ mod tests {
         let (_t, store) = fixture();
         let content = b"delayed\n";
         let mut pointer = Vec::new();
-        clean(&store, &mut { &content[..] }, &mut pointer, "", &[]).unwrap();
+        clean(
+            &store,
+            &mut { &content[..] },
+            &mut pointer,
+            std::path::Path::new(""),
+            &[],
+        )
+        .unwrap();
         let parsed = Pointer::parse(&pointer).unwrap();
         std::fs::remove_file(store.object_path(parsed.oid)).unwrap();
 

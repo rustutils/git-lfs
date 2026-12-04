@@ -80,7 +80,7 @@ pub fn clean<R: Read, W: Write>(
     store: &Store,
     input: &mut R,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
     let outcome = clean_content(store, input, output, path, &with_clean(extensions))?;
@@ -94,7 +94,7 @@ fn clean_content<R: Read, W: Write>(
     store: &Store,
     input: &mut R,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[&ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
     let (head, maybe_pointer) = detect_pointer(input)?;
@@ -135,7 +135,7 @@ fn clean_content<R: Read, W: Write>(
 /// the store's [`tmp_dir`](Store::tmp_dir) or [`std::env::temp_dir`].
 pub fn build_pointer_with_extensions<R: Read>(
     input: &mut R,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Pointer, CleanError> {
@@ -169,7 +169,7 @@ struct Chain {
 /// An extension that exits with an error fails the whole chain.
 fn run_chain<R: Read>(
     input: &mut R,
-    path: &str,
+    path: &Path,
     extensions: &[&ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Chain, CleanError> {
@@ -257,7 +257,14 @@ mod tests {
 
     fn run(store: &Store, input: &[u8]) -> (CleanOutcome, Vec<u8>) {
         let mut out = Vec::new();
-        let outcome = clean(store, &mut { input }, &mut out, "", &[]).unwrap();
+        let outcome = clean(
+            store,
+            &mut { input },
+            &mut out,
+            std::path::Path::new(""),
+            &[],
+        )
+        .unwrap();
         (outcome, out)
     }
 
@@ -403,7 +410,14 @@ mod tests {
         }];
 
         let mut out = Vec::new();
-        let outcome = clean(&store, &mut &b"abc"[..], &mut out, "foo.txt", &exts).unwrap();
+        let outcome = clean(
+            &store,
+            &mut &b"abc"[..],
+            &mut out,
+            std::path::Path::new("foo.txt"),
+            &exts,
+        )
+        .unwrap();
 
         let pointer = match outcome {
             CleanOutcome::Stored(p) => p,
@@ -447,7 +461,14 @@ mod tests {
             smudge: String::new(),
         }];
         let mut out = Vec::new();
-        let outcome = clean(&store, &mut pointer_text.as_bytes(), &mut out, "x", &exts).unwrap();
+        let outcome = clean(
+            &store,
+            &mut pointer_text.as_bytes(),
+            &mut out,
+            std::path::Path::new("x"),
+            &exts,
+        )
+        .unwrap();
         assert!(matches!(outcome, CleanOutcome::Passthrough(_)));
         assert_eq!(out, pointer_text.as_bytes());
     }
@@ -465,7 +486,14 @@ mod tests {
             smudge: String::new(),
         }];
         let mut out = Vec::new();
-        let err = clean(&store, &mut &b"hello"[..], &mut out, "x", &exts).unwrap_err();
+        let err = clean(
+            &store,
+            &mut &b"hello"[..],
+            &mut out,
+            std::path::Path::new("x"),
+            &exts,
+        )
+        .unwrap_err();
         assert!(matches!(err, CleanError::ExtensionFailed { .. }), "{err:?}");
         // The output was the input, so its OID is the input's.
         let oid = Oid::digest(b"hello");
@@ -482,7 +510,14 @@ mod tests {
             smudge: String::new(),
         }];
         let mut out = Vec::new();
-        let err = clean(&store, &mut &b"hello"[..], &mut out, "x", &exts).unwrap_err();
+        let err = clean(
+            &store,
+            &mut &b"hello"[..],
+            &mut out,
+            std::path::Path::new("x"),
+            &exts,
+        )
+        .unwrap_err();
         assert!(
             matches!(err, CleanError::ExtensionFailed { .. }),
             "got {err:?}"

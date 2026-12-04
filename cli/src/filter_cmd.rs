@@ -23,10 +23,8 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
     let mut input: Box<dyn Read> = Box::new(stdin);
     let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
     let extensions = ExtensionCommands::from_config(repo.config());
-    let path_str = path
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    git_lfs_filter::clean(&store, &mut input, &mut output, &path_str, &extensions)?;
+    let path = path.unwrap_or(Path::new(""));
+    git_lfs_filter::clean(&store, &mut input, &mut output, path, &extensions)?;
     output.flush()?;
     Ok(0)
 }
@@ -48,9 +46,6 @@ pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outc
     } else {
         let mut fetcher = SmudgeFetcher::new(repo, &store);
         let smudge_extensions = ExtensionCommands::from_config(repo.config());
-        let path_str = path
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
         // A path that `lfs.fetchinclude` or `lfs.fetchexclude`
         // filters out gets the pointer, as in filter-process.
         let include_set = fetch::build_pattern_set(repo.config(), &[], "lfs.fetchinclude")?;
@@ -68,7 +63,7 @@ pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outc
                 &store,
                 &mut input,
                 &mut output,
-                &path_str,
+                path.unwrap_or(Path::new("")),
                 &smudge_extensions,
                 |p| fetcher.fetch_plain(p),
             );

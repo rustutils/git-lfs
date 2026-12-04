@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use git_lfs_pointer::{Oid, Pointer};
@@ -38,10 +38,10 @@ pub enum SmudgeError {
     /// The fetch closure passed to [`smudge_with_fetch`] failed.
     ///
     /// Displays with upstream's wording, which the shell tests match.
-    #[error("Error downloading {path} ({oid}): {source}")]
+    #[error("Error downloading {} ({oid}): {source}", path.display())]
     FetchFailed {
         /// The path being smudged.
-        path: String,
+        path: PathBuf,
         oid: Oid,
         #[source]
         source: FetchError,
@@ -86,7 +86,8 @@ impl SmudgeError {
         };
         let short = &oid.to_string()[..7];
         Some(format!(
-            "Error downloading object: {path} ({short}): Smudge error: {self}"
+            "Error downloading object: {} ({short}): Smudge error: {self}",
+            path.display()
         ))
     }
 }
@@ -105,7 +106,7 @@ pub fn smudge<R: Read, W: Write>(
     store: &Store,
     input: &mut R,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
 ) -> Result<SmudgeOutcome, SmudgeError> {
     let (head, maybe_pointer) = detect_pointer(input)?;
@@ -140,7 +141,7 @@ pub fn smudge_with_fetch<R, W, F>(
     store: &Store,
     input: &mut R,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
     fetch: F,
 ) -> Result<SmudgeOutcome, SmudgeError>
@@ -164,7 +165,7 @@ fn smudge_or_fetch<R, W, F>(
     store: &Store,
     input: &mut R,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
     mut fetch: F,
 ) -> Result<SmudgeOutcome, SmudgeError>
@@ -202,7 +203,7 @@ pub fn smudge_object_to<W: Write>(
     store: &Store,
     pointer: &Pointer,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
     spawn_cwd: Option<&Path>,
 ) -> Result<(), SmudgeError> {
@@ -218,7 +219,7 @@ fn apply_smudge_chain<W: Write>(
     store: &Store,
     pointer: &Pointer,
     output: &mut W,
-    path: &str,
+    path: &Path,
     extensions: &[ExtensionCommands],
     spawn_cwd: Option<&Path>,
 ) -> Result<(), SmudgeError> {
@@ -315,14 +316,27 @@ mod tests {
 
     fn run(store: &Store, input: &[u8]) -> (Result<SmudgeOutcome, SmudgeError>, Vec<u8>) {
         let mut out = Vec::new();
-        let outcome = smudge(store, &mut { input }, &mut out, "", &[]);
+        let outcome = smudge(
+            store,
+            &mut { input },
+            &mut out,
+            std::path::Path::new(""),
+            &[],
+        );
         (outcome, out)
     }
 
     /// Insert content via the clean filter and return the resulting pointer text.
     fn clean_into(store: &Store, content: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        clean(store, &mut { content }, &mut out, "", &[]).unwrap();
+        clean(
+            store,
+            &mut { content },
+            &mut out,
+            std::path::Path::new(""),
+            &[],
+        )
+        .unwrap();
         out
     }
 
@@ -365,7 +379,14 @@ mod tests {
         ] {
             let pointer_text = clean_into(&store, content);
             let mut out = Vec::new();
-            smudge(&store, &mut { &pointer_text[..] }, &mut out, "", &[]).unwrap();
+            smudge(
+                &store,
+                &mut { &pointer_text[..] },
+                &mut out,
+                std::path::Path::new(""),
+                &[],
+            )
+            .unwrap();
             assert_eq!(out, content, "round-trip failed for {content:?}");
         }
     }
@@ -445,7 +466,7 @@ mod tests {
             &store,
             &mut { &pointer_text[..] },
             &mut out,
-            "",
+            std::path::Path::new(""),
             &[],
             |p: &Pointer| {
                 // "Download" by inserting the bytes synchronously.
@@ -468,7 +489,7 @@ mod tests {
             &store,
             &mut { pointer_text.as_bytes() },
             &mut out,
-            "",
+            std::path::Path::new(""),
             &[],
             |_p: &Pointer| Err("server is on fire".into()),
         );
@@ -492,7 +513,7 @@ mod tests {
             &store,
             &mut { pointer_text.as_bytes() },
             &mut out,
-            "",
+            std::path::Path::new(""),
             &[],
             |_p: &Pointer| Ok(()),
         );
@@ -513,7 +534,7 @@ mod tests {
             &store,
             &mut { &pointer_text[..] },
             &mut out,
-            "",
+            std::path::Path::new(""),
             &[],
             |_p: &Pointer| {
                 calls += 1;
@@ -554,7 +575,7 @@ mod tests {
             &store,
             &mut &b"abc"[..],
             &mut pointer_buf,
-            "foo.txt",
+            std::path::Path::new("foo.txt"),
             &clean_exts,
         )
         .unwrap();
@@ -565,7 +586,7 @@ mod tests {
             &store,
             &mut pointer_buf.as_slice(),
             &mut out,
-            "foo.txt",
+            std::path::Path::new("foo.txt"),
             &smudge_exts,
         )
         .unwrap();
@@ -583,7 +604,14 @@ mod tests {
             smudge: String::new(),
         }];
         let mut pointer_buf = Vec::new();
-        crate::clean(&store, &mut &b"abc"[..], &mut pointer_buf, "x", &clean_exts).unwrap();
+        crate::clean(
+            &store,
+            &mut &b"abc"[..],
+            &mut pointer_buf,
+            std::path::Path::new("x"),
+            &clean_exts,
+        )
+        .unwrap();
 
         // Doesn't undo the clean extension, so its output won't match.
         let wrong = vec![ExtensionCommands {
@@ -593,7 +621,14 @@ mod tests {
             smudge: "tr A-Z b-z".into(),
         }];
         let mut out = Vec::new();
-        let err = smudge(&store, &mut pointer_buf.as_slice(), &mut out, "x", &wrong).unwrap_err();
+        let err = smudge(
+            &store,
+            &mut pointer_buf.as_slice(),
+            &mut out,
+            std::path::Path::new("x"),
+            &wrong,
+        )
+        .unwrap_err();
         assert!(matches!(err, SmudgeError::OidMismatch { .. }), "{err:?}");
         assert!(out.is_empty(), "wrote {out:?}");
     }
@@ -610,7 +645,14 @@ mod tests {
              size 12345\n",
         );
         let mut out = Vec::new();
-        let err = smudge(&store, &mut pointer_text.as_bytes(), &mut out, "x", &[]).unwrap_err();
+        let err = smudge(
+            &store,
+            &mut pointer_text.as_bytes(),
+            &mut out,
+            std::path::Path::new("x"),
+            &[],
+        )
+        .unwrap_err();
         // The store doesn't have the object, so ObjectMissing comes first.
         // ExtensionNotConfigured would only surface once it's present.
         assert!(matches!(err, SmudgeError::ObjectMissing(_)));
