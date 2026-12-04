@@ -1,0 +1,42 @@
+# Checked in CI with `cargo deny check`.
+
+[graph]
+all-features = true
+
+[advisories]
+# Unmaintained crates fail the check only when we depend on them directly.
+# For the others, we'd have to wait for a release of the crate between.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = [
+    # The Marvin attack on rsa, which has no fixed release. Only the test
+    # server uses rsa, through rcgen, and it's never published.
+    { id = "RUSTSEC-2023-0071", reason = "only in the test server" },
+]
+
+[licenses]
+# Licenses that are compatible with shipping the binary under MIT.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The test helpers and xtask aren't published.
+ignore = true
+
+[bans]
+# Duplicates only cost build time, and most come from crates between.
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal crates depend on each other by path, through the workspace.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

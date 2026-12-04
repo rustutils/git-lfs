@@ -62,7 +62,8 @@ new one.
 - **Workspace dependencies.** Any dependency used by two or more crates has its
   version in the root `[workspace.dependencies]`. Internal crates always go
   through it too, as `git-lfs-foo = { workspace = true }`, never as a path
-  dependency.
+  dependency. `cargo deny check` checks their advisories, licenses and
+  sources against `deny.toml`, as CI does.
 
 ### Behavior worth knowing
 

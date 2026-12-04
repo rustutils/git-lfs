@@ -21,6 +21,7 @@ variables:
   # Bumping these also invalidates the bin cache, which is keyed on this file.
   CARGO_DEB_VERSION: "3.6.4"
   CARGO_GENERATE_RPM_VERSION: "0.20.0"
+  CARGO_DENY_VERSION: "0.22.1"
   ALPINE_VERSION: "3.23"
 
 # Jobs pick caches with these anchors, because GitLab merges cache lists
@@ -69,6 +70,20 @@ lint:
     - cargo clippy --workspace --all-targets -- -Dwarnings
     # In script, not after_script, so it queries the server cargo used.
     - sccache --show-stats || true
+
+# Advisories, licenses and sources of the dependencies, per deny.toml. A
+# weekly scheduled pipeline runs it too, since advisories appear without any
+# commit of ours.
+deny:
+  extends: .rust
+  stage: lint
+  cache:
+    - *cache-registry
+    - *cache-bin
+    - *cache-sccache
+  script:
+    - cargo install --locked --version "$CARGO_DENY_VERSION" cargo-deny
+    - cargo deny --locked check
 
 test:
   extends: .rust
