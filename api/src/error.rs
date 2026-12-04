@@ -43,8 +43,8 @@ pub fn with_causes(error: &dyn std::error::Error) -> String {
 #[non_exhaustive]
 pub enum ApiError {
     /// Network, TLS, or connection failure.
-    #[error("transport error: {}", with_causes(.0))]
-    Transport(#[from] reqwest::Error),
+    #[error(transparent)]
+    Transport(#[from] TransportError),
 
     /// The server returned a non-success HTTP status.
     ///
@@ -69,21 +69,21 @@ pub enum ApiError {
         retry_after: Option<Duration>,
     },
 
-    /// A response body couldn't be read, or didn't match the expected
-    /// schema.
-    #[error("malformed response body: {0}")]
-    Decode(String),
-
     /// A request body or query couldn't be serialized.
-    #[error("serializing request: {0}")]
-    Encode(String),
+    #[error("can't encode the request's {what}")]
+    Encode {
+        /// What was being encoded, such as `body`.
+        what: &'static str,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
 
     /// The `href` from `git-lfs-authenticate` isn't a URL.
-    #[error("ssh href {href:?}: {message}")]
+    #[error("git-lfs-authenticate returned an invalid href {href:?}")]
     InvalidHref {
         href: String,
-        /// Why it couldn't be parsed.
-        message: String,
+        #[source]
+        source: url::ParseError,
     },
 
     /// A credential helper failed to store credentials that worked.
@@ -96,24 +96,29 @@ pub enum ApiError {
 
     /// A task running a credential helper or `git-lfs-authenticate`
     /// panicked or was cancelled.
-    #[error("{0}")]
-    Task(String),
+    #[error("the {what} task failed")]
+    Task {
+        /// What the task was running, such as `credential helper`.
+        what: &'static str,
+        #[source]
+        source: tokio::task::JoinError,
+    },
 
-    /// A successful response's body wasn't the expected JSON.
+    /// A successful response's body wasn't what the API returns.
     ///
     /// Displays with upstream's wording, which the shell tests match.
-    #[error("Unable to parse HTTP response for {method} {url}: {message}")]
+    #[error("Unable to parse HTTP response for {method} {url}")]
     ResponseParse {
         /// Request method, such as `POST`.
         method: String,
         /// URL the response came from, after redirects.
         url: String,
-        /// The JSON parser's error.
-        message: String,
+        #[source]
+        source: ResponseError,
     },
 
     /// The request URL couldn't be built from the endpoint.
-    #[error("url error: {0}")]
+    #[error("can't build the request URL")]
     Url(#[from] url::ParseError),
 
     /// No credential helper could supply credentials after a 401.
@@ -144,9 +149,120 @@ pub enum ApiError {
     /// Returned by an [`SshResolver`](crate::SshResolver).
     #[error(transparent)]
     SshAuth(#[from] git_lfs_creds::SshAuthError),
-    /// A redirect wasn't followed: from HTTPS to HTTP, or one too many.
-    #[error("{0}")]
-    Redirect(String),
+    /// A redirect wasn't followed.
+    #[error(transparent)]
+    Redirect(#[from] RedirectError),
+}
+
+/// Why a response body wasn't what the API returns.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ResponseError {
+    /// The body couldn't be read.
+    #[error("can't read the body")]
+    Read(#[source] std::io::Error),
+    /// The body isn't the expected JSON.
+    #[error("the body isn't the expected JSON")]
+    Json(#[source] serde_json::Error),
+    /// The body is missing something it must have.
+    #[error("the body has no {0}")]
+    Missing(&'static str),
+}
+
+/// A redirect that wasn't followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RedirectError {
+    /// One redirect more than allowed.
+    #[error("too many redirects")]
+    TooMany,
+    /// From HTTPS to HTTP.
+    #[error("refusing insecure redirect: HTTPS to HTTP")]
+    Insecure,
+}
+
+/// A request that failed before a response came back, such as for a
+/// refused connection or an untrusted certificate.
+///
+/// The message says what failed, from the kind of error. The trace below
+/// starts at the cause, without reqwest's message and hyper's "client
+/// error" layer, which say nothing more.
+#[derive(Debug)]
+pub struct TransportError(reqwest::Error);
+
+impl TransportError {
+    /// The reqwest error.
+    pub fn reqwest(&self) -> &reqwest::Error {
+        &self.0
+    }
+
+    /// The reqwest error, taken out.
+    pub fn into_reqwest(self) -> reqwest::Error {
+        self.0
+    }
+
+    /// The operating system's error underneath, if there is one, such as
+    /// for a refused connection.
+    pub fn io_error(&self) -> Option<&std::io::Error> {
+        let mut layer = std::error::Error::source(&self.0);
+        while let Some(e) = layer {
+            if let Some(io) = e.downcast_ref::<std::io::Error>() {
+                return Some(io);
+            }
+            layer = e.source();
+        }
+        None
+    }
+}
+
+impl From<reqwest::Error> for TransportError {
+    fn from(e: reqwest::Error) -> Self {
+        Self(e)
+    }
+}
+
+impl From<reqwest::Error> for ApiError {
+    fn from(e: reqwest::Error) -> Self {
+        Self::Transport(e.into())
+    }
+}
+
+impl std::fmt::Display for TransportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let e = &self.0;
+        let Some(url) = e.url() else {
+            return f.write_str("the HTTP request failed");
+        };
+        if e.is_connect() {
+            let host = url.host_str().unwrap_or_default();
+            return match url.port_or_known_default() {
+                Some(port) => write!(f, "can't connect to {host}:{port}"),
+                None => write!(f, "can't connect to {host}"),
+            };
+        }
+        // Signed action URLs carry credentials in the query.
+        let mut url = url.clone();
+        url.set_query(None);
+        if e.is_timeout() {
+            write!(f, "the request to {url} timed out")
+        } else if e.is_body() || e.is_decode() {
+            write!(f, "can't read the response from {url}")
+        } else {
+            write!(f, "the request to {url} failed")
+        }
+    }
+}
+
+impl std::error::Error for TransportError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        let mut layer = std::error::Error::source(&self.0);
+        while let Some(e) = layer
+            && e.to_string().starts_with("client error (")
+        {
+            layer = e.source();
+        }
+        layer
+    }
 }
 
 /// Render an [`ApiError::Status`] for the user.

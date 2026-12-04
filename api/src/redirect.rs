@@ -8,7 +8,7 @@
 use reqwest::header::{AUTHORIZATION, COOKIE, LOCATION};
 use reqwest::{Client, Request, Response, StatusCode, Url};
 
-use crate::error::ApiError;
+use crate::error::{ApiError, RedirectError};
 
 /// How many redirects one request may follow, as in upstream's
 /// `DoWithRedirect`.
@@ -69,7 +69,7 @@ pub async fn send_with_redirects(
             return Ok(response);
         };
         if redirects == MAX_REDIRECTS {
-            return Err(ApiError::Redirect("too many redirects".into()));
+            return Err(RedirectError::TooMany.into());
         }
         if !redirect_keeps_credentials(next.url(), &location)? {
             send_credentials = false;
@@ -146,9 +146,7 @@ fn redirect_target(response: &Response) -> Option<Url> {
 /// port stay the same.
 pub fn redirect_keeps_credentials(from: &Url, to: &Url) -> Result<bool, ApiError> {
     if from.scheme() == "https" && to.scheme() == "http" {
-        return Err(ApiError::Redirect(
-            "refusing insecure redirect: HTTPS to HTTP".into(),
-        ));
+        return Err(RedirectError::Insecure.into());
     }
     Ok(from.origin() == to.origin())
 }
@@ -188,7 +186,7 @@ mod tests {
     fn https_to_http_is_refused() {
         assert!(matches!(
             keeps("https://a.test/x", "http://a.test/x"),
-            Err(ApiError::Redirect(_))
+            Err(ApiError::Redirect(RedirectError::Insecure))
         ));
     }
 }

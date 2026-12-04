@@ -187,11 +187,15 @@ async fn batch_with_an_unparsable_body_names_the_request() {
         .batch(&BatchRequest::new(Operation::Download, vec![]))
         .await
         .unwrap_err();
-    let prefix = format!(
-        "Unable to parse HTTP response for POST {}/objects/batch: ",
-        server.uri()
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Unable to parse HTTP response for POST {}/objects/batch",
+            server.uri()
+        )
     );
-    assert!(err.to_string().starts_with(&prefix), "{err}");
+    let source = std::error::Error::source(&err).unwrap();
+    assert_eq!(source.to_string(), "the body isn't the expected JSON");
     assert!(!err.is_retryable());
 }
 

@@ -1032,3 +1032,46 @@ fn push_a_branch_that_is_not_utf8() {
         .ok();
     t.assert_server_objects(name, &[&oid("push a\n")], &[]);
 }
+
+/// A push to an LFS server nothing listens on says it can't connect, then
+/// why, one layer a line, and hints at checking the server and endpoint.
+#[test]
+fn push_to_a_server_that_is_down_says_why() {
+    let t = Test::new();
+    let repo = t.init("push-server-down");
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{port}/repo.git");
+    repo.git(["remote", "add", "origin", &url]).ok();
+    repo.git(["config", "lfs.url", &format!("{url}/info/lfs")])
+        .ok();
+    repo.git(["config", "lfs.locksverify", "false"]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("a");
+
+    let run = repo.lfs(["push", "origin", "main"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let headline = lines
+        .iter()
+        .position(|l| l.ends_with(&format!("can't connect to 127.0.0.1:{port}")))
+        .unwrap_or_else(|| panic!("no headline\n{run}"));
+    assert!(
+        lines[headline + 1..]
+            .iter()
+            .any(|l| l.starts_with("  -> Connection refused")),
+        "{run}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("hint: check that the LFS server is running")),
+        "{run}"
+    );
+}

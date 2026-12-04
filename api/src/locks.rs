@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, decode};
-use crate::error::ApiError;
+use crate::error::{ApiError, ResponseError};
 use crate::models::{Lock, Ref};
 
 // ---- create ---------------------------------------------------------------
@@ -197,8 +197,12 @@ impl Client {
         let url = Client::join(&base, "locks").map_err(CreateLockError::Api)?;
         // Serialize once, since the auth retry loop may build the request
         // several times.
-        let body_bytes = serde_json::to_vec(req)
-            .map_err(|e| CreateLockError::Api(ApiError::Encode(e.to_string())))?;
+        let body_bytes = serde_json::to_vec(req).map_err(|e| {
+            CreateLockError::Api(ApiError::Encode {
+                what: "body",
+                source: e.into(),
+            })
+        })?;
         let resp = self
             .send_with_auth_retry_response(ssh.has_authorization(), || {
                 self.request_with_headers(reqwest::Method::POST, url.clone(), &ssh)
@@ -214,14 +218,22 @@ impl Client {
                 crate::client::status_error(resp).await,
             ));
         }
+        let response_url = resp.url().to_string();
+        let parse_error = |source| {
+            CreateLockError::Api(ApiError::ResponseParse {
+                method: "POST".into(),
+                url: response_url.clone(),
+                source,
+            })
+        };
         let bytes = crate::client::body_bytes(resp)
             .await
-            .map_err(|e| CreateLockError::Api(ApiError::Decode(e.to_string())))?;
+            .map_err(|e| parse_error(ResponseError::Read(e)))?;
 
         // The spec's conflict response, with the existing lock in the body.
         if status.as_u16() == 409 {
-            let parsed: CreateLockResponse = serde_json::from_slice(&bytes)
-                .map_err(|e| CreateLockError::Api(ApiError::Decode(e.to_string())))?;
+            let parsed: CreateLockResponse =
+                serde_json::from_slice(&bytes).map_err(|e| parse_error(ResponseError::Json(e)))?;
             return Err(CreateLockError::Conflict {
                 existing: parsed.lock,
                 message: parsed.message.unwrap_or_else(|| "lock conflict".into()),
@@ -229,8 +241,8 @@ impl Client {
         }
 
         // A 2xx carries either the new lock or an in-band conflict message.
-        let parsed: CreateLockResponse = serde_json::from_slice(&bytes)
-            .map_err(|e| CreateLockError::Api(ApiError::Decode(e.to_string())))?;
+        let parsed: CreateLockResponse =
+            serde_json::from_slice(&bytes).map_err(|e| parse_error(ResponseError::Json(e)))?;
         if let Some(lock) = parsed.lock {
             return Ok(lock);
         }
@@ -240,9 +252,7 @@ impl Client {
                 message,
             });
         }
-        Err(CreateLockError::Api(ApiError::Decode(
-            "create-lock response had neither lock nor message".into(),
-        )))
+        Err(parse_error(ResponseError::Missing("lock or message")))
     }
 
     /// List locks with `GET /locks`.
@@ -275,7 +285,10 @@ impl Client {
         // Over SSH, POST requests use upload-scoped auth, as upstream does.
         let (base, ssh) = self.resolve_ssh(crate::Operation::Upload).await?;
         let url = Client::join(&base, &path)?;
-        let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Encode(e.to_string()))?;
+        let body_bytes = serde_json::to_vec(req).map_err(|e| ApiError::Encode {
+            what: "body",
+            source: e.into(),
+        })?;
         let resp = self
             .send_with_auth_retry_response(ssh.has_authorization(), || {
                 self.request_with_headers(reqwest::Method::POST, url.clone(), &ssh)

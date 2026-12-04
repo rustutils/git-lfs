@@ -677,8 +677,8 @@ fn redirect_keeps_credentials(from: &str, to: &str) -> Result<bool, TransferErro
 /// Convert an error from [`send_with_redirects`].
 pub(crate) fn from_api(err: ApiError) -> TransferError {
     match err {
-        ApiError::Transport(e) => TransferError::Http(e),
-        ApiError::Redirect(message) => TransferError::Redirect(message),
+        ApiError::Transport(e) => TransferError::Http(e.into_reqwest()),
+        ApiError::Redirect(e) => TransferError::Redirect(e.to_string()),
         other => TransferError::Request(Box::new(other)),
     }
 }

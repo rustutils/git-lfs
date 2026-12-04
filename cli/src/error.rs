@@ -83,7 +83,9 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
             .or_else(|| of::<git_lfs_store::FileError>(e))
             .or_else(|| of::<git_lfs_git::Error>(e))
             .or_else(|| of::<git_lfs_git::FileError>(e))
-            .or_else(|| of::<git_lfs_creds::HelperError>(e));
+            .or_else(|| of::<git_lfs_creds::HelperError>(e))
+            .or_else(|| of::<git_lfs_api::ApiError>(e))
+            .or_else(|| of::<Box<git_lfs_api::ApiError>>(e));
         if found.is_some() {
             return found;
         }
@@ -248,6 +250,62 @@ impl Hint for git_lfs_creds::HelperError {
     }
 }
 
+impl Hint for git_lfs_api::ApiError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Transport(e) => e.hint(),
+            Self::Status { status: 403, .. } => Some(
+                "the server refused access. Check that your account has access to \
+                 this repository, and that the credentials are for that account"
+                    .into(),
+            ),
+            Self::Status { status: 404, .. } => {
+                Some("check the LFS endpoint, which `git lfs env` shows".into())
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Hint for Box<git_lfs_api::ApiError> {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        (**self).hint()
+    }
+}
+
+impl Hint for git_lfs_api::TransportError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        if self
+            .io_error()
+            .is_some_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
+        {
+            return Some(
+                "check that the LFS server is running at that address. \
+                 `git lfs env` shows the endpoint"
+                    .into(),
+            );
+        }
+        let mut layer = Error::source(self);
+        while let Some(e) = layer {
+            let message = e.to_string();
+            if message == "dns error" {
+                return Some(
+                    "check the host name of the LFS endpoint, which `git lfs env` shows".into(),
+                );
+            }
+            if message.contains("certificate") {
+                return Some(
+                    "if the server's certificate is signed by a private CA, \
+                     set http.sslCAInfo to that CA's certificate"
+                        .into(),
+                );
+            }
+            layer = e.source();
+        }
+        None
+    }
+}
+
 impl Hint for FsckError {
     fn hint(&self) -> Option<Cow<'static, str>> {
         match self {
@@ -300,6 +358,26 @@ mod tests {
         assert_eq!(
             render(&err),
             "checking a.bin\n  -> can't do the thing\n  -> denied\n"
+        );
+    }
+
+    #[test]
+    fn a_403_from_the_api_hints_at_access() {
+        let err = git_lfs_api::ApiError::Status {
+            status: 403,
+            url: Some("https://example.com/repo.git/info/lfs/objects/batch".into()),
+            lfs_authenticate: None,
+            body: None,
+            retry_after: None,
+        };
+        // As transfer wraps it, boxed.
+        let err = Err::<(), _>(Box::new(err))
+            .with_context(|| "upload failed")
+            .unwrap_err();
+        let report = render(&err);
+        assert!(
+            report.contains("\nhint: the server refused access."),
+            "{report}"
         );
     }
 

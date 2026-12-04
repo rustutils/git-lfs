@@ -12,7 +12,7 @@ use url::Url;
 
 use crate::Operation;
 use crate::auth::{Auth, verbose_header_line};
-use crate::error::ApiError;
+use crate::error::{ApiError, ResponseError};
 use crate::redirect::send_with_redirects;
 use crate::ssh::{SharedSshResolver, SshAuth};
 
@@ -253,16 +253,19 @@ impl Client {
         };
         let auth = tokio::task::spawn_blocking(move || resolver.resolve(operation))
             .await
-            .map_err(|e| ApiError::Task(format!("ssh resolver: {e}")))??;
+            .map_err(|source| ApiError::Task {
+                what: "ssh resolver",
+                source,
+            })??;
         let base = if auth.href.is_empty() {
             self.endpoint.clone()
         } else {
             if auth.href.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 return Err(ApiError::ControlCharacterInHref { href: auth.href });
             }
-            let mut u = Url::parse(&auth.href).map_err(|e| ApiError::InvalidHref {
+            let mut u = Url::parse(&auth.href).map_err(|source| ApiError::InvalidHref {
                 href: auth.href.clone(),
-                message: e.to_string(),
+                source,
             })?;
             // Collapse repeated slashes in the path. The `lfs-ssh-echo`
             // test server returns hrefs like
@@ -376,8 +379,10 @@ impl Client {
     {
         let (base, ssh) = self.resolve_ssh(op).await?;
         let url = Self::join(&base, path)?;
-        let body_bytes =
-            serde_json::to_vec(body).map_err(|e| ApiError::Encode(format!("body: {e}")))?;
+        let body_bytes = serde_json::to_vec(body).map_err(|e| ApiError::Encode {
+            what: "body",
+            source: e.into(),
+        })?;
         // Upstream's GIT_CURL_VERBOSE dump includes request bodies, and
         // shell tests grep them (t-batch-transfer test 2 checks the object
         // order in an upload batch). reqwest prints nothing, so write the
@@ -428,8 +433,10 @@ impl Client {
         let (base, ssh) = self.resolve_ssh(op).await?;
         let url = Self::join(&base, path)?;
         // Serialize once, so retries don't run the serializer again.
-        let qs = serde_urlencoded::to_string(query)
-            .map_err(|e| ApiError::Encode(format!("query: {e}")))?;
+        let qs = serde_urlencoded::to_string(query).map_err(|e| ApiError::Encode {
+            what: "query",
+            source: e.into(),
+        })?;
         self.send_with_auth_retry(
             Method::GET,
             ssh.has_authorization(),
@@ -725,12 +732,12 @@ pub(crate) async fn decode<R: DeserializeOwned>(
             .map_err(|e| ApiError::ResponseParse {
                 method: method.to_string(),
                 url: url.clone(),
-                message: e.to_string(),
+                source: ResponseError::Read(e),
             })?;
         return serde_json::from_slice(&bytes).map_err(|e| ApiError::ResponseParse {
             method: method.to_string(),
             url,
-            message: e.to_string(),
+            source: ResponseError::Json(e),
         });
     }
 
@@ -796,7 +803,10 @@ async fn fill_for_endpoint(
     let endpoint_str = endpoint.to_owned();
     tokio::task::spawn_blocking(move || helper.fill_with_context(&query, &ctx))
         .await
-        .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
+        .map_err(|source| ApiError::Task {
+            what: "credential helper",
+            source,
+        })?
         .map_err(|e| ApiError::CredentialsNotFound {
             url: endpoint_str,
             source: Some(e),
@@ -810,7 +820,10 @@ async fn approve_blocking(
 ) -> Result<(), ApiError> {
     tokio::task::spawn_blocking(move || helper.approve(&query, &creds))
         .await
-        .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
+        .map_err(|source| ApiError::Task {
+            what: "credential helper",
+            source,
+        })?
         .map(|_| ())
         .map_err(ApiError::SaveCredentials)
 }
@@ -822,7 +835,10 @@ async fn reject_blocking(
 ) -> Result<(), ApiError> {
     tokio::task::spawn_blocking(move || helper.reject(&query, &creds))
         .await
-        .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
+        .map_err(|source| ApiError::Task {
+            what: "credential helper",
+            source,
+        })?
         .map(|_| ())
         .map_err(ApiError::EraseCredentials)
 }
