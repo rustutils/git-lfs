@@ -136,3 +136,47 @@ fn clean_ignore_file_size_on_disk_when_cleaning() {
 
     assert_eq!(run.stdout(), pointer(&oid(&contents), contents.len()));
 }
+
+/// A clean that can't store the object prints the error in the CLI's
+/// shape: what failed, the trace down to the system error, and a hint.
+#[cfg(unix)]
+#[test]
+fn clean_unwritable_store_reports_trace_and_hint() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("clean-unwritable");
+    let objects = repo.git_dir().join("lfs/objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo
+        .lfs_command()
+        .args(["clean", "b.bin"])
+        .stdin("b\n")
+        .run();
+    std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 6, "{run}");
+    assert_eq!(lines[0], "can't clean b.bin", "{run}");
+    assert_eq!(
+        lines[1],
+        format!("  -> can't store object {}", oid("b\n")),
+        "{run}"
+    );
+    let dir = objects.join(&oid("b\n")[..2]).join(&oid("b\n")[2..4]);
+    assert_eq!(
+        lines[2],
+        format!("  -> creating directory {}", dir.display()),
+        "{run}"
+    );
+    assert!(lines[3].starts_with("  -> Permission denied"), "{run}");
+    assert_eq!(lines[4], "", "{run}");
+    assert_eq!(
+        lines[5], "hint: check that you can create that directory, and who owns it",
+        "{run}"
+    );
+}

@@ -135,20 +135,140 @@ fn process_umask() -> u32 {
     0o022
 }
 
-/// Why inserting an object failed.
+/// Why a store operation failed.
 ///
-/// Other operations return [`io::Error`], since they can't fail any other
-/// way.
+/// Each variant says what failed. A filesystem error is its
+/// [`FileError`] source, which says where and why.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
-    /// A filesystem error.
-    #[error(transparent)]
-    Io(#[from] io::Error),
+    /// An object couldn't be opened. [`StoreError::is_not_found`] says
+    /// whether it's missing.
+    #[error("can't open object {oid}")]
+    Open {
+        oid: Oid,
+        #[source]
+        source: FileError,
+    },
+    /// New content couldn't be stored. Its OID isn't known yet.
+    #[error("can't store the object")]
+    Insert {
+        #[source]
+        source: FileError,
+    },
+    /// An object with a known OID couldn't be stored.
+    #[error("can't store object {oid}")]
+    InsertObject {
+        oid: Oid,
+        #[source]
+        source: FileError,
+    },
+    /// Listing the objects failed.
+    #[error("can't list the objects in the store")]
+    List {
+        #[source]
+        source: FileError,
+    },
+    /// The directory for partial downloads couldn't be created.
+    #[error("can't create the directory for partial downloads")]
+    PrepareIncomplete {
+        #[source]
+        source: FileError,
+    },
     /// The content given to [`Store::insert_verified`] doesn't match the
     /// expected OID. Nothing is stored.
     #[error("expected OID {expected}, got {actual}")]
     HashMismatch { expected: Oid, actual: Oid },
+}
+
+impl StoreError {
+    /// The filesystem error underneath, if there is one.
+    pub fn file_error(&self) -> Option<&FileError> {
+        match self {
+            Self::Open { source, .. }
+            | Self::Insert { source }
+            | Self::InsertObject { source, .. }
+            | Self::List { source }
+            | Self::PrepareIncomplete { source } => Some(source),
+            Self::HashMismatch { .. } => None,
+        }
+    }
+
+    /// Whether the object or file wasn't there.
+    pub fn is_not_found(&self) -> bool {
+        self.file_error()
+            .is_some_and(|e| e.io_error().kind() == io::ErrorKind::NotFound)
+    }
+}
+
+/// A filesystem operation that failed: what it was, on which path, and the
+/// [`io::Error`] as its source.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", self.describe())]
+pub struct FileError {
+    action: FileAction,
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
+/// The kind of filesystem operation in a [`FileError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FileAction {
+    /// Opening a file to read it.
+    Open,
+    /// Writing to a file.
+    Write,
+    /// Creating a directory and its parents.
+    CreateDir,
+    /// Creating a temporary file in a directory.
+    CreateTemp,
+    /// Moving a file to `to`.
+    Rename { to: PathBuf },
+    /// Setting a file's permissions.
+    SetPermissions,
+    /// Listing a directory.
+    ReadDir,
+}
+
+impl FileError {
+    /// An error for `action` on `path`.
+    pub fn new(action: FileAction, path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self {
+            action,
+            path: path.into(),
+            source,
+        }
+    }
+
+    /// What was being done.
+    pub fn action(&self) -> &FileAction {
+        &self.action
+    }
+
+    /// The path it was done on. For a rename, the file being moved.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The error from the operating system.
+    pub fn io_error(&self) -> &io::Error {
+        &self.source
+    }
+
+    fn describe(&self) -> String {
+        let path = self.path.display();
+        match &self.action {
+            FileAction::Open => format!("opening file at {path}"),
+            FileAction::Write => format!("writing to {path}"),
+            FileAction::CreateDir => format!("creating directory {path}"),
+            FileAction::CreateTemp => format!("creating a temporary file in {path}"),
+            FileAction::Rename { to } => format!("moving {path} to {}", to.display()),
+            FileAction::SetPermissions => format!("setting the permissions of {path}"),
+            FileAction::ReadDir => format!("listing directory {path}"),
+        }
+    }
 }
 
 impl Store {
@@ -210,17 +330,21 @@ impl Store {
     ///
     /// This doesn't check the content, so verify it against `oid` first. Any
     /// existing file for `oid` is replaced.
-    pub fn commit_partial(&self, oid: Oid, partial: &Path) -> io::Result<()> {
+    pub fn commit_partial(&self, oid: Oid, partial: &Path) -> Result<(), StoreError> {
         if oid == Oid::EMPTY {
             return Ok(());
         }
         let dest = self.object_path(oid);
-        if let Some(parent) = dest.parent() {
-            self.create_dir_all_with_mode(parent)?;
-        }
-        std::fs::rename(partial, &dest)?;
-        self.set_file_mode(&dest)?;
-        Ok(())
+        (|| {
+            if let Some(parent) = dest.parent() {
+                self.create_dir_all_with_mode(parent)?;
+            }
+            std::fs::rename(partial, &dest).map_err(|source| {
+                FileError::new(FileAction::Rename { to: dest.clone() }, partial, source)
+            })?;
+            self.set_file_mode(&dest)
+        })()
+        .map_err(|source| StoreError::InsertObject { oid, source })
     }
 
     /// Delete temporary files left behind by interrupted runs.
@@ -387,48 +511,56 @@ impl Store {
 
     /// Copy `src` to `dest` through a temporary file, so an interrupted
     /// copy doesn't leave part of an object under its OID.
-    fn copy_object(&self, src: &Path, dest: &Path) -> io::Result<()> {
-        self.create_dir_all_with_mode(&self.tmp_dir())?;
-        let mut tmp = NamedTempFile::new_in(self.tmp_dir())?;
-        io::copy(&mut File::open(src)?, tmp.as_file_mut())?;
-        tmp.persist(dest).map_err(|e| e.error)?;
-        Ok(())
+    fn copy_object(&self, src: &Path, dest: &Path) -> Result<(), FileError> {
+        let mut tmp = self.temp_file()?;
+        let mut file =
+            File::open(src).map_err(|source| FileError::new(FileAction::Open, src, source))?;
+        io::copy(&mut file, tmp.as_file_mut())
+            .map_err(|source| FileError::new(FileAction::Write, tmp.path(), source))?;
+        persist(tmp, dest)
+    }
+
+    /// A new temporary file in the store's temporary directory.
+    fn temp_file(&self) -> Result<NamedTempFile, FileError> {
+        let dir = self.tmp_dir();
+        self.create_dir_all_with_mode(&dir)?;
+        NamedTempFile::new_in(&dir)
+            .map_err(|source| FileError::new(FileAction::CreateTemp, dir, source))
     }
 
     /// List every object in the store, with its size on disk.
     ///
     /// Files that aren't named like an OID are skipped. A store that doesn't
     /// exist yet is empty.
-    pub fn each_object(&self) -> io::Result<Vec<(Oid, u64)>> {
+    pub fn each_object(&self) -> Result<Vec<(Oid, u64)>, StoreError> {
         let objects_dir = self.root.join("objects");
         if !objects_dir.exists() {
             return Ok(Vec::new());
         }
+        Self::list_objects(&objects_dir).map_err(|source| StoreError::List { source })
+    }
+
+    fn list_objects(objects_dir: &Path) -> Result<Vec<(Oid, u64)>, FileError> {
         let mut out = Vec::new();
-        for aa in std::fs::read_dir(&objects_dir)? {
-            let aa = aa?;
-            if !aa.file_type()?.is_dir() {
+        for (aa, meta) in list_dir(objects_dir)? {
+            if !meta.is_dir() {
                 continue;
             }
-            for bb in std::fs::read_dir(aa.path())? {
-                let bb = bb?;
-                if !bb.file_type()?.is_dir() {
+            for (bb, meta) in list_dir(&aa)? {
+                if !meta.is_dir() {
                     continue;
                 }
-                for entry in std::fs::read_dir(bb.path())? {
-                    let entry = entry?;
-                    let name = entry.file_name();
-                    let Some(name_str) = name.to_str() else {
+                for (path, meta) in list_dir(&bb)? {
+                    let Some(oid) = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .and_then(|n| n.parse::<Oid>().ok())
+                    else {
                         continue;
                     };
-                    let Ok(oid) = name_str.parse::<Oid>() else {
-                        continue;
-                    };
-                    let meta = entry.metadata()?;
-                    if !meta.is_file() {
-                        continue;
+                    if meta.is_file() {
+                        out.push((oid, meta.len()));
                     }
-                    out.push((oid, meta.len()));
                 }
             }
         }
@@ -437,12 +569,12 @@ impl Store {
 
     /// Open an object for reading.
     ///
-    /// Uses fallback stores, and fails with [`io::ErrorKind::NotFound`] if
-    /// the object isn't in any of them.
-    pub fn open(&self, oid: Oid) -> io::Result<File> {
+    /// Uses fallback stores, and fails with an error for which
+    /// [`StoreError::is_not_found`] is true if the object isn't in any of
+    /// them.
+    pub fn open(&self, oid: Oid) -> Result<File, StoreError> {
         let path = self.object_path(oid);
-        match File::open(&path) {
-            Ok(f) => Ok(f),
+        let result = match File::open(&path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound && oid != Oid::EMPTY => {
                 if self.materialize_from_reference(oid, None) {
                     File::open(&path)
@@ -450,8 +582,12 @@ impl Store {
                     Err(e)
                 }
             }
-            Err(e) => Err(e),
-        }
+            other => other,
+        };
+        result.map_err(|source| StoreError::Open {
+            oid,
+            source: FileError::new(FileAction::Open, path, source),
+        })
     }
 
     /// Add content to the store, returning its OID and size.
@@ -459,12 +595,15 @@ impl Store {
     /// If the object is already stored, the existing file is left alone, since
     /// it may be a hardlink into a fallback store.
     pub fn insert(&self, src: &mut impl Read) -> Result<(Oid, u64), StoreError> {
-        let (oid, size, tmp) = self.stream_to_tmp(src)?;
+        let (oid, size, tmp) = self
+            .stream_to_tmp(src)
+            .map_err(|source| StoreError::Insert { source })?;
         if oid != Oid::EMPTY && self.object_path(oid).is_file() {
             drop(tmp);
             return Ok((oid, size));
         }
-        self.commit(oid, tmp)?;
+        self.commit(oid, tmp)
+            .map_err(|source| StoreError::InsertObject { oid, source })?;
         Ok((oid, size))
     }
 
@@ -474,24 +613,28 @@ impl Store {
     /// nothing. Any existing file for the OID is replaced, which is how
     /// `git lfs fetch --refetch` repairs a corrupt copy.
     pub fn insert_verified(&self, expected: Oid, src: &mut impl Read) -> Result<u64, StoreError> {
-        let (actual, size, tmp) = self.stream_to_tmp(src)?;
+        let insert_error = |source| StoreError::InsertObject {
+            oid: expected,
+            source,
+        };
+        let (actual, size, tmp) = self.stream_to_tmp(src).map_err(insert_error)?;
         if actual != expected {
             return Err(StoreError::HashMismatch { expected, actual });
         }
-        self.commit(actual, tmp)?;
+        self.commit(actual, tmp).map_err(insert_error)?;
         Ok(size)
     }
 
-    fn stream_to_tmp(&self, src: &mut impl Read) -> io::Result<(Oid, u64, NamedTempFile)> {
-        self.create_dir_all_with_mode(&self.tmp_dir())?;
-        let mut tmp = NamedTempFile::new_in(self.tmp_dir())?;
+    fn stream_to_tmp(&self, src: &mut impl Read) -> Result<(Oid, u64, NamedTempFile), FileError> {
+        let mut tmp = self.temp_file()?;
         let file = tmp.as_file_mut();
-        let (oid, total) = git_lfs_pointer::copy_and_hash(src, file)?;
-        file.flush()?;
+        let (oid, total) = git_lfs_pointer::copy_and_hash(src, file)
+            .and_then(|r| file.flush().map(|()| r))
+            .map_err(|source| FileError::new(FileAction::Write, tmp.path(), source))?;
         Ok((oid, total, tmp))
     }
 
-    fn commit(&self, oid: Oid, tmp: NamedTempFile) -> io::Result<()> {
+    fn commit(&self, oid: Oid, tmp: NamedTempFile) -> Result<(), FileError> {
         // The empty object is the null device, so there's nothing to store.
         if oid == Oid::EMPTY {
             return Ok(());
@@ -502,15 +645,16 @@ impl Store {
         }
         // Replace any existing file. It either has the same content or is
         // corrupt.
-        tmp.persist(&dest).map_err(|e| e.error)?;
+        persist(tmp, &dest)?;
         self.set_file_mode(&dest)?;
         Ok(())
     }
 
     /// Create a directory and its parents, setting the permissions of those
     /// inside the LFS directory.
-    fn create_dir_all_with_mode(&self, target: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(target)?;
+    fn create_dir_all_with_mode(&self, target: &Path) -> Result<(), FileError> {
+        std::fs::create_dir_all(target)
+            .map_err(|source| FileError::new(FileAction::CreateDir, target, source))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -539,17 +683,19 @@ impl Store {
 
     /// Create the directory for partial downloads, with the right
     /// permissions.
-    pub fn prepare_incomplete_dir(&self) -> io::Result<()> {
+    pub fn prepare_incomplete_dir(&self) -> Result<(), StoreError> {
         self.create_dir_all_with_mode(&self.incomplete_dir())
+            .map_err(|source| StoreError::PrepareIncomplete { source })
     }
 
     /// Set an object file's permissions. Does nothing on Windows.
-    fn set_file_mode(&self, path: &Path) -> io::Result<()> {
+    fn set_file_mode(&self, path: &Path) -> Result<(), FileError> {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = self.mode_policy.file_mode();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .map_err(|source| FileError::new(FileAction::SetPermissions, path, source))?;
         }
         #[cfg(not(unix))]
         {
@@ -557,6 +703,28 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Move a temporary file into place as `dest`.
+fn persist(tmp: NamedTempFile, dest: &Path) -> Result<(), FileError> {
+    let from = tmp.path().to_owned();
+    tmp.persist(dest).map_err(|e| {
+        let to = dest.to_owned();
+        FileError::new(FileAction::Rename { to }, from, e.error)
+    })?;
+    Ok(())
+}
+
+/// The entries of `dir`, each with its path and metadata.
+fn list_dir(dir: &Path) -> Result<Vec<(PathBuf, std::fs::Metadata)>, FileError> {
+    let err = |source| FileError::new(FileAction::ReadDir, dir, source);
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let meta = entry.metadata().map_err(err)?;
+        out.push((entry.path(), meta));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -692,7 +860,7 @@ mod tests {
             .parse()
             .unwrap();
         let err = store.open(oid).unwrap_err();
-        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(err.is_not_found(), "{err}");
     }
 
     #[test]
@@ -839,10 +1007,7 @@ mod tests {
         let (_tmp, store) = fixture();
         let oid = abc_oid();
         assert!(!store.contains(oid));
-        assert!(matches!(
-            store.open(oid).unwrap_err().kind(),
-            io::ErrorKind::NotFound,
-        ));
+        assert!(store.open(oid).unwrap_err().is_not_found());
     }
 
     #[test]

@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 
 use git_lfs_api::ObjectSpec;
-use git_lfs_filter::{DelayedObject, Fetch, FetchError, SmudgeRequest};
+use git_lfs_filter::{DelayedObject, Fetch, FetchError, RequestError, SmudgeRequest};
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
@@ -155,6 +155,12 @@ impl Fetch for SmudgeFetcher {
 
     fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
         SmudgeFetcher::fetch_delayed(self, objects);
+    }
+
+    /// Print the error in the CLI's shape, marked as ours among Git's
+    /// output.
+    fn report(&mut self, error: &RequestError) {
+        eprint!("git-lfs: {}", crate::error::render(error));
     }
 }
 

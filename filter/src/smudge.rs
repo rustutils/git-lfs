@@ -32,6 +32,9 @@ pub enum SmudgeError {
     /// Reading the input, writing the output, or reading the store failed.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// Reading the object from the store failed.
+    #[error(transparent)]
+    Store(#[from] git_lfs_store::StoreError),
     /// The store doesn't have the object, or has it with a different size.
     #[error("object {} (size {}) is not present in the local store", .0.oid, .0.size)]
     ObjectMissing(Pointer),

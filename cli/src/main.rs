@@ -16,6 +16,7 @@ mod clone;
 mod completion;
 mod dedup;
 mod env;
+mod error;
 mod ext;
 mod fetch;
 mod fetcher;
@@ -149,7 +150,7 @@ fn main() -> ExitCode {
     match dispatch(command) {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            eprintln!("{e}");
+            eprint!("{}", error::render(&*e));
             ExitCode::from(ERROR)
         }
     }

@@ -19,10 +19,12 @@ use git_lfs_git::cat_file::CatFileBatch;
 use git_lfs_git::scanner::{
     PointerEntry, scan_index_pointers, scan_pointers_with_args, scan_tree_blobs,
 };
+
 use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer};
 use git_lfs_store::Store;
 use sha2::{Digest, Sha256};
 
+use crate::error::{FileAction, FileError};
 use crate::fetch::fetch_filter_set;
 
 #[derive(Debug, thiserror::Error)]
@@ -33,9 +35,24 @@ pub enum FsckError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Fetch(#[from] crate::fetch::FetchCommandError),
-    /// Error printed as is, such as an unresolvable ref.
-    #[error("{0}")]
-    Other(String),
+    #[error(transparent)]
+    Store(#[from] git_lfs_store::StoreError),
+    /// The ref to check doesn't resolve. Upstream's wording.
+    #[error("Git can't resolve ref: {0:?}")]
+    UnresolvableRef(String),
+    /// A stored object couldn't be read to check it.
+    #[error("can't read object {oid}")]
+    ReadObject {
+        oid: Oid,
+        #[source]
+        source: FileError,
+    },
+    /// The corrupt objects couldn't be moved aside.
+    #[error("can't move the corrupt objects aside")]
+    MoveAside {
+        #[source]
+        source: FileError,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +91,7 @@ pub fn run(
     // Check the ref first so a typo gets upstream's message rather than a
     // failed rev-list.
     if !crate::fetch::is_resolvable_ref(repo.cwd(), r) {
-        return Err(FsckError::Other(format!("Git can't resolve ref: {r:?}")));
+        return Err(FsckError::UnresolvableRef(r.to_owned()));
     }
 
     let mut corrupt_oids: Vec<Oid> = Vec::new();
@@ -94,7 +111,7 @@ pub fn run(
             &["--no-walk"]
         };
         let pointers = scan_pointers_with_args(repo.cwd(), &[r], &[], walk)?;
-        let check = |entry: &PointerEntry, corrupt_oids: &mut Vec<Oid>| -> std::io::Result<()> {
+        let check = |entry: &PointerEntry, corrupt_oids: &mut Vec<Oid>| -> Result<(), FsckError> {
             if !crate::fetch::path_passes_filter(entry.path.as_deref(), &include_set, &exclude_set)
             {
                 return Ok(());
@@ -207,16 +224,22 @@ pub fn run(
         "objects: repair: moving corrupt objects to {}",
         bad_dir.display()
     );
-    std::fs::create_dir_all(&bad_dir)?;
+    std::fs::create_dir_all(&bad_dir).map_err(|source| FsckError::MoveAside {
+        source: FileError::new(FileAction::CreateDir, &bad_dir, source),
+    })?;
     for oid in &corrupt_oids {
-        let src = store.object_path(*oid);
-        let dst = bad_dir.join(oid.to_string());
-        match std::fs::rename(&src, &dst) {
+        let from = store.object_path(*oid);
+        let to = bad_dir.join(oid.to_string());
+        match std::fs::rename(&from, &to) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // A missing object.
             }
-            Err(e) => return Err(e.into()),
+            Err(source) => {
+                return Err(FsckError::MoveAside {
+                    source: FileError::new(FileAction::Rename { to }, from, source),
+                });
+            }
         }
     }
     Ok(1)
@@ -257,27 +280,32 @@ fn build_tree_attrs(
     Ok(attrs)
 }
 
-fn verify_object(store: &Store, oid: Oid, size: u64) -> std::io::Result<ObjectVerify> {
+fn verify_object(store: &Store, oid: Oid, size: u64) -> Result<ObjectVerify, FsckError> {
     if oid == Oid::EMPTY {
         // The empty object is never stored.
         return Ok(ObjectVerify::Ok);
     }
     let mut file = match store.open(oid) {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.is_not_found() => {
             // Like upstream, a missing zero-size object is fine.
             if size == 0 {
                 return Ok(ObjectVerify::Ok);
             }
             return Ok(ObjectVerify::Missing);
         }
-        Err(e) => return Err(e),
+        Err(e) => return Err(e.into()),
     };
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total: u64 = 0;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|source| FsckError::ReadObject {
+                oid,
+                source: FileError::new(FileAction::Read, store.object_path(oid), source),
+            })?;
         if n == 0 {
             break;
         }

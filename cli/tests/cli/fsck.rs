@@ -467,3 +467,42 @@ fn fsck_with_a_submodule() {
     assert_output(&repo.lfs(["fsck"]).ok(), "Git LFS fsck OK");
     assert_output(&repo.lfs(["fsck", "--pointers"]).ok(), "Git LFS fsck OK");
 }
+
+/// An object that can't be read stops `fsck` with the object, the file it
+/// was opening, the system error and a hint. Upstream reports it as an `openError` and moves
+/// it aside with the corrupt objects.
+#[cfg(unix)]
+#[test]
+fn fsck_unreadable_object_reports_trace_and_hint() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("fsck-unreadable");
+    repo.lfs(["track", "*.bin"]).ok();
+    repo.write("a.bin", "a\n");
+    repo.commit_all("a");
+    let object = repo.local_object_path(&oid("a\n"));
+    std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let run = repo.lfs(["fsck"]);
+    std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines[0],
+        format!("can't open object {}", oid("a\n")),
+        "{run}"
+    );
+    assert_eq!(
+        lines[1],
+        format!("  -> opening file at {}", object.display()),
+        "{run}"
+    );
+    assert!(lines[2].starts_with("  -> Permission denied"), "{run}");
+    assert_eq!(
+        lines[4], "hint: check that you can read that file, and who owns it",
+        "{run}"
+    );
+}

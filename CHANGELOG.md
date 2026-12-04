@@ -12,6 +12,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 - Git 2.34 or later is required, the version in Ubuntu 22.04. `git lfs
   install` refuses an older Git, and the deb and RPM packages depend on it.
+- Errors say what failed, then what was being done down to the system's
+  error, one line each, then a hint where there's something to try. So
+  far for the object store, `git lfs fsck`, and the clean and smudge
+  filters, which used to print only "Permission denied", without the path.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

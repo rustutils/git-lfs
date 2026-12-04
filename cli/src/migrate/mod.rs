@@ -32,6 +32,8 @@ pub enum MigrateError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Store(#[from] git_lfs_store::StoreError),
     #[error("{0}")]
     Other(String),
     /// A usage error, printed without the `git-lfs:` prefix.

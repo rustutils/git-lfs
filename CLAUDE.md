@@ -65,6 +65,30 @@ new one.
   dependency. `cargo deny check` checks their advisories, licenses and
   sources against `deny.toml`, as CI does.
 
+### Errors
+
+A failed command prints the error's message, then one `  -> ` line per
+layer of its source chain, then a `hint:` if one applies. The renderer and
+the hints are in `cli/src/error.rs`. For that to read well:
+
+- **Each layer says one thing.** The outer layers say what failed ("can't
+  open object <oid>"). A file error says what was being done to which path
+  ("opening file at <path>"). The `io::Error` says why.
+- **A message leaves out its source.** The wrapped error is a `#[source]`
+  field, not `{0}` in the message. `#[error(transparent)]` is fine for a
+  pure pass-through.
+- **No string errors.** Each failure is a variant with typed fields, such
+  as the OID or path. Upstream's wording stays where it exists, as the
+  headline.
+- **Filesystem errors go through a `FileError`**, which holds the action,
+  the path and the `io::Error`. Each crate that touches files has its own.
+- **Hints live in the CLI**, as `impl Hint` for the library and CLI error
+  types. A type with hints is added to the list in `error::hint`, since
+  Rust can't look a trait up on a `dyn Error`. A type with a transparent
+  variant passes the wrapped error's hint on.
+- **The command adds context** with `with_context`, where only it knows
+  what it was doing, such as which file it was cleaning.
+
 ### Behavior worth knowing
 
 - `clean`, `smudge`, `filter-process`, `fsck`, `track`, `untrack`, and

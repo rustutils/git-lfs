@@ -1,0 +1,291 @@
+//! How a failed command reports its error.
+//!
+//! Every error is printed in the same shape: the error's own message as the
+//! headline, then one line per layer of its [`source`](Error::source)
+//! chain, then a hint if one applies.
+//!
+//! ```text
+//! can't clean b.bin
+//!   -> can't store the object
+//!   -> creating directory /repo/.git/lfs/objects/73/cb
+//!   -> Permission denied (os error 13)
+//!
+//! hint: check that you can create that directory, and who owns it
+//! ```
+//!
+//! For this to read well, each layer says one thing. The outer layers say
+//! what failed, a [`FileError`] or its library counterpart says what was
+//! being done to which path, and the operating system's error says why.
+//! An error's message leaves out the error it wraps, which is its
+//! `#[source]`. [`ResultExt::with_context`] adds a layer where only the
+//! command knows what it was doing. Hints come from [`Hint`], which the CLI
+//! implements for the library crates' errors as well as its own.
+
+use std::borrow::Cow;
+use std::error::Error;
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+
+use crate::fsck::FsckError;
+
+/// What the user can do about an error.
+pub trait Hint {
+    /// A hint for this error, if there's something to suggest.
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        None
+    }
+}
+
+/// The report for `err`: its message, the trace and a hint.
+///
+/// A layer whose message the layer above already includes isn't repeated.
+/// Errors that put their source in their own message do that, as do
+/// `#[error(transparent)]` wrappers.
+pub fn render(err: &(dyn Error + 'static)) -> String {
+    let mut out = err.to_string();
+    out.push('\n');
+    let mut above = err.to_string();
+    let mut layer = err.source();
+    while let Some(e) = layer {
+        let message = e.to_string();
+        if !above.contains(&message) {
+            out.push_str("  -> ");
+            out.push_str(&message);
+            out.push('\n');
+        }
+        above = message;
+        layer = e.source();
+    }
+    if let Some(hint) = hint(err) {
+        out.push_str("\nhint: ");
+        out.push_str(&hint);
+        out.push('\n');
+    }
+    out
+}
+
+/// The first hint in `err`'s chain, from the outside in, since the layers
+/// nearer the command know more about what the user asked for.
+///
+/// Rust can't ask a `dyn Error` whether it implements [`Hint`], so each
+/// type with hints is listed here. An `#[error(transparent)]` variant
+/// hides the error it wraps from the chain, so a type with one passes the
+/// wrapped error's hint on.
+fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
+    fn of<T: Hint + Error + 'static>(e: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
+        e.downcast_ref::<T>().and_then(Hint::hint)
+    }
+    let mut layer = Some(err);
+    while let Some(e) = layer {
+        let found = of::<FsckError>(e)
+            .or_else(|| of::<FileError>(e))
+            .or_else(|| of::<git_lfs_store::FileError>(e));
+        if found.is_some() {
+            return found;
+        }
+        layer = e.source();
+    }
+    None
+}
+
+/// A layer saying what the command was doing when `source` failed.
+#[derive(Debug)]
+pub struct Context {
+    message: Cow<'static, str>,
+    source: Box<dyn Error + Send + Sync + 'static>,
+}
+
+impl fmt::Display for Context {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for Context {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&*self.source)
+    }
+}
+
+/// Adds a [`Context`] layer to a failed result.
+pub trait ResultExt<T> {
+    /// Wrap the error with the message `f` returns, built only on failure.
+    fn with_context<M: Into<Cow<'static, str>>>(self, f: impl FnOnce() -> M) -> Result<T, Context>;
+}
+
+impl<T, E: Error + Send + Sync + 'static> ResultExt<T> for Result<T, E> {
+    fn with_context<M: Into<Cow<'static, str>>>(self, f: impl FnOnce() -> M) -> Result<T, Context> {
+        self.map_err(|e| Context {
+            message: f().into(),
+            source: Box::new(e),
+        })
+    }
+}
+
+/// A filesystem operation in the CLI that failed: what it was, on which
+/// path, and the [`io::Error`] as its source.
+///
+/// The library crates each have their own, such as
+/// [`git_lfs_store::FileError`].
+#[derive(Debug, thiserror::Error)]
+#[error("{}", self.describe())]
+pub struct FileError {
+    action: FileAction,
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
+/// The kind of filesystem operation in a [`FileError`].
+#[derive(Debug)]
+pub enum FileAction {
+    /// Reading a file.
+    Read,
+    /// Creating a directory and its parents.
+    CreateDir,
+    /// Moving a file to `to`.
+    Rename { to: PathBuf },
+}
+
+impl FileError {
+    /// An error for `action` on `path`.
+    pub fn new(action: FileAction, path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self {
+            action,
+            path: path.into(),
+            source,
+        }
+    }
+
+    fn describe(&self) -> String {
+        let path = self.path.display();
+        match &self.action {
+            FileAction::Read => format!("reading file at {path}"),
+            FileAction::CreateDir => format!("creating directory {path}"),
+            FileAction::Rename { to } => format!("moving {path} to {}", to.display()),
+        }
+    }
+}
+
+/// A hint for a filesystem error, for the kinds the user can fix.
+///
+/// `what` is the access that failed, such as "read that file", for the
+/// path the trace shows.
+fn io_hint(e: &io::Error, what: &'static str) -> Option<Cow<'static, str>> {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => {
+            Some(format!("check that you can {what}, and who owns it").into())
+        }
+        io::ErrorKind::StorageFull => {
+            Some("free some disk space, or move the object store elsewhere with lfs.storage".into())
+        }
+        io::ErrorKind::ReadOnlyFilesystem => Some(
+            "the file system is read-only. Move the object store elsewhere with lfs.storage".into(),
+        ),
+        _ => None,
+    }
+}
+
+impl Hint for FileError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        let what = match self.action {
+            FileAction::Read => "read that file",
+            FileAction::CreateDir => "create that directory",
+            FileAction::Rename { .. } => "write to both directories",
+        };
+        io_hint(&self.source, what)
+    }
+}
+
+impl Hint for git_lfs_store::FileError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        use git_lfs_store::FileAction;
+        let what = match self.action() {
+            FileAction::Open => "read that file",
+            FileAction::CreateDir => "create that directory",
+            FileAction::ReadDir => "read that directory",
+            FileAction::Rename { .. } => "write to both directories",
+            _ => "write to that file's directory",
+        };
+        io_hint(self.io_error(), what)
+    }
+}
+
+impl Hint for FsckError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::MoveAside { .. } => {
+                Some("run `git lfs fsck --dry-run` to check without moving anything".into())
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    enum Outer {
+        #[error("can't do the thing")]
+        Layer(#[source] io::Error),
+        #[error("can't do the thing: {0}")]
+        Repeats(#[source] io::Error),
+        #[error(transparent)]
+        Transparent(io::Error),
+    }
+
+    fn denied() -> io::Error {
+        io::Error::new(io::ErrorKind::PermissionDenied, "denied")
+    }
+
+    #[test]
+    fn each_layer_is_a_line() {
+        let err = Outer::Layer(denied());
+        assert_eq!(render(&err), "can't do the thing\n  -> denied\n");
+    }
+
+    #[test]
+    fn a_layer_already_in_the_message_is_not_repeated() {
+        assert_eq!(
+            render(&Outer::Repeats(denied())),
+            "can't do the thing: denied\n"
+        );
+        assert_eq!(render(&Outer::Transparent(denied())), "denied\n");
+    }
+
+    #[test]
+    fn context_adds_a_layer() {
+        let err = Err::<(), _>(Outer::Layer(denied()))
+            .with_context(|| "checking a.bin")
+            .unwrap_err();
+        assert_eq!(
+            render(&err),
+            "checking a.bin\n  -> can't do the thing\n  -> denied\n"
+        );
+    }
+
+    #[test]
+    fn a_hint_is_found_below_context_and_transparent_wrappers() {
+        let file = git_lfs_store::FileError::new(
+            git_lfs_store::FileAction::CreateDir,
+            "/repo/.git/lfs/tmp",
+            denied(),
+        );
+        let store = git_lfs_store::StoreError::Insert { source: file };
+        let err = Err::<(), _>(git_lfs_filter::CleanError::Store(store))
+            .with_context(|| "can't clean a.bin")
+            .unwrap_err();
+        assert_eq!(
+            render(&err),
+            "can't clean a.bin\n  \
+             -> can't store the object\n  \
+             -> creating directory /repo/.git/lfs/tmp\n  \
+             -> denied\n\
+             \n\
+             hint: check that you can create that directory, and who owns it\n"
+        );
+    }
+}

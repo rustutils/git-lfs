@@ -52,6 +52,8 @@ pub enum PruneError {
     Fetch(#[from] crate::fetch::FetchCommandError),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Store(#[from] git_lfs_store::StoreError),
     /// A worktree is on a branch with no commits, so prune can't tell which
     /// objects it needs.
     #[error("cannot prune: {} is on a branch with no commits yet", .0.display())]

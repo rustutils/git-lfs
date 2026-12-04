@@ -632,10 +632,10 @@ impl<'a> Transform<'a> {
         // Without the object, the pointer stays. Nothing is downloaded.
         let file = match self.store.open(pointer.oid) {
             Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err(e) if e.is_not_found() => {
                 return Ok((content, false));
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(io::Error::other(e)),
         };
         // Not sized from the pointer, whose size is whatever it says.
         let data = Data::from_file(file)?;

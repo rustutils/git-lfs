@@ -142,7 +142,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 /// Delete the local objects that `git lfs prune` would, with no days of
 /// recent refs, like upstream. Errors deleting a file are ignored.
 fn prune_unreferenced(repo: &git_lfs_git::Repo, store: &Store) -> Result<(), MigrateError> {
-    let local = store.each_object().map_err(MigrateError::Io)?;
+    let local = store.each_object().map_err(MigrateError::Store)?;
     if local.is_empty() {
         return Ok(());
     }

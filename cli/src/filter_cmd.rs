@@ -6,6 +6,7 @@ use std::path::Path;
 
 use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_with_fetch};
 
+use crate::error::ResultExt;
 use crate::smudge_fetcher::SmudgeFetcher;
 use crate::{env, fetch, install};
 
@@ -24,7 +25,15 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
     let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
     let extensions = ExtensionCommands::from_config(repo.config());
     let path = path.unwrap_or(Path::new(""));
-    git_lfs_filter::clean(&store, &mut input, &mut output, path, &extensions)?;
+    git_lfs_filter::clean(&store, &mut input, &mut output, path, &extensions).with_context(
+        || {
+            if path.as_os_str().is_empty() {
+                "can't clean the input".to_owned()
+            } else {
+                format!("can't clean {}", path.display())
+            }
+        },
+    )?;
     output.flush()?;
     Ok(0)
 }

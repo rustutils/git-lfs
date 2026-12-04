@@ -18,9 +18,32 @@ use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 use crate::{
-    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, detect_pointer, path_from_bytes,
-    path_to_bytes, smudge_with_fetch, spool,
+    CleanError, ExtensionCommands, FetchError, SmudgeError, SmudgeOutcome, Spooled, clean,
+    detect_pointer, path_from_bytes, path_to_bytes, smudge_with_fetch, spool,
 };
+
+/// Why one clean or smudge request failed.
+///
+/// Git only learns that the request failed, so the reason goes to
+/// [`Fetch::report`].
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum RequestError {
+    /// Cleaning the file failed.
+    #[error("can't clean {}", path.display())]
+    Clean {
+        path: PathBuf,
+        #[source]
+        source: CleanError,
+    },
+    /// Smudging the file failed, other than by a failed download.
+    #[error("can't smudge {}", path.display())]
+    Smudge {
+        path: PathBuf,
+        #[source]
+        source: SmudgeError,
+    },
+}
 
 /// Things that can go wrong while running [`filter_process`].
 #[derive(Debug, thiserror::Error)]
@@ -86,6 +109,23 @@ pub trait Fetch {
     /// downloaded then, on its own.
     fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
         let _ = objects;
+    }
+
+    /// Say why a request failed, as Git only learns that it did.
+    ///
+    /// The default logs the error and its sources on one line, as an error.
+    fn report(&mut self, error: &RequestError) {
+        let mut line = format!("git-lfs: {error}");
+        let mut source = std::error::Error::source(error);
+        while let Some(e) = source {
+            let message = e.to_string();
+            if !line.contains(&message) {
+                line.push_str(": ");
+                line.push_str(&message);
+            }
+            source = e.source();
+        }
+        log::error!("{line}");
     }
 }
 
@@ -181,7 +221,14 @@ where
 
         match command.as_str() {
             "clean" => {
-                process_clean(store, &mut writer, &mut payload, pathname, extensions)?;
+                process_clean(
+                    store,
+                    &mut writer,
+                    &mut payload,
+                    pathname,
+                    extensions,
+                    fetch,
+                )?;
             }
             "smudge" => {
                 let mut content = spool(&mut payload, &store.tmp_dir())?;
@@ -463,24 +510,30 @@ impl<R: Read> Read for Payload<'_, R> {
 /// The reply is `status=success` and a flush, the content and a flush, then
 /// the final status and a flush. The content is a pointer, so it's made
 /// before any of the reply is written, while git is still sending the file.
-fn process_clean<R: Read, W: Write>(
+fn process_clean<R: Read, W: Write, F: Fetch>(
     store: &Store,
     writer: &mut pktline::Writer<W>,
     payload: &mut Payload<'_, R>,
     pathname: &Path,
     extensions: &[ExtensionCommands],
+    fetch: &mut F,
 ) -> Result<(), FilterProcessError> {
     let mut pointer = Vec::new();
     let cleaned = clean(store, payload, &mut pointer, pathname, extensions);
     payload.finish()?;
     write_initial_status(writer)?;
-    let result = run_through_sink(writer, |sink| match &cleaned {
-        Ok(_) => sink.write_all(&pointer),
-        Err(e) => {
-            // Git only learns success or error, so say why.
-            log::error!("git-lfs: can't clean {}: {e}", pathname.display());
-            Err(io::Error::other(e.to_string()))
+    let failed = cleaned.is_err();
+    if let Err(source) = cleaned {
+        fetch.report(&RequestError::Clean {
+            path: pathname.to_owned(),
+            source,
+        });
+    }
+    let result = run_through_sink(writer, |sink| {
+        if failed {
+            return Err(io::Error::other("clean failed"));
         }
+        sink.write_all(&pointer)
     });
     write_final_status(writer, result.is_ok())?;
     Ok(())
@@ -528,15 +581,17 @@ where
             }
             Err(e) => {
                 let line = e.download_error_line();
-                match &line {
-                    Some(line) => log::error!("{line}"),
-                    None => {
-                        log::error!("git-lfs: can't smudge {}: {e}", request.pathname.display())
-                    }
-                }
+                let Some(line) = line else {
+                    fetch.report(&RequestError::Smudge {
+                        path: request.pathname.to_owned(),
+                        source: e,
+                    });
+                    return Err(io::Error::other("smudge failed"));
+                };
+                log::error!("{line}");
                 // Only a failed download is skipped, and nothing has been
                 // written yet, so the pointer goes out in its place.
-                if skip_download_errors && line.is_some() {
+                if skip_download_errors {
                     payload.rewind()?;
                     io::copy(payload, sink)?;
                     return Ok(());
