@@ -342,14 +342,24 @@ fn read_stdin_lines() -> io::Result<Vec<std::ffi::OsString>> {
 ///
 /// Warns about the `.lfsconfig` keys that were left out, in upstream's
 /// wording, and about a `.lfsconfig` that can't be read.
+/// Errors are reported and the command goes on, as upstream's do: if Git
+/// can't be run, as outside a repository, and a config Git can't read is
+/// left out.
 pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
-    let repo = git_lfs_git::Repo::open(cwd).unwrap_or_else(|e| {
-        eprint!("Error reading `git config`: {}", error::render(&e));
-        git_lfs_git::Repo::open_with_config(cwd, git_lfs_git::Config::default())
-    });
+    let repo = match git_lfs_git::Repo::open(cwd) {
+        Ok(repo) => repo,
+        Err(e) => {
+            if matches!(e, git_lfs_git::Error::FindRepository { .. }) {
+                eprint!("{}", error::render(&e));
+            } else {
+                report_config_error(&e);
+            }
+            git_lfs_git::Repo::open_with_config(cwd, git_lfs_git::Config::default())
+        }
+    };
     let config = repo.config();
     if let Some(e) = config.lfsconfig_error() {
-        eprint!("Error reading `git config`: {}", error::render(e));
+        report_config_error(e);
     }
     let ignored = config.ignored_lfsconfig_keys();
     if !ignored.is_empty() {
@@ -360,6 +370,16 @@ pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
         }
     }
     repo
+}
+
+/// Print upstream's line for a config Git couldn't read, then the Git
+/// command that failed. Upstream's headline already says what failed.
+fn report_config_error(e: &git_lfs_git::Error) {
+    let shown: &(dyn std::error::Error + 'static) = match e.command_error() {
+        Some(command) => command,
+        None => e,
+    };
+    eprint!("Error reading `git config`: {}", error::render(shown));
 }
 
 /// The root of the working tree, or git's reason for there being none.

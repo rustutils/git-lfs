@@ -700,8 +700,9 @@ fn ls_files_unknown_ref_says_what_failed() {
     );
 }
 
-/// Without Git on `PATH`, the error says it couldn't be started, and the
-/// hint says to install it.
+/// Without Git on `PATH`, the error says the repository couldn't be found
+/// because Git couldn't be started, and the hint says to install it. Then,
+/// as upstream, the command goes on as outside a repository.
 #[cfg(unix)]
 #[test]
 fn ls_files_without_git_hints_at_installing_it() {
@@ -714,6 +715,16 @@ fn ls_files_without_git_hints_at_installing_it() {
         .args(["ls-files"])
         .env("PATH", &empty)
         .run();
-    run.has("  -> can't start git\n")
-        .has("hint: Git LFS runs `git`. Check that Git is installed and on your PATH");
+    assert_eq!(run.code(), Some(128), "{run}");
+    assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 6, "{run}");
+    assert_eq!(lines[0], "can't find the repository", "{run}");
+    assert!(lines[1].starts_with("  -> running git rev-parse "), "{run}");
+    assert_eq!(lines[2], "  -> can't start git", "{run}");
+    assert_eq!(
+        lines[5], "hint: Git LFS runs `git`. Check that Git is installed and on your PATH",
+        "{run}"
+    );
 }
