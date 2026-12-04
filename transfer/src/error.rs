@@ -1,6 +1,9 @@
 use std::time::{Duration, SystemTime};
 
-use git_lfs_api::{ApiError, ObjectError};
+use std::io;
+use std::path::PathBuf;
+
+use git_lfs_api::{ApiError, ObjectError, RedirectError, TransportError};
 use git_lfs_pointer::{Oid, OidParseError};
 use git_lfs_store::StoreError;
 
@@ -40,12 +43,24 @@ pub enum TransferError {
     HttpClient(String),
 
     /// HTTP transport failure, such as a reset connection or a TLS error.
-    #[error("http error: {}", git_lfs_api::with_causes(.0))]
-    Http(#[from] reqwest::Error),
+    #[error(transparent)]
+    Http(#[from] TransportError),
+
+    /// A download's body couldn't be read, or decompressed.
+    #[error("can't read the response body")]
+    ReadBody(#[source] std::io::Error),
+
+    /// A download couldn't be written to disk.
+    #[error("can't save the download")]
+    SaveDownload(#[source] FileError),
+
+    /// The object to upload couldn't be read.
+    #[error("can't read the object to upload")]
+    ReadUpload(#[source] FileError),
 
     /// Local I/O failure, or a pipe to a subprocess that broke.
     #[error("local io error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(std::io::Error),
 
     /// The pure SSH connection couldn't be set up, or broke.
     #[error("{0}")]
@@ -70,15 +85,15 @@ pub enum TransferError {
 
     /// A request to an action URL failed in a way other than its status
     /// or its transport.
-    #[error("{0}")]
+    #[error(transparent)]
     Request(Box<ApiError>),
 
     /// A task doing part of the transfer panicked or was cancelled.
-    #[error("transfer task failed: {0}")]
-    Task(String),
+    #[error("a transfer task failed")]
+    Task(#[source] tokio::task::JoinError),
 
     /// The local store failed.
-    #[error("store error: {0}")]
+    #[error(transparent)]
     Store(#[from] StoreError),
 
     /// A download didn't hash to its OID. Nothing is stored.
@@ -93,7 +108,7 @@ pub enum TransferError {
     },
 
     /// An OID is not valid hex.
-    #[error("invalid oid from server: {0}")]
+    #[error("invalid oid from server")]
     InvalidOid(#[from] OidParseError),
 
     /// The batch response has an object that wasn't requested.
@@ -120,7 +135,7 @@ pub enum TransferError {
     /// The batch request couldn't be built, such as for an invalid `href`
     /// from `git-lfs-authenticate`.
     #[error("batch request: {0}")]
-    BatchRequest(Box<ApiError>),
+    BatchRequest(#[source] Box<ApiError>),
 
     /// An action expires within 5 seconds, so it wasn't used.
     ///
@@ -140,20 +155,21 @@ pub enum TransferError {
     /// Only returned when `report` isn't empty. Displays as `error`.
     #[error("{error}")]
     Partial {
+        #[source]
         error: Box<TransferError>,
         report: Report,
     },
 
     /// A download or verify request was redirected from HTTPS to HTTP, or
     /// too many times.
-    #[error("{0}")]
-    Redirect(String),
+    #[error(transparent)]
+    Redirect(#[from] RedirectError),
 
     /// Every verify attempt failed. Holds the last attempt's error.
     ///
     /// Not retried, since verify has its own budget,
     /// [`TransferConfig::max_verifies`](crate::TransferConfig::max_verifies).
-    #[error("{0}")]
+    #[error(transparent)]
     VerifyExhausted(Box<TransferError>),
 
     /// A custom transfer adapter failed, or couldn't be talked to.
@@ -194,6 +210,73 @@ fn format_action_status(status: u16, url: &str) -> String {
         format!("Fatal error: {prefix} {url}")
     } else {
         format!("LFS: {prefix} {url}")
+    }
+}
+
+impl From<reqwest::Error> for TransferError {
+    fn from(e: reqwest::Error) -> Self {
+        Self::Http(e.into())
+    }
+}
+
+/// A filesystem operation that failed: what it was, on which path, and
+/// the [`io::Error`] as its source.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", self.describe())]
+pub struct FileError {
+    action: FileAction,
+    path: PathBuf,
+    #[source]
+    source: io::Error,
+}
+
+/// The kind of filesystem operation in a [`FileError`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FileAction {
+    /// Opening a file.
+    Open,
+    /// Reading a file.
+    Read,
+    /// Writing to a file.
+    Write,
+    /// Creating a temporary file in a directory.
+    CreateTemp,
+}
+
+impl FileError {
+    /// An error for `action` on `path`.
+    pub fn new(action: FileAction, path: impl Into<PathBuf>, source: io::Error) -> Self {
+        Self {
+            action,
+            path: path.into(),
+            source,
+        }
+    }
+
+    /// What was being done.
+    pub fn action(&self) -> FileAction {
+        self.action
+    }
+
+    /// The path it was done to.
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// The operating system's error.
+    pub fn io_error(&self) -> &io::Error {
+        &self.source
+    }
+
+    fn describe(&self) -> String {
+        let path = self.path.display();
+        match self.action {
+            FileAction::Open => format!("opening file at {path}"),
+            FileAction::Read => format!("reading file at {path}"),
+            FileAction::Write => format!("writing to {path}"),
+            FileAction::CreateTemp => format!("creating a temporary file in {path}"),
+        }
     }
 }
 
@@ -251,7 +334,11 @@ impl TransferError {
             TransferError::Http(e) => {
                 // reqwest::Error doesn't say enough to be precise, so treat
                 // everything but decode and builder errors as transient.
-                !e.is_decode() && !e.is_builder()
+                !e.reqwest().is_decode() && !e.reqwest().is_builder()
+            }
+            TransferError::ReadBody(_) => true,
+            TransferError::SaveDownload(e) | TransferError::ReadUpload(e) => {
+                !is_permanent(e.io_error().kind())
             }
             TransferError::ActionStatus { status, .. } => {
                 matches!(status, 408 | 429 | 500..=599)
@@ -383,7 +470,6 @@ mod tests {
         for err in [
             TransferError::Ssh(ConnectionError::Protocol("bad packet".into())),
             TransferError::InvalidResponse("missing upload action".into()),
-            TransferError::Task("panicked".into()),
         ] {
             assert!(!err.is_retryable(), "{err:?}");
         }
@@ -392,9 +478,12 @@ mod tests {
     }
 
     #[test]
-    fn io_errors_are_retried_unless_permanent() {
+    fn file_errors_are_retried_unless_permanent() {
         use std::io::ErrorKind;
-        let io = |kind: ErrorKind| TransferError::Io(std::io::Error::from(kind));
+        let io = |kind: ErrorKind| {
+            let file = FileError::new(FileAction::Write, "/tmp/x", std::io::Error::from(kind));
+            TransferError::SaveDownload(file)
+        };
         for kind in [
             ErrorKind::NotFound,
             ErrorKind::PermissionDenied,

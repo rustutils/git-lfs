@@ -26,7 +26,7 @@ use crate::action_auth::{ActionAuth, RequestAuth};
 use crate::basic::{
     HttpJob, auth_for, check_status, dump_verbose_response, extra_for, from_api, verify,
 };
-use crate::error::TransferError;
+use crate::error::{FileAction, FileError, TransferError};
 use crate::event::Event;
 
 /// The protocol version sent in `Tus-Resumable`.
@@ -149,8 +149,13 @@ async fn send_patch(
 ) -> Result<Response, TransferError> {
     let mut request_auth = RequestAuth::start(auth, href, oid).await;
     loop {
-        let mut file = tokio::fs::File::open(path).await?;
-        file.seek(std::io::SeekFrom::Start(offset)).await?;
+        let read = |action, e| TransferError::ReadUpload(FileError::new(action, path, e));
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .map_err(|e| read(FileAction::Open, e))?;
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(|e| read(FileAction::Read, e))?;
         let (oid_owned, events_owned) = (oid.to_owned(), events.cloned());
         let mut done = offset;
         let stream = ReaderStream::new(file).map(move |chunk| {

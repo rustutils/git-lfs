@@ -20,7 +20,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   and so is a failed `git-lfs-authenticate` over SSH. A request to the LFS
   server that fails says whether it couldn't connect, timed out, or got an
   untrusted certificate, with hints for a refused connection, an unknown
-  host, a private CA, and a 403.
+  host, a private CA, and a 403. An object that fails to transfer, and a
+  download the smudge filter couldn't do, get the same trace below their
+  line, so a failed download names the file it couldn't write.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

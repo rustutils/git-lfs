@@ -80,7 +80,8 @@ pub enum SmudgeError {
 }
 
 impl SmudgeError {
-    /// The line upstream prints when a smudge download fails.
+    /// The line upstream prints when a smudge download fails, then a
+    /// `  -> ` line for each cause the message doesn't already show.
     ///
     /// `None` for errors other than [`FetchFailed`](Self::FetchFailed).
     pub fn download_error_line(&self) -> Option<String> {
@@ -88,10 +89,23 @@ impl SmudgeError {
             return None;
         };
         let short = &oid.to_string()[..7];
-        Some(format!(
+        let mut line = format!(
             "Error downloading object: {} ({short}): Smudge error: {self}",
             path.display()
-        ))
+        );
+        // The causes below the one in the message, one a line.
+        let mut above = self.to_string();
+        let mut layer = std::error::Error::source(self);
+        while let Some(e) = layer {
+            let message = e.to_string();
+            if !above.contains(&message) {
+                line.push_str("\n  -> ");
+                line.push_str(&message);
+            }
+            above = message;
+            layer = e.source();
+        }
+        Some(line)
     }
 }
 

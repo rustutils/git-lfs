@@ -43,6 +43,18 @@ pub trait Hint {
 /// Errors that put their source in their own message do that, as do
 /// `#[error(transparent)]` wrappers.
 pub fn render(err: &(dyn Error + 'static)) -> String {
+    let mut out = trace(err);
+    if let Some(hint) = hint(err) {
+        out.push_str("\nhint: ");
+        out.push_str(&hint);
+        out.push('\n');
+    }
+    out
+}
+
+/// [`render`] without the hint, for one of several errors that would each
+/// get the same one, such as an object that failed to transfer.
+pub fn trace(err: &(dyn Error + 'static)) -> String {
     let mut out = err.to_string();
     out.push('\n');
     let mut above = err.to_string();
@@ -56,11 +68,6 @@ pub fn render(err: &(dyn Error + 'static)) -> String {
         }
         above = message;
         layer = e.source();
-    }
-    if let Some(hint) = hint(err) {
-        out.push_str("\nhint: ");
-        out.push_str(&hint);
-        out.push('\n');
     }
     out
 }

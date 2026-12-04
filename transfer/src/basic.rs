@@ -26,7 +26,7 @@ use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use crate::action_auth::{ActionAuth, RequestAuth};
 use crate::config::{HeaderSource, TransferConfig};
-use crate::error::TransferError;
+use crate::error::{FileAction, FileError, TransferError};
 use crate::event::Event;
 use crate::http_clients::HttpClients;
 
@@ -244,7 +244,7 @@ pub(crate) async fn download(
                 log::trace!("http: initialized zstd decoder");
                 FrameDecoder::new()
             });
-            let mut body = ZstdFrames::new(bridge, frame)?;
+            let mut body = ZstdFrames::new(bridge, frame).map_err(TransferError::ReadBody)?;
             let written = write_partial(&partial_path_owned, server_resumed, &mut body);
             if let (Some(slot), Some(frame)) = (&zstd_slot, body.into_decoder()) {
                 *slot.lock().unwrap() = Some(frame);
@@ -254,8 +254,8 @@ pub(crate) async fn download(
             let mut body = bridge;
             write_partial(&partial_path_owned, server_resumed, &mut body)?;
         }
-        let actual = hash_file(&partial_path_owned)?;
-        let total = std::fs::metadata(&partial_path_owned)?.len();
+        let (actual, total) =
+            hash_file(&partial_path_owned).map_err(TransferError::SaveDownload)?;
         if actual != expected {
             return Err(TransferError::Corrupt {
                 expected,
@@ -267,7 +267,7 @@ pub(crate) async fn download(
         Ok(total)
     })
     .await
-    .map_err(|join_err| TransferError::Task(join_err.to_string()))??;
+    .map_err(TransferError::Task)??;
 
     Ok(total)
 }
@@ -425,7 +425,12 @@ fn title_case_header(name: &str) -> String {
 }
 
 /// Copy `src` into `path`, appending or replacing the existing content.
-fn write_partial(path: &Path, append: bool, src: &mut impl std::io::Read) -> std::io::Result<()> {
+fn write_partial(
+    path: &Path,
+    append: bool,
+    src: &mut impl std::io::Read,
+) -> Result<(), TransferError> {
+    let save = |action, e| TransferError::SaveDownload(FileError::new(action, path, e));
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).write(true);
     if append {
@@ -433,33 +438,40 @@ fn write_partial(path: &Path, append: bool, src: &mut impl std::io::Read) -> std
     } else {
         opts.truncate(true);
     }
-    let mut file = opts.open(path)?;
+    let mut file = opts.open(path).map_err(|e| save(FileAction::Open, e))?;
     let mut buf = vec![0u8; 64 * 1024];
     loop {
-        let n = src.read(&mut buf)?;
+        let n = src.read(&mut buf).map_err(TransferError::ReadBody)?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n])?;
+        file.write_all(&buf[..n])
+            .map_err(|e| save(FileAction::Write, e))?;
     }
-    file.flush()?;
+    file.flush().map_err(|e| save(FileAction::Write, e))?;
     Ok(())
 }
 
 /// Compute the SHA-256 of the file at `path`.
-fn hash_file(path: &Path) -> std::io::Result<Oid> {
-    let mut file = std::fs::File::open(path)?;
+/// Hash the file at `path`, and return its size.
+fn hash_file(path: &Path) -> Result<(Oid, u64), FileError> {
+    let mut file =
+        std::fs::File::open(path).map_err(|e| FileError::new(FileAction::Open, path, e))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 64 * 1024];
+    let mut size = 0;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| FileError::new(FileAction::Read, path, e))?;
+        size += n as u64;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
     }
     let bytes: [u8; 32] = hasher.finalize().into();
-    Ok(Oid::from_bytes(bytes))
+    Ok((Oid::from_bytes(bytes), size))
 }
 
 /// Stream the stored copy of `oid` to the upload action, then call the
@@ -531,7 +543,9 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     )
     .await;
     let resp = loop {
-        let file = tokio::fs::File::open(&path).await?;
+        let file = tokio::fs::File::open(&path)
+            .await
+            .map_err(|e| TransferError::ReadUpload(FileError::new(FileAction::Open, &path, e)))?;
         let oid_owned = oid.to_owned();
         let events_clone = events.cloned();
         let mut bytes_done: u64 = 0;
@@ -677,8 +691,8 @@ fn redirect_keeps_credentials(from: &str, to: &str) -> Result<bool, TransferErro
 /// Convert an error from [`send_with_redirects`].
 pub(crate) fn from_api(err: ApiError) -> TransferError {
     match err {
-        ApiError::Transport(e) => TransferError::Http(e.into_reqwest()),
-        ApiError::Redirect(e) => TransferError::Redirect(e.to_string()),
+        ApiError::Transport(e) => TransferError::Http(e),
+        ApiError::Redirect(e) => TransferError::Redirect(e),
         other => TransferError::Request(Box::new(other)),
     }
 }

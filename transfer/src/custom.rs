@@ -157,7 +157,7 @@ impl Workers {
             inserted
         })
         .await
-        .map_err(|e| TransferError::Task(e.to_string()))?;
+        .map_err(TransferError::Task)?;
         result.map_err(|e| custom_error(format!("downloaded file failed checks: {e}")))
     }
 
@@ -323,14 +323,23 @@ impl Worker {
             .stdin
             .as_mut()
             .ok_or_else(|| custom_error("custom adapter stdin is closed".into()))?;
-        stdin.write_all(line.as_bytes()).await?;
-        stdin.flush().await?;
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(TransferError::Io)?;
+        stdin.flush().await.map_err(TransferError::Io)?;
         Ok(())
     }
 
     async fn receive(&mut self) -> Result<Response, TransferError> {
         let mut line = String::new();
-        if self.stdout.read_line(&mut line).await? == 0 {
+        if self
+            .stdout
+            .read_line(&mut line)
+            .await
+            .map_err(TransferError::Io)?
+            == 0
+        {
             return Err(TransferError::Io(std::io::ErrorKind::UnexpectedEof.into()));
         }
         transfer_trace(format_args!(

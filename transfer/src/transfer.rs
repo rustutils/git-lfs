@@ -503,7 +503,7 @@ impl Transfer {
         }
 
         while let Some(joined) = join.join_next().await {
-            let (oid, result) = joined.map_err(|e| TransferError::Task(e.to_string()))?;
+            let (oid, result) = joined.map_err(TransferError::Task)?;
             let size = req_sizes.get(&oid).copied().unwrap_or(0);
             results.push((ObjectSpec::new(oid, size), result));
         }

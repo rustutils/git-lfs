@@ -985,3 +985,31 @@ fn fetch_a_branch_that_is_not_utf8() {
         .ok();
     clone.assert_local_object(&oid("b"), 1);
 }
+
+/// An object whose download can't be saved fails on its own line, with
+/// what failed, the file, and the system's error below it.
+#[cfg(unix)]
+#[test]
+fn fetch_that_cannot_save_a_download_says_why() {
+    let t = Test::new();
+    let clone = clone(&t);
+    // A directory where the partial download goes.
+    let partial = clone
+        .git_dir()
+        .join(format!("lfs/incomplete/{}.part", oid("a")));
+    std::fs::create_dir_all(&partial).unwrap();
+    let run = clone.lfs(["fetch", "origin", "main"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| *l == format!("[{}] can't save the download", oid("a")))
+        .unwrap_or_else(|| panic!("no line for the object\n{run}"));
+    assert_eq!(
+        lines[at + 1],
+        format!("  -> opening file at {}", partial.display()),
+        "{run}"
+    );
+    assert!(lines[at + 2].starts_with("  -> Is a directory"), "{run}");
+}

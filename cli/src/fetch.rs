@@ -384,7 +384,7 @@ pub fn fetch(
         );
     }
     for (oid, err) in &report.failed {
-        eprintln!("[{oid}] {err}");
+        eprint!("[{oid}] {}", crate::error::trace(err));
     }
 
     prune_after_fetch(repo, opts)?;

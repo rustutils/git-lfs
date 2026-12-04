@@ -249,7 +249,7 @@ fn push_by_oid(
     );
     let report = uploaded.map_err(PushCommandError::Fetch)?;
     for (oid, err) in &report.failed {
-        eprintln!("[{oid}] {err}");
+        eprint!("[{oid}] {}", crate::error::trace(err));
     }
     Ok(PushOutcome {
         report,
@@ -665,7 +665,7 @@ pub(crate) fn upload_in_range_with_args(
     }
 
     for (oid, err) in &report.failed {
-        eprintln!("[{oid}] {err}");
+        eprint!("[{oid}] {}", crate::error::trace(err));
     }
 
     // Corrupt objects fail the push even with `lfs.allowincompletepush`.

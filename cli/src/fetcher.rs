@@ -62,6 +62,15 @@ pub struct LfsFetcher {
     progress_names: Mutex<HashMap<String, String>>,
 }
 
+/// An object [`LfsFetcher::fetch`] couldn't download.
+#[derive(Debug, thiserror::Error)]
+#[error("download failed for {oid}")]
+pub struct DownloadFailed {
+    oid: String,
+    #[source]
+    source: git_lfs_transfer::TransferError,
+}
+
 impl LfsFetcher {
     /// Build a fetcher for the default remote.
     ///
@@ -284,8 +293,8 @@ impl LfsFetcher {
     pub fn fetch(&self, pointer: &Pointer) -> Result<(), FetchError> {
         let report =
             self.download_many(vec![ObjectSpec::new(pointer.oid.to_string(), pointer.size)])?;
-        if let Some((failed_oid, err)) = report.failed.into_iter().next() {
-            return Err(format!("download failed for {failed_oid}: {err}").into());
+        if let Some((oid, source)) = report.failed.into_iter().next() {
+            return Err(Box::new(DownloadFailed { oid, source }));
         }
         Ok(())
     }

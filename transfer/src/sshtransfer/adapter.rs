@@ -12,7 +12,7 @@ use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::error::{SshCommand, TransferError};
+use crate::error::{FileAction, FileError, SshCommand, TransferError};
 use crate::event::Event;
 use crate::sshtransfer::connection::ProtoStream;
 use crate::sshtransfer::pool::Pool;
@@ -85,7 +85,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
         Ok(response)
     })
     .await
-    .map_err(|e| TransferError::Task(e.to_string()))??;
+    .map_err(TransferError::Task)??;
 
     Ok(resp)
 }
@@ -227,7 +227,7 @@ pub async fn download(
         received
     })
     .await
-    .map_err(|e| TransferError::Task(e.to_string()))?;
+    .map_err(TransferError::Task)?;
 
     match (result, events) {
         (Ok(()), Some(s)) => {
@@ -255,7 +255,14 @@ fn receive_object<R: Read, W: Write>(
 ) -> Result<(), TransferError> {
     let expected_oid = Oid::from_hex(oid)?;
     store.prepare_incomplete_dir()?;
-    let mut file = tempfile::NamedTempFile::new_in(store.incomplete_dir())?;
+    let save = TransferError::SaveDownload;
+    let mut file = tempfile::NamedTempFile::new_in(store.incomplete_dir()).map_err(|e| {
+        save(FileError::new(
+            FileAction::CreateTemp,
+            store.incomplete_dir(),
+            e,
+        ))
+    })?;
     let written = stream
         .copy_data_until_flush(file.as_file_mut())
         .map_err(TransferError::Ssh)?;
@@ -264,7 +271,9 @@ fn receive_object<R: Read, W: Write>(
             "get-object {oid}: expected {advertised_size} bytes, got {written}",
         )));
     }
-    file.as_file_mut().seek(SeekFrom::Start(0))?;
+    file.as_file_mut()
+        .seek(SeekFrom::Start(0))
+        .map_err(|e| save(FileError::new(FileAction::Read, file.path(), e)))?;
     match store.insert_verified(expected_oid, file.as_file_mut()) {
         Ok(_) => Ok(()),
         Err(git_lfs_store::StoreError::HashMismatch { expected, actual }) => {
@@ -357,7 +366,7 @@ pub async fn upload(
         Ok(())
     })
     .await
-    .map_err(|e| TransferError::Task(e.to_string()))?;
+    .map_err(TransferError::Task)?;
 
     match (result, events) {
         (Ok(()), Some(s)) => {
