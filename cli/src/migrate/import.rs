@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 
 use super::pipeline::{ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree};
 use super::transform::{Mode, Stats};
-use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern};
+use super::{MigrateError, RefSelection, Step, build_patterns, escape_attr_pattern};
 
 #[derive(Debug, Clone)]
 pub struct ImportOptions {
@@ -46,19 +46,13 @@ pub struct ImportOptions {
 
 pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, MigrateError> {
     if opts.fixup && opts.no_rewrite {
-        return Err(MigrateError::Other(
-            "--no-rewrite and --fixup cannot be combined".into(),
-        ));
+        return Err(MigrateError::NoRewriteWithFixup);
     }
     if opts.fixup && (!opts.include.is_empty() || !opts.exclude.is_empty()) {
-        return Err(MigrateError::Other(
-            "Cannot use --fixup with --include, --exclude".into(),
-        ));
+        return Err(MigrateError::FixupWithFilters);
     }
     if opts.above > 0 && (!opts.include.is_empty() || !opts.exclude.is_empty() || opts.fixup) {
-        return Err(MigrateError::Other(
-            "Cannot use --above with --include, --exclude, --fixup".into(),
-        ));
+        return Err(MigrateError::AboveWithFilters);
     }
     if opts.refs.everything
         && (!opts.refs.include_ref.is_empty() || !opts.refs.exclude_ref.is_empty())
@@ -80,9 +74,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     }
 
     if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
-        return Err(MigrateError::Other(
-            "expected '.gitattributes' to be a file, got a symbolic link".into(),
-        ));
+        return Err(MigrateError::AttributesSymlink);
     }
 
     let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
@@ -190,9 +182,7 @@ fn selected_refs(
     opts.refs.require_branch(repo)?;
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
-        return Err(MigrateError::Other(
-            "no resolvable refs to migrate (empty repo?)".into(),
-        ));
+        return Err(MigrateError::NoRefs);
     }
     Ok((include_refs, exclude_refs))
 }
@@ -211,9 +201,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
 
     // Only the tips are checked for a symlinked `.gitattributes`.
     if super::any_attrs_symlink(repo.cwd(), &include_refs) {
-        return Err(MigrateError::Other(
-            "expected '.gitattributes' to be a file, got a symbolic link".into(),
-        ));
+        return Err(MigrateError::AttributesSymlink);
     }
 
     let store = crate::open_store(repo)?;
@@ -264,25 +252,19 @@ fn import_no_rewrite(
     opts: &ImportOptions,
 ) -> Result<Stats, MigrateError> {
     if opts.paths.is_empty() {
-        return Err(MigrateError::Other(
-            "--no-rewrite requires one or more paths".into(),
-        ));
+        return Err(MigrateError::NoRewriteNeedsPaths);
     }
     if !git_lfs_git::refs::head_exists(repo.cwd())? {
-        return Err(MigrateError::Other(
-            "--no-rewrite requires an existing HEAD commit".into(),
-        ));
+        return Err(MigrateError::NoRewriteNeedsHead);
     }
 
-    let repo_root = crate::work_tree(repo).map_err(MigrateError::Other)?;
+    let repo_root = crate::work_tree(repo)?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
     let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root)?;
     let listing = git_lfs_git::attr::list_lfs_patterns(&repo_root, repo.config())?;
     if listing.tracked().next().is_none() {
-        return Err(MigrateError::Other(
-            "No Git LFS filters found in '.gitattributes'".into(),
-        ));
+        return Err(MigrateError::NoLfsFilters);
     }
 
     // Check every path before converting any, so a bad one doesn't
@@ -295,22 +277,18 @@ fn import_no_rewrite(
             repo.cwd().join(raw)
         };
         if !abs.is_file() {
-            return Err(MigrateError::Other(format!(
-                "path is not a regular file: {raw}"
-            )));
+            return Err(MigrateError::NotAFile(raw.to_string()));
         }
 
         let rel = abs
             .strip_prefix(&repo_root)
-            .map_err(|_| MigrateError::Other(format!("path outside repo: {raw}")))?;
+            .map_err(|_| MigrateError::OutsideRepo(raw.to_string()))?;
         let rel_str = rel
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
 
         if !attrs.is_lfs_tracked(&rel_str) {
-            return Err(MigrateError::Other(format!(
-                "{raw} did not match any Git LFS filters in '.gitattributes'"
-            )));
+            return Err(MigrateError::NotTracked(raw.to_string()));
         }
         files.push(abs);
     }
@@ -328,7 +306,7 @@ fn import_no_rewrite(
         let oid = Oid::from_bytes(oid_bytes);
         store
             .insert_verified(oid, &mut bytes.as_slice())
-            .map_err(|e| MigrateError::Other(format!("storing object: {e}")))?;
+            .map_err(MigrateError::Store)?;
         let pointer_text = Pointer::new(oid, size).encode();
         std::fs::write(abs, pointer_text.as_bytes())?;
         stats.blobs_converted += 1;
@@ -351,9 +329,15 @@ fn import_no_rewrite(
     for p in &opts.paths {
         add.arg(p);
     }
-    let status = add.status().map_err(MigrateError::Io)?;
+    let status = add
+        .status()
+        .map_err(|e| MigrateError::spawn(Step::Stage, &add, e))?;
     if !status.success() {
-        return Err(MigrateError::Other("git add failed".into()));
+        // Git's message went to stderr already.
+        return Err(MigrateError::Step {
+            step: Step::Stage,
+            source: git_lfs_git::CommandError::exited(&add, status.code(), ""),
+        });
     }
 
     // HEAD may already have the pointers, if the working tree files
@@ -372,19 +356,18 @@ fn import_no_rewrite(
     // Only the converted files, so that anything else that's staged
     // stays staged. Upstream commits only these too, but then drops the
     // other changes.
-    let commit_out = Command::new("git")
+    let mut commit = Command::new("git");
+    commit
         .arg("-C")
         .arg(repo.cwd())
         .args(["commit", "-q", "--allow-empty-message", "-m", &message])
         .args(["--only", "--"])
-        .args(&opts.paths)
+        .args(&opts.paths);
+    let commit_out = commit
         .output()
-        .map_err(MigrateError::Io)?;
+        .map_err(|e| MigrateError::spawn(Step::Commit, &commit, e))?;
     if !commit_out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git commit failed: {}",
-            String::from_utf8_lossy(&commit_out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::Commit, &commit, &commit_out));
     }
 
     Ok(stats)

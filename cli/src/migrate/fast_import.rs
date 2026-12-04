@@ -74,7 +74,7 @@ impl<W: Write> Writer<W> {
         writeln!(self.inner, "data {}", b.data.len())?;
         let copied = io::copy(&mut b.data.reader()?, &mut self.inner)?;
         if copied != b.data.len() {
-            return Err(io::Error::other("blob content changed while writing it"));
+            return Err(super::transform::TransformError::BlobChanged.into());
         }
         self.inner.write_all(b"\n")
     }

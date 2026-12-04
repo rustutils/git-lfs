@@ -12,6 +12,7 @@
 //! removed, plus the patterns added so far. As in upstream, early
 //! commits don't get patterns for files that only appear later.
 
+use git_lfs_git::CommandError;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -607,7 +608,7 @@ impl<'a> Transform<'a> {
         }
     }
 
-    fn import_blob(&mut self, _path: &str, content: Data) -> io::Result<(Data, bool)> {
+    fn import_blob(&mut self, path: &str, content: Data) -> io::Result<(Data, bool)> {
         let size = content.len();
         if is_pointer(&content) || size < self.opts.above {
             return Ok((content, false));
@@ -615,9 +616,12 @@ impl<'a> Transform<'a> {
         let (oid, stored) = self
             .store
             .insert(&mut content.reader()?)
-            .map_err(|e| io::Error::other(format!("storing object: {e}")))?;
+            .map_err(|source| TransformError::Store {
+                path: path.to_owned(),
+                source,
+            })?;
         if stored != size {
-            return Err(io::Error::other("blob content changed while storing it"));
+            return Err(TransformError::BlobChanged.into());
         }
         let pointer_text = Pointer::new(oid, size).encode().into_bytes();
         self.stats.blobs_converted += 1;
@@ -718,59 +722,105 @@ fn is_pointer(content: &Data) -> bool {
 /// The content of blob `id`, into a temporary file in `tmp_dir` if it's
 /// large.
 fn read_blob_data(cwd: &Path, id: &str, tmp_dir: &Path) -> io::Result<Data> {
-    let mut child = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "blob", id])
+    let mut command = cat_file(cwd, "blob", id);
+    command
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()?;
+        .stderr(std::process::Stdio::piped());
+    let failed = |source| TransformError::ReadBlob {
+        id: id.to_owned(),
+        source,
+    };
+    let mut child = command
+        .spawn()
+        .map_err(|e| failed(CommandError::spawn(&command, e)))?;
     let mut stdout = child.stdout.take().expect("piped");
     let data = Data::read_from(&mut stdout, tmp_dir);
     drop(stdout);
-    let out = child.wait_with_output()?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| failed(CommandError::io(&command, e)))?;
     if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "git cat-file blob {id} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(failed(CommandError::from_output(&command, &out)).into());
     }
     data
 }
 
 fn read_blob(cwd: &Path, id: &str) -> io::Result<Vec<u8>> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "blob", id])
-        .output()?;
+    let mut command = cat_file(cwd, "blob", id);
+    let failed = |source| TransformError::ReadBlob {
+        id: id.to_owned(),
+        source,
+    };
+    let out = command
+        .output()
+        .map_err(|e| failed(CommandError::spawn(&command, e)))?;
     if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "git cat-file blob {id} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(failed(CommandError::from_output(&command, &out)).into());
     }
     Ok(out.stdout)
 }
 
 /// The name in the header of the tag object `id`.
 fn tag_name(cwd: &Path, id: &str) -> io::Result<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "tag", id])
-        .output()?;
+    let mut command = cat_file(cwd, "tag", id);
+    let failed = |source| TransformError::ReadTag {
+        id: id.to_owned(),
+        source,
+    };
+    let out = command
+        .output()
+        .map_err(|e| failed(CommandError::spawn(&command, e)))?;
     if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "git cat-file tag {id} failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(failed(CommandError::from_output(&command, &out)).into());
     }
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .take_while(|l| !l.is_empty())
         .find_map(|l| l.strip_prefix("tag ").map(str::to_owned))
-        .ok_or_else(|| io::Error::other(format!("tag {id} has no name")))
+        .ok_or_else(|| TransformError::TagNoName { id: id.to_owned() }.into())
+}
+
+/// `git cat-file <kind> <id>` in `cwd`.
+fn cat_file(cwd: &Path, kind: &str, id: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command.arg("-C").arg(cwd).args(["cat-file", kind, id]);
+    command
+}
+
+/// Why rewriting a blob or tag failed.
+///
+/// It travels as the [`io::Error`] the transform returns.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum TransformError {
+    #[error("can't read blob {id}")]
+    ReadBlob {
+        id: String,
+        #[source]
+        source: CommandError,
+    },
+    #[error("can't read tag {id}")]
+    ReadTag {
+        id: String,
+        #[source]
+        source: CommandError,
+    },
+    #[error("tag {id} has no name")]
+    TagNoName { id: String },
+    #[error("can't store {path}")]
+    Store {
+        path: String,
+        #[source]
+        source: git_lfs_store::StoreError,
+    },
+    /// A blob's size changed between reading and writing it.
+    #[error("a blob changed while it was being rewritten")]
+    BlobChanged,
+}
+
+impl From<TransformError> for io::Error {
+    fn from(e: TransformError) -> Self {
+        io::Error::other(e)
+    }
 }
 
 /// Whether `path` is a `.gitattributes` file in any directory.

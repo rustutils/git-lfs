@@ -15,8 +15,10 @@ use std::thread;
 
 use git_lfs_store::Store;
 
-use super::MigrateError;
+use git_lfs_git::CommandError;
+
 use super::transform::{Mode, Options as TransformOptions, Stats, Transform};
+use super::{MigrateError, Step};
 
 /// Rewrite the history between `include_refs` and `exclude_refs`.
 ///
@@ -34,8 +36,9 @@ pub fn run_pipeline(
     marks_path: Option<&Path>,
 ) -> Result<Stats, MigrateError> {
     transform_opts.cwd = cwd.to_path_buf();
-    let mut export = spawn_fast_export(cwd, include_refs, exclude_refs)?;
-    let mut import = spawn_fast_import(cwd, marks_path.map(PathBuf::from).as_deref())?;
+    let (mut export, export_cmd) = spawn_fast_export(cwd, include_refs, exclude_refs)?;
+    let (mut import, import_cmd) =
+        spawn_fast_import(cwd, marks_path.map(PathBuf::from).as_deref())?;
 
     let export_stdout = export.stdout.take().expect("piped");
     let mut import_stdin = import.stdin.take().expect("piped");
@@ -57,33 +60,37 @@ pub fn run_pipeline(
     }
     drop(import_stdin);
 
-    let export_status = export.wait().map_err(MigrateError::Io)?;
-    let import_status = import.wait().map_err(MigrateError::Io)?;
+    let export_status = export.wait().map_err(|e| MigrateError::Step {
+        step: Step::ReadHistory,
+        source: CommandError::io(&export_cmd, e),
+    })?;
+    let import_status = import.wait().map_err(|e| MigrateError::Step {
+        step: Step::WriteHistory,
+        source: CommandError::io(&import_cmd, e),
+    })?;
 
     let export_err = export_err_thread.join().expect("stderr thread");
     let import_err = import_err_thread.join().expect("stderr thread");
 
-    let stats = result.map_err(MigrateError::Io)?;
+    let stats = result.map_err(MigrateError::Rewrite)?;
+    let failed = |step, command: &Command, code, stderr: &str| MigrateError::Step {
+        step,
+        source: CommandError::exited(command, code, stderr),
+    };
     if !complete {
         // We killed it, so its own status says nothing.
-        let detail = export_err.trim();
-        return Err(MigrateError::Other(if detail.is_empty() {
-            "git fast-export stopped before the end of the history".into()
-        } else {
-            format!("git fast-export failed: {detail}")
-        }));
+        if export_err.trim().is_empty() {
+            return Err(MigrateError::ExportStopped);
+        }
+        return Err(failed(Step::ReadHistory, &export_cmd, None, &export_err));
     }
     if !export_status.success() {
-        return Err(MigrateError::Other(format!(
-            "git fast-export failed: {}",
-            export_err.trim()
-        )));
+        let code = export_status.code();
+        return Err(failed(Step::ReadHistory, &export_cmd, code, &export_err));
     }
     if !import_status.success() {
-        return Err(MigrateError::Other(format!(
-            "git fast-import failed: {}",
-            import_err.trim()
-        )));
+        let code = import_status.code();
+        return Err(failed(Step::WriteHistory, &import_cmd, code, &import_err));
     }
     Ok(stats)
 }
@@ -105,7 +112,7 @@ fn spawn_fast_export(
     cwd: &Path,
     include: &[OsString],
     exclude: &[OsString],
-) -> Result<Child, MigrateError> {
+) -> Result<(Child, Command), MigrateError> {
     // `--full-tree` lists every file in every commit, so the transform
     // never has to look at a parent. `--reference-excluded-parents`
     // refers to excluded parents by SHA so their commits aren't
@@ -149,10 +156,16 @@ fn spawn_fast_export(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    cmd.spawn().map_err(MigrateError::Io)
+    let child = cmd
+        .spawn()
+        .map_err(|e| MigrateError::spawn(Step::ReadHistory, &cmd, e))?;
+    Ok((child, cmd))
 }
 
-fn spawn_fast_import(cwd: &Path, marks_path: Option<&Path>) -> Result<Child, MigrateError> {
+fn spawn_fast_import(
+    cwd: &Path,
+    marks_path: Option<&Path>,
+) -> Result<(Child, Command), MigrateError> {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(cwd)
@@ -165,7 +178,10 @@ fn spawn_fast_import(cwd: &Path, marks_path: Option<&Path>) -> Result<Child, Mig
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    cmd.spawn().map_err(MigrateError::Io)
+    let child = cmd
+        .spawn()
+        .map_err(|e| MigrateError::spawn(Step::WriteHistory, &cmd, e))?;
+    Ok((child, cmd))
 }
 
 fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::JoinHandle<String> {
@@ -218,17 +234,16 @@ pub fn refresh_working_tree(cwd: &Path) -> Result<(), MigrateError> {
     if bare.status.success() && String::from_utf8_lossy(&bare.stdout).trim() == "true" {
         return Ok(());
     }
-    let out = Command::new("git")
+    let mut checkout = Command::new("git");
+    checkout
         .arg("-C")
         .arg(cwd)
-        .args(["checkout", "-f", "HEAD", "--"])
+        .args(["checkout", "-f", "HEAD", "--"]);
+    let out = checkout
         .output()
-        .map_err(MigrateError::Io)?;
+        .map_err(|e| MigrateError::spawn(Step::CheckOut, &checkout, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git checkout -f failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::CheckOut, &checkout, &out));
     }
     Ok(())
 }
@@ -293,19 +308,18 @@ pub fn working_tree_dirty(cwd: &Path) -> Result<bool, MigrateError> {
     if bare_out.status.success() && String::from_utf8_lossy(&bare_out.stdout).trim() == "true" {
         return Ok(false);
     }
-    let out = Command::new("git")
+    let mut status = Command::new("git");
+    status
         .arg("-C")
         .arg(cwd)
         // Untracked files don't count, as upstream. The shell tests
         // often write a log file into the working tree first.
-        .args(["status", "--porcelain", "--untracked-files=no"])
+        .args(["status", "--porcelain", "--untracked-files=no"]);
+    let out = status
         .output()
-        .map_err(MigrateError::Io)?;
+        .map_err(|e| MigrateError::spawn(Step::CheckWorkTree, &status, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git status failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::CheckWorkTree, &status, &out));
     }
     Ok(!out.stdout.trim_ascii().is_empty())
 }

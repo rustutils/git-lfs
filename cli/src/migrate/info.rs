@@ -89,9 +89,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
         return Ok(());
     }
     if super::any_attrs_symlink(repo.cwd(), &include_refs) {
-        return Err(MigrateError::Other(
-            "expected '.gitattributes' to be a file, got a symbolic link".into(),
-        ));
+        return Err(MigrateError::AttributesSymlink);
     }
     if opts.fixup {
         return info_fixup(repo, opts, &include_refs, &exclude_refs);
@@ -192,8 +190,7 @@ fn info_fixup(
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
 
     for commit in commits_in_range(repo.cwd(), include_refs, exclude_refs)? {
-        let blobs =
-            scan_tree_blobs(repo.cwd(), &commit).map_err(|e| MigrateError::Other(e.to_string()))?;
+        let blobs = scan_tree_blobs(repo.cwd(), &commit)?;
 
         // The last list added takes precedence, so add from lowest to
         // highest: the global file, `.gitattributes` from shallow to
@@ -269,11 +266,11 @@ fn commits_in_range(
         not
     }));
     cmd.arg("--");
-    let out = cmd.output()?;
+    let out = cmd
+        .output()
+        .map_err(|e| MigrateError::spawn(super::Step::ListCommits, &cmd, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
+        return Err(MigrateError::output(super::Step::ListCommits, &cmd, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout)
         .lines()

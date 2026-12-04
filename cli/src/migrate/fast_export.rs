@@ -360,19 +360,14 @@ impl<R: Read> Reader<R> {
         if first == b"done" {
             return Ok(Command::Done);
         }
-        Err(io::Error::other(format!(
-            "unrecognized fast-export command: {:?}",
-            show(first)
-        )))
+        Err(ParseError::Command(show(first)).into())
     }
 
     fn read_blob_body(&mut self) -> io::Result<Blob> {
         let mut mark = None;
         let mut original_oid = None;
         loop {
-            let line = self
-                .read_line()?
-                .ok_or_else(|| io::Error::other("unexpected EOF in blob"))?;
+            let line = self.read_line()?.ok_or(ParseError::Eof("a blob"))?;
             if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
@@ -385,10 +380,7 @@ impl<R: Read> Reader<R> {
                     data,
                 });
             } else {
-                return Err(io::Error::other(format!(
-                    "unexpected line in blob: {:?}",
-                    show(&line)
-                )));
+                return Err(ParseError::Line("a blob", show(&line)).into());
             }
         }
     }
@@ -408,7 +400,7 @@ impl<R: Read> Reader<R> {
         while !have_message {
             let line = self
                 .read_line()?
-                .ok_or_else(|| io::Error::other("unexpected EOF in commit header"))?;
+                .ok_or(ParseError::Eof("a commit header"))?;
             if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
@@ -421,12 +413,13 @@ impl<R: Read> Reader<R> {
                 let kind = text(rest)?;
                 let data = self
                     .read_line()?
-                    .ok_or_else(|| io::Error::other("unexpected EOF in commit signature"))?;
+                    .ok_or(ParseError::Eof("a commit signature"))?;
                 let Some(len) = data.strip_prefix(b"data ") else {
-                    return Err(io::Error::other(format!(
-                        "expected the data of a commit signature, got {:?}",
-                        show(&data)
-                    )));
+                    return Err(ParseError::Expected {
+                        expected: "the data of a commit signature",
+                        got: show(&data),
+                    }
+                    .into());
                 };
                 signatures.push((kind, self.read_data_block(len)?));
             } else if let Some(rest) = line.strip_prefix(b"encoding ") {
@@ -435,10 +428,7 @@ impl<R: Read> Reader<R> {
                 message = self.read_data_block(rest)?;
                 have_message = true;
             } else {
-                return Err(io::Error::other(format!(
-                    "unexpected commit-header line: {:?}",
-                    show(&line)
-                )));
+                return Err(ParseError::Line("a commit header", show(&line)).into());
             }
         }
 
@@ -460,15 +450,11 @@ impl<R: Read> Reader<R> {
                 let change = self.complete_file_change(rest)?;
                 file_changes.push(change);
             } else {
-                return Err(io::Error::other(format!(
-                    "unexpected line inside commit body: {:?}",
-                    show(&line)
-                )));
+                return Err(ParseError::Line("a commit", show(&line)).into());
             }
         }
 
-        let committer =
-            committer.ok_or_else(|| io::Error::other("commit missing committer line"))?;
+        let committer = committer.ok_or(ParseError::Missing("a commit's committer line"))?;
         Ok(Commit {
             ref_name: ref_name.into(),
             mark,
@@ -499,13 +485,13 @@ impl<R: Read> Reader<R> {
             FileChangeStart::ModifyInline { mode, path } => {
                 let line = self
                     .read_line()?
-                    .ok_or_else(|| io::Error::other("unexpected EOF after `M ... inline`"))?;
-                let count = line.strip_prefix(b"data ").ok_or_else(|| {
-                    io::Error::other(format!(
-                        "expected `data <N>` after inline M, got {:?}",
-                        show(&line)
-                    ))
-                })?;
+                    .ok_or(ParseError::Eof("an inline file change"))?;
+                let count = line
+                    .strip_prefix(b"data ")
+                    .ok_or_else(|| ParseError::Expected {
+                        expected: "`data <N>` after an inline file change",
+                        got: show(&line),
+                    })?;
                 let data = self.read_data_block(count)?;
                 Ok(FileChange::ModifyInline { mode, path, data })
             }
@@ -524,9 +510,7 @@ impl<R: Read> Reader<R> {
         let mut have_message = false;
 
         while !have_message {
-            let line = self
-                .read_line()?
-                .ok_or_else(|| io::Error::other("unexpected EOF in tag header"))?;
+            let line = self.read_line()?.ok_or(ParseError::Eof("a tag header"))?;
             if let Some(rest) = line.strip_prefix(b"mark :") {
                 mark = Some(parse_mark(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
@@ -539,14 +523,11 @@ impl<R: Read> Reader<R> {
                 message = self.read_data_block(rest)?;
                 have_message = true;
             } else {
-                return Err(io::Error::other(format!(
-                    "unexpected tag-header line: {:?}",
-                    show(&line)
-                )));
+                return Err(ParseError::Line("a tag header", show(&line)).into());
             }
         }
 
-        let from = from.ok_or_else(|| io::Error::other("tag missing from line"))?;
+        let from = from.ok_or(ParseError::Missing("a tag's from line"))?;
         Ok(Tag {
             name: name.into(),
             mark,
@@ -655,20 +636,49 @@ impl<R: Read> Reader<R> {
 fn parse_count(count: &[u8]) -> io::Result<u64> {
     if count.starts_with(b"<<") {
         // The delimited form, which fast-export never writes.
-        return Err(io::Error::other(format!(
-            "data <<DELIM form not supported: {:?}",
-            show(count)
-        )));
+        return Err(ParseError::Delimited(show(count)).into());
     }
     std::str::from_utf8(count)
         .ok()
         .and_then(|c| c.parse().ok())
-        .ok_or_else(|| io::Error::other(format!("invalid data count {:?}", show(count))))
+        .ok_or_else(|| ParseError::Count(show(count)).into())
 }
 
 fn text(bytes: &[u8]) -> io::Result<String> {
-    String::from_utf8(bytes.to_vec())
-        .map_err(|_| io::Error::other(format!("unexpected bytes in {:?}", show(bytes))))
+    String::from_utf8(bytes.to_vec()).map_err(|_| ParseError::NotUtf8(show(bytes)).into())
+}
+
+/// What was wrong with the stream from `git fast-export`.
+///
+/// It travels as the [`io::Error`] the parser returns.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ParseError {
+    #[error("unrecognized fast-export command: {0:?}")]
+    Command(String),
+    /// A line that doesn't belong in the named part of the stream.
+    #[error("unexpected line in {0}: {1:?}")]
+    Line(&'static str, String),
+    /// The stream ended in the named part.
+    #[error("the stream ended in {0}")]
+    Eof(&'static str),
+    #[error("expected {expected}, got {got:?}")]
+    Expected { expected: &'static str, got: String },
+    #[error("missing {0}")]
+    Missing(&'static str),
+    #[error("invalid data count {0:?}")]
+    Count(String),
+    #[error("data <<DELIM form not supported: {0:?}")]
+    Delimited(String),
+    #[error("unexpected bytes in {0:?}")]
+    NotUtf8(String),
+    #[error("invalid mark :{0}")]
+    Mark(String),
+}
+
+impl From<ParseError> for io::Error {
+    fn from(e: ParseError) -> Self {
+        io::Error::new(io::ErrorKind::InvalidData, e)
+    }
 }
 
 /// A line for an error message.
@@ -680,7 +690,7 @@ fn parse_mark(s: &[u8]) -> io::Result<u32> {
     std::str::from_utf8(s)
         .ok()
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| io::Error::other(format!("invalid mark :{}", show(s))))
+        .ok_or_else(|| ParseError::Mark(show(s)).into())
 }
 
 fn is_top_level_keyword(line: &[u8]) -> bool {

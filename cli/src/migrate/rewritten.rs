@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use super::MigrateError;
+use git_lfs_git::CommandError;
+
+use super::{MigrateError, Step};
+use crate::error::{FileAction, FileError};
 
 /// Map each rewritten commit's old SHA to its new one.
 ///
@@ -43,7 +46,7 @@ pub(super) fn read_oid_map(
 /// Without it there's no telling which refs to move, so the migration
 /// stops rather than leave them behind.
 pub(super) fn marks_error(e: std::io::Error) -> MigrateError {
-    MigrateError::Other(format!("could not read the marks of git fast-import: {e}"))
+    MigrateError::Marks(e)
 }
 
 /// Create the `--object-map` file, if one is asked for.
@@ -62,7 +65,7 @@ pub(super) fn create_object_map(
         .create_new(true)
         .open(path)
         .map(Some)
-        .map_err(|e| MigrateError::Other(format!("could not create object map file: {e}")))
+        .map_err(|e| MigrateError::ObjectMap(FileError::new(FileAction::Create, path, e)))
 }
 
 /// Write the `--object-map` file: an `old,new` line per rewritten
@@ -89,24 +92,20 @@ pub(super) fn update_local_refs(
     cwd: &Path,
     oid_map: &HashMap<String, String>,
 ) -> Result<(), MigrateError> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "for-each-ref",
-            "--format=%(objectname) %(objecttype) %(refname)",
-            "refs/heads/",
-            "refs/tags/",
-        ])
+    let mut list = std::process::Command::new("git");
+    list.arg("-C").arg(cwd).args([
+        "for-each-ref",
+        "--format=%(objectname) %(objecttype) %(refname)",
+        "refs/heads/",
+        "refs/tags/",
+    ]);
+    let out = list
         .output()
-        .map_err(MigrateError::Io)?;
+        .map_err(|e| MigrateError::spawn(Step::ListRefs, &list, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git for-each-ref failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::ListRefs, &list, &out));
     }
-    let mut failed: Vec<String> = Vec::new();
+    let mut failed: Vec<(String, MigrateError)> = Vec::new();
     let mut tags: HashMap<String, Option<String>> = HashMap::new();
     for line in out.stdout.split(|&b| b == b'\n') {
         // The name keeps its bytes, even if they aren't UTF-8, so the
@@ -128,31 +127,37 @@ pub(super) fn update_local_refs(
                 Ok(Some(new)) => new,
                 Ok(None) => continue,
                 Err(e) => {
-                    failed.push(format!("{refname}: {e}"));
+                    failed.push((refname.into_owned(), e));
                     continue;
                 }
             },
         };
-        let moved = std::process::Command::new("git")
+        let mut update = std::process::Command::new("git");
+        update
             .arg("-C")
             .arg(cwd)
             .arg("update-ref")
             .arg(&name)
-            .args([&new_sha, sha])
+            .args([&new_sha, sha]);
+        let step = || Step::MoveRef(refname.clone().into_owned());
+        let moved = update
             .output()
-            .map_err(MigrateError::Io)?;
+            .map_err(|e| MigrateError::spawn(step(), &update, e))?;
         if !moved.status.success() {
-            failed.push(format!(
-                "{refname}: {}",
-                String::from_utf8_lossy(&moved.stderr).trim()
+            failed.push((
+                refname.clone().into_owned(),
+                MigrateError::output(step(), &update, &moved),
             ));
         }
     }
-    if !failed.is_empty() {
-        return Err(MigrateError::Other(format!(
-            "could not move every ref to its rewritten commit:\n{}",
-            failed.join("\n")
-        )));
+    let mut failed = failed.into_iter();
+    if let Some((first, source)) = failed.next() {
+        let mut refs = vec![first];
+        refs.extend(failed.map(|(name, _)| name));
+        return Err(MigrateError::MoveRefs {
+            refs,
+            source: Box::new(source),
+        });
     }
     Ok(())
 }
@@ -171,19 +176,14 @@ fn rewrite_tag(
     if let Some(known) = done.get(id) {
         return Ok(known.clone());
     }
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(args)
-            .output()
-    };
-    let out = git(&["cat-file", "tag", id]).map_err(MigrateError::Io)?;
+    let mut cat_file = std::process::Command::new("git");
+    cat_file.arg("-C").arg(cwd).args(["cat-file", "tag", id]);
+    let read_tag = || Step::ReadTag(id.to_owned());
+    let out = cat_file
+        .output()
+        .map_err(|e| MigrateError::spawn(read_tag(), &cat_file, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "could not read tag {id}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(read_tag(), &cat_file, &out));
     }
     // The headers are ASCII, and the message needn't be UTF-8.
     let body = out.stdout;
@@ -198,7 +198,7 @@ fn rewrite_tag(
             .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
     };
     let (Some(target), Some(kind)) = (field("object"), field("type")) else {
-        return Err(MigrateError::Other(format!("tag {id} has no target")));
+        return Err(MigrateError::TagNoTarget { id: id.to_owned() });
     };
     let new_target = match kind {
         "commit" => oid_map.get(target).cloned(),
@@ -214,26 +214,29 @@ fn rewrite_tag(
     let first_line_end = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
     let mut rewritten = format!("object {new_target}").into_bytes();
     rewritten.extend_from_slice(&body[first_line_end..]);
-    let mut child = std::process::Command::new("git")
+    let mut hash_object = std::process::Command::new("git");
+    hash_object
         .arg("-C")
         .arg(cwd)
         .args(["hash-object", "-t", "tag", "-w", "--stdin"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let write_tag = || Step::WriteTag(id.to_owned());
+    let mut child = hash_object
         .spawn()
-        .map_err(MigrateError::Io)?;
+        .map_err(|e| MigrateError::spawn(write_tag(), &hash_object, e))?;
+    let io_error = |e| MigrateError::Step {
+        step: write_tag(),
+        source: CommandError::io(&hash_object, e),
+    };
     {
-        use std::io::Write;
         let mut stdin = child.stdin.take().expect("piped");
-        stdin.write_all(&rewritten).map_err(MigrateError::Io)?;
+        stdin.write_all(&rewritten).map_err(io_error)?;
     }
-    let out = child.wait_with_output().map_err(MigrateError::Io)?;
+    let out = child.wait_with_output().map_err(io_error)?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "could not rewrite tag {id}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(write_tag(), &hash_object, &out));
     }
     let new_id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     done.insert(id.to_owned(), Some(new_id.clone()));

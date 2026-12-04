@@ -37,13 +37,156 @@ pub enum MigrateError {
     /// The attributes files couldn't be read.
     #[error("can't read the attributes files")]
     Attributes(#[from] git_lfs_git::FileError),
-    #[error("{0}")]
-    Other(String),
+    /// A Git command the migration ran failed.
+    #[error("{step}")]
+    Step {
+        step: Step,
+        #[source]
+        source: git_lfs_git::CommandError,
+    },
+    /// The history couldn't be rewritten.
+    #[error("can't rewrite the history")]
+    Rewrite(#[source] std::io::Error),
+    /// `git fast-export` stopped early without saying why.
+    #[error("git fast-export stopped before the end of the history")]
+    ExportStopped,
+    /// The marks of `git fast-import` couldn't be read, so there's no
+    /// telling which refs to move.
+    #[error("could not read the marks of git fast-import")]
+    Marks(#[source] std::io::Error),
+    /// The `--object-map` file couldn't be created.
+    #[error("could not create object map file")]
+    ObjectMap(#[source] crate::error::FileError),
+    /// Some refs couldn't be moved to their rewritten commits. The source
+    /// is the first failure.
+    #[error("could not move every ref to its rewritten commit: {}", refs.join(", "))]
+    MoveRefs {
+        refs: Vec<String>,
+        #[source]
+        source: Box<MigrateError>,
+    },
+    /// An annotated tag has no `object` or `type` header.
+    #[error("tag {id} has no target")]
+    TagNoTarget { id: String },
+    /// The objects to export couldn't be downloaded.
+    #[error("can't download the objects to export")]
+    Download(#[source] git_lfs_filter::FetchError),
+    /// An object to export failed to download.
+    #[error("can't download object {oid}")]
+    DownloadObject {
+        oid: String,
+        #[source]
+        source: Box<git_lfs_transfer::TransferError>,
+    },
+    /// The objects to keep after an export couldn't be worked out.
+    #[error("can't work out which objects to keep")]
+    Retained(#[source] Box<crate::prune::PruneError>),
+    /// No ref was named and HEAD is detached.
+    #[error("HEAD is detached: name a branch to migrate, or use --everything")]
+    DetachedHead,
+    /// A ref to include or exclude isn't a commit.
+    #[error("Git can't resolve ref: {0:?}")]
+    UnresolvedRef(OsString),
+    /// `.gitattributes` is a symbolic link, which migrate won't write
+    /// through.
+    #[error("expected '.gitattributes' to be a file, got a symbolic link")]
+    AttributesSymlink,
+    /// The refs to migrate don't resolve to any commit.
+    #[error("no resolvable refs to migrate (empty repo?)")]
+    NoRefs,
+    /// `migrate import --no-rewrite` and `--fixup` were both given.
+    #[error("--no-rewrite and --fixup cannot be combined")]
+    NoRewriteWithFixup,
+    /// `--fixup` was given with `--include` or `--exclude`.
+    #[error("Cannot use --fixup with --include, --exclude")]
+    FixupWithFilters,
+    /// `--above` was given with `--include`, `--exclude` or `--fixup`.
+    #[error("Cannot use --above with --include, --exclude, --fixup")]
+    AboveWithFilters,
+    /// `migrate export` needs `--include`.
+    #[error("One or more files must be specified with --include")]
+    ExportNeedsInclude,
+    /// `--remote` names a remote that isn't configured.
+    #[error("Invalid remote {0} provided")]
+    InvalidRemote(String),
+    /// `migrate import --no-rewrite` needs paths.
+    #[error("--no-rewrite requires one or more paths")]
+    NoRewriteNeedsPaths,
+    /// `migrate import --no-rewrite` needs a commit to add to.
+    #[error("--no-rewrite requires an existing HEAD commit")]
+    NoRewriteNeedsHead,
+    /// `.gitattributes` tracks nothing with Git LFS.
+    #[error("No Git LFS filters found in '.gitattributes'")]
+    NoLfsFilters,
+    /// A `--no-rewrite` path isn't a regular file.
+    #[error("path is not a regular file: {0}")]
+    NotAFile(String),
+    /// A `--no-rewrite` path is outside the repository.
+    #[error("path outside repo: {0}")]
+    OutsideRepo(String),
+    /// A `--no-rewrite` path isn't tracked with Git LFS.
+    #[error("{0} did not match any Git LFS filters in '.gitattributes'")]
+    NotTracked(String),
     /// A usage error, printed without the `git-lfs:` prefix.
     ///
     /// The migrate shell tests compare these messages exactly.
     #[error("{0}")]
     Usage(String),
+}
+
+/// What a Git command a migration ran was for.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Step {
+    #[error("can't read the history")]
+    ReadHistory,
+    #[error("can't write the rewritten history")]
+    WriteHistory,
+    #[error("can't list the commits to scan")]
+    ListCommits,
+    #[error("can't check the working tree for changes")]
+    CheckWorkTree,
+    #[error("can't check out the rewritten files")]
+    CheckOut,
+    #[error("can't list the branches and tags")]
+    ListRefs,
+    #[error("can't list the tags on {0}")]
+    ListRemoteTags(String),
+    #[error("can't fetch from the remotes")]
+    Fetch,
+    #[error("can't read tag {0}")]
+    ReadTag(String),
+    #[error("can't write the rewritten tag {0}")]
+    WriteTag(String),
+    #[error("can't move {0}")]
+    MoveRef(String),
+    #[error("can't stage the converted files")]
+    Stage,
+    #[error("can't commit the converted files")]
+    Commit,
+}
+
+impl MigrateError {
+    /// The error for a Git command run for `step` that couldn't start.
+    pub(crate) fn spawn(step: Step, command: &std::process::Command, e: std::io::Error) -> Self {
+        Self::Step {
+            step,
+            source: git_lfs_git::CommandError::spawn(command, e),
+        }
+    }
+
+    /// The error for a Git command run for `step` that failed, from its
+    /// output.
+    pub(crate) fn output(
+        step: Step,
+        command: &std::process::Command,
+        out: &std::process::Output,
+    ) -> Self {
+        Self::Step {
+            step,
+            source: git_lfs_git::CommandError::from_output(command, out),
+        }
+    }
 }
 
 /// Which refs a subcommand walks.
@@ -104,9 +247,7 @@ impl RefSelection {
         {
             return Ok(());
         }
-        Err(MigrateError::Other(
-            "HEAD is detached: name a branch to migrate, or use --everything".into(),
-        ))
+        Err(MigrateError::DetachedHead)
     }
 }
 
@@ -207,7 +348,7 @@ fn validate_refs(
             .output();
         let ok = matches!(out, Ok(o) if o.status.success());
         if !ok {
-            return Err(MigrateError::Other(format!("Git can't resolve ref: {r:?}")));
+            return Err(MigrateError::UnresolvedRef(r.clone()));
         }
     }
     Ok(())
@@ -262,16 +403,17 @@ fn remote_tag_commits(repo: &git_lfs_git::Repo) -> Result<Vec<String>, MigrateEr
     // the tag object.
     let mut tags: std::collections::BTreeMap<String, String> = Default::default();
     for remote in repo.remotes()? {
-        let out = Command::new("git")
+        let mut ls_remote = Command::new("git");
+        ls_remote
             .arg("-C")
             .arg(repo.cwd())
-            .args(["ls-remote", "--tags", "-q", remote.as_str()])
-            .output()?;
+            .args(["ls-remote", "--tags", "-q", remote.as_str()]);
+        let step = || Step::ListRemoteTags(remote.clone());
+        let out = ls_remote
+            .output()
+            .map_err(|e| MigrateError::spawn(step(), &ls_remote, e))?;
         if !out.status.success() {
-            return Err(MigrateError::Other(format!(
-                "git ls-remote failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            )));
+            return Err(MigrateError::output(step(), &ls_remote, &out));
         }
         for line in String::from_utf8_lossy(&out.stdout).lines() {
             let Some((oid, name)) = line.split_once('\t') else {
@@ -308,12 +450,12 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
     if remotes.len() > 1 {
         cmd.args(["--multiple", "--"]);
     }
-    let out = cmd.args(remotes).output()?;
+    cmd.args(remotes);
+    let out = cmd
+        .output()
+        .map_err(|e| MigrateError::spawn(Step::Fetch, &cmd, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git fetch failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::Fetch, &cmd, &out));
     }
     Ok(())
 }
@@ -338,16 +480,15 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
 /// `isSpecialGitRef` skips: the stash, notes, bisect, and replace refs.
 /// Upstream also rewrites remote-tracking branches.
 pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> {
-    let out = Command::new("git")
-        .arg("-C")
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
         .arg(cwd)
-        .args(["for-each-ref", "--format=%(objecttype) %(refname)"])
-        .output()?;
+        .args(["for-each-ref", "--format=%(objecttype) %(refname)"]);
+    let out = cmd
+        .output()
+        .map_err(|e| MigrateError::spawn(Step::ListRefs, &cmd, e))?;
     if !out.status.success() {
-        return Err(MigrateError::Other(format!(
-            "git for-each-ref failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(MigrateError::output(Step::ListRefs, &cmd, &out));
     }
     Ok(crate::ref_args::lines(&out.stdout)
         .into_iter()

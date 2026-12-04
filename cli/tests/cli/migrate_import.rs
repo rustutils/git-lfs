@@ -1418,9 +1418,56 @@ fn migrate_import_object_map_that_exists() {
         &["--everything", "--object-map", map.to_str().unwrap()],
     )
     .fails()
-    .has("could not create object map file");
+    .has(&format!(
+        "could not create object map file\n  -> creating file at {}\n",
+        map.display()
+    ));
     assert_ref_unmoved(&repo, "refs/heads/main", &main);
     assert_eq!(std::fs::read_to_string(&map).unwrap(), "kept\n");
+}
+
+/// An object that can't be stored stops the migration with the file it was
+/// converting, the trace down to the system error, and a hint. No ref moves.
+#[cfg(unix)]
+#[test]
+fn migrate_import_with_an_unwritable_store_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = fixtures::multiple_local_branches(&t);
+    let main = repo.rev_parse("refs/heads/main");
+    let objects = repo.git_dir().join("lfs/objects");
+    std::fs::create_dir_all(&objects).unwrap();
+    std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "import", "--everything", "--include=*.txt"])
+        .run();
+    std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = run.fails();
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| *l == "can't rewrite the history")
+        .unwrap_or_else(|| panic!("{run}"));
+    assert!(lines[start + 1].starts_with("  -> can't store "), "{run}");
+    assert!(
+        lines[start + 2].starts_with("  -> can't store object "),
+        "{run}"
+    );
+    assert!(
+        lines[start + 3].starts_with("  -> creating directory "),
+        "{run}"
+    );
+    assert!(
+        lines[start + 4].starts_with("  -> Permission denied"),
+        "{run}"
+    );
+    run.has("hint: check that you can create that directory, and who owns it");
+    assert_ref_unmoved(&repo, "refs/heads/main", &main);
 }
 
 /// Commit HEAD's tree again on top of HEAD, as a commit that is signed

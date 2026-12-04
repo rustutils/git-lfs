@@ -91,7 +91,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     }
 
     let store = crate::open_store_with_alternates(repo)?;
-    let repo_root = crate::work_tree(repo).map_err(CheckoutError::Other)?;
+    let repo_root = crate::work_tree(repo)?;
     let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
 
     // One entry per OID, possibly with several paths.
@@ -331,7 +331,7 @@ fn run_to_conflict(
     }
 
     // `:<stage>:<path>` takes a path from the repository root.
-    let repo_root_for_path = crate::work_tree(repo).map_err(CheckoutError::Other)?;
+    let repo_root_for_path = crate::work_tree(repo)?;
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let ref_str = format!(":{stage}:{lookup_path}");
     let blob_oid = match resolve_index_blob(repo.cwd(), &ref_str) {

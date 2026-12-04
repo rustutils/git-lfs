@@ -31,6 +31,8 @@ pub enum LockCommandError {
     Build(String),
     #[error(transparent)]
     Setup(#[from] crate::fetcher::SetupError),
+    #[error(transparent)]
+    Git(#[from] git_lfs_git::Error),
     #[error("lock api: {0}")]
     Api(String),
     #[error("could not serialize JSON: {0}")]
@@ -92,7 +94,7 @@ pub fn lock(
     }
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
-    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
         .map_err(|e| LockCommandError::Build(e.to_string()))?;
 
@@ -151,7 +153,7 @@ struct VerifyJsonOutput {
 }
 
 pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCommandError> {
-    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo)?;
 
     if opts.cached {
         let conflict = if opts.limit.is_some() {
@@ -380,7 +382,7 @@ pub fn unlock(
 
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
-    let root = crate::work_tree(repo).map_err(LockCommandError::Build)?;
+    let root = crate::work_tree(repo)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
         .map_err(|e| LockCommandError::Build(e.to_string()))?;
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(repo.config());

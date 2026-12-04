@@ -38,24 +38,18 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     // Before the dirty check: t-migrate-export expects this error even
     // on a dirty tree.
     if opts.include.is_empty() {
-        return Err(MigrateError::Other(
-            "One or more files must be specified with --include".into(),
-        ));
+        return Err(MigrateError::ExportNeedsInclude);
     }
     if let Some(remote) = opts.remote.as_deref()
         && !remote_exists(repo.cwd(), remote)
     {
-        return Err(MigrateError::Other(format!(
-            "Invalid remote {remote} provided"
-        )));
+        return Err(MigrateError::InvalidRemote(remote.to_owned()));
     }
 
     // Before the dirty check, since Git reports a symlinked
     // `.gitattributes` as modified. Only HEAD is checked.
     if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
-        return Err(MigrateError::Other(
-            "expected '.gitattributes' to be a file, got a symbolic link".into(),
-        ));
+        return Err(MigrateError::AttributesSymlink);
     }
 
     ensure_working_copy_clean(repo.cwd(), opts.yes)?;
@@ -63,9 +57,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     opts.refs.require_branch(repo)?;
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
-        return Err(MigrateError::Other(
-            "no resolvable refs to migrate (empty repo?)".into(),
-        ));
+        return Err(MigrateError::NoRefs);
     }
 
     print_pre_migrate_refs(repo.cwd(), &include_refs);
@@ -147,7 +139,7 @@ fn prune_unreferenced(repo: &git_lfs_git::Repo, store: &Store) -> Result<(), Mig
         return Ok(());
     }
     let retained = crate::prune::retained_after_export(repo)
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
+        .map_err(|e| MigrateError::Retained(Box::new(e)))?;
     for (oid, _) in local {
         if !retained.contains(&oid) && oid != git_lfs_pointer::Oid::EMPTY {
             let _ = std::fs::remove_file(store.object_path(oid));
@@ -214,8 +206,7 @@ fn download_missing(
     let (include_revs, exclude_revs) = (revs(include_refs), revs(exclude_refs));
     let inc: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exc: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
-    let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
+    let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)?;
     let specs: Vec<git_lfs_api::ObjectSpec> = pointers
         .into_iter()
         .filter(|p| {
@@ -235,9 +226,12 @@ fn download_missing(
             .map_err(MigrateError::Io)?;
     let report = fetcher
         .download_many(specs)
-        .map_err(|e| MigrateError::Other(e.to_string()))?;
-    if let Some((oid, err)) = report.failed.first() {
-        return Err(MigrateError::Other(format!("[{oid}] {err}")));
+        .map_err(MigrateError::Download)?;
+    if let Some((oid, source)) = report.failed.into_iter().next() {
+        return Err(MigrateError::DownloadObject {
+            oid,
+            source: Box::new(source),
+        });
     }
     Ok(())
 }

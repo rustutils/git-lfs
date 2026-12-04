@@ -283,7 +283,7 @@ fn hook_exit_code(result: Result<(), hooks::HookError>) -> Result<u8, Box<dyn st
 
 /// Print a migrate error and return the exit code.
 fn handle_migrate_error(e: migrate::MigrateError) -> u8 {
-    eprintln!("{e}");
+    eprint!("{}", error::render(&e));
     ERROR
 }
 
@@ -382,14 +382,11 @@ fn report_config_error(e: &git_lfs_git::Error) {
     eprint!("Error reading `git config`: {}", error::render(shown));
 }
 
-/// The root of the working tree, or git's reason for there being none.
-pub(crate) fn work_tree(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, String> {
-    repo.work_tree().map(Into::into).map_err(|e| match e {
-        git_lfs_git::Error::NotARepository(message) | git_lfs_git::Error::NoWorkTree(message) => {
-            format!("git rev-parse failed: {message}")
-        }
-        e => e.to_string(),
-    })
+/// The root of the working tree, or Git's reason for there being none.
+pub(crate) fn work_tree(
+    repo: &git_lfs_git::Repo,
+) -> Result<std::path::PathBuf, git_lfs_git::Error> {
+    repo.work_tree().map(Into::into)
 }
 
 fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {

@@ -23,8 +23,6 @@ pub enum PullCommandError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("git ls-files failed: {0}")]
-    LsFiles(String),
     /// Some objects failed to download. Holds the endpoint URL.
     #[error("Failed to fetch some objects from '{0}'")]
     FetchFailures(String),
@@ -91,7 +89,7 @@ fn checkout(
     let exclude_set = fetch::build_pattern_set(repo.config(), exclude, "lfs.fetchexclude")?;
 
     let store = crate::open_store_with_alternates(repo)?;
-    let repo_root = crate::work_tree(repo).map_err(PullCommandError::LsFiles)?;
+    let repo_root = crate::work_tree(repo)?;
     let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
     // The index rather than HEAD's tree, so files outside a sparse
     // checkout are left alone.
