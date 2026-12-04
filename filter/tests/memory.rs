@@ -9,7 +9,8 @@ use std::io::{self, Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use git_lfs_filter::filter_process;
+use git_lfs_filter::{SmudgeRequest, filter_process};
+use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 /// Counts the bytes allocated now and at their peak.
@@ -148,7 +149,7 @@ fn run(command: &str) -> (Output, usize) {
         &store,
         Session::new(command),
         &mut output,
-        |_, _| Err("no fetch in this test".into()),
+        &mut |_: &Pointer, _: &SmudgeRequest| Err("no fetch in this test".into()),
         false,
         false,
         &[],

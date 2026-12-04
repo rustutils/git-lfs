@@ -503,3 +503,42 @@ fn filter_process_says_why_a_clean_or_smudge_failed() {
     }
     run.has("b.dat").has("Permission denied").has("git-lfs: ");
 }
+
+/// Not in the shell suite: when Git lets the filter delay files, as in a
+/// clone, the missing objects are downloaded in one batch, like upstream,
+/// rather than one at a time.
+#[test]
+fn filter_process_downloads_delayed_files_in_one_batch() {
+    let t = Test::new();
+    let name = "filter_process_delay";
+    t.remote(name);
+    let repo = t.clone(name, "repo");
+    repo.lfs(["track", "*.dat"]).ok();
+    for f in ["a", "b", "c"] {
+        repo.write(&format!("{f}.dat"), format!("contents_{f}"));
+    }
+    repo.commit_all("add three files");
+    repo.git(["push", "origin", "main"]).ok();
+
+    let dir = format!("{name}-assert");
+    let run = t
+        .repo("")
+        .command("git")
+        .args(
+            FILTER_PROCESS_ONLY
+                .iter()
+                .copied()
+                .chain(["clone", &t.remote_url(name), &dir]),
+        )
+        .env("GIT_TRACE", "1")
+        .merged()
+        .run()
+        .ok();
+    let batches = run.lines_with(&["tq: sending batch of size"]);
+    assert_eq!(batches.len(), 1, "{run}");
+    assert!(batches[0].ends_with("tq: sending batch of size 3"), "{run}");
+    let clone = t.repo(&dir);
+    for f in ["a", "b", "c"] {
+        assert_eq!(clone.read(&format!("{f}.dat")), format!("contents_{f}"));
+    }
+}

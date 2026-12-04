@@ -2,6 +2,12 @@
 //!
 //! After a handshake, git sends clean and smudge requests over pkt-line
 //! framing, and each one is answered with [`clean`] or [`smudge_with_fetch`].
+//!
+//! When Git offers the `delay` capability, as in a checkout, a smudge
+//! request whose object is missing is answered with `status=delayed`. When
+//! Git then asks which files are available, the delayed objects are
+//! downloaded together with [`Fetch::fetch_delayed`], and Git asks for each
+//! file again.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, Write};
@@ -11,7 +17,8 @@ use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 use crate::{
-    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, smudge_with_fetch, spool,
+    ExtensionCommands, FetchError, SmudgeOutcome, Spooled, clean, detect_pointer,
+    smudge_with_fetch, spool,
 };
 
 /// Things that can go wrong while running [`filter_process`].
@@ -28,7 +35,8 @@ pub enum FilterProcessError {
     /// A request had no `command` header.
     #[error("filter-process: missing required header {0:?}")]
     MissingHeader(&'static str),
-    /// A request's command wasn't `clean` or `smudge`.
+    /// A request's command wasn't `clean`, `smudge`, or
+    /// `list_available_blobs`.
     #[error("filter-process: unknown command {0:?}")]
     UnknownCommand(String),
 }
@@ -46,6 +54,49 @@ pub struct SmudgeRequest<'a> {
     pub treeish: Option<&'a str>,
 }
 
+/// A smudge request answered with `status=delayed`, whose object is
+/// downloaded before Git asks for the file again.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct DelayedObject {
+    /// The object's pointer.
+    pub pointer: Pointer,
+    /// The file's path in the working tree.
+    pub pathname: String,
+    /// The request's treeish, as in [`SmudgeRequest`].
+    pub treeish: Option<String>,
+}
+
+/// Downloads the objects that smudge requests need, for
+/// [`filter_process`].
+///
+/// A closure taking a pointer and a [`SmudgeRequest`] is one, which
+/// downloads delayed objects one at a time.
+pub trait Fetch {
+    /// Download the object for `pointer` into the store.
+    fn fetch(&mut self, pointer: &Pointer, request: &SmudgeRequest) -> Result<(), FetchError>;
+
+    /// Download the objects of delayed smudge requests into the store,
+    /// together.
+    ///
+    /// Failures aren't returned. An object still missing when Git asks
+    /// for its file again is downloaded with [`fetch`](Self::fetch), which
+    /// reports the error. The default does nothing, so each object is
+    /// downloaded then, on its own.
+    fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
+        let _ = objects;
+    }
+}
+
+impl<F> Fetch for F
+where
+    F: FnMut(&Pointer, &SmudgeRequest) -> Result<(), FetchError>,
+{
+    fn fetch(&mut self, pointer: &Pointer, request: &SmudgeRequest) -> Result<(), FetchError> {
+        self(pointer, request)
+    }
+}
+
 /// Serve git's long-running filter protocol on `input` and `output`.
 ///
 /// `input` and `output` are usually stdin and stdout. Returns when git
@@ -58,8 +109,9 @@ pub struct SmudgeRequest<'a> {
 /// is read with [`spool`] before the reply starts, since git sends all of
 /// it before reading any reply.
 ///
-/// `fetch` downloads missing objects, as for [`smudge_with_fetch`]. A
-/// closure that always fails makes every missing object a `status=error`.
+/// `fetch` downloads missing objects, as for [`smudge_with_fetch`], and
+/// the objects of delayed requests. A closure that always fails makes every
+/// missing object a `status=error`.
 /// With `skip_download_errors` (`lfs.skipdownloaderrors`), a failed
 /// download instead gives Git the pointer with `status=success`, so the
 /// checkout goes on.
@@ -71,14 +123,13 @@ pub struct SmudgeRequest<'a> {
 ///
 /// Smudge requests whose content isn't a pointer are passed through, and
 /// their paths are listed on stderr at the end of the session as files that
-/// should have been pointers. The protocol's `delay` capability isn't
-/// supported.
+/// should have been pointers.
 #[allow(clippy::too_many_arguments)]
 pub fn filter_process<R, W, F>(
     store: &Store,
     input: R,
     output: W,
-    mut fetch: F,
+    fetch: &mut F,
     skip_smudge: bool,
     skip_download_errors: bool,
     extensions: &[ExtensionCommands],
@@ -87,14 +138,19 @@ pub fn filter_process<R, W, F>(
 where
     R: Read,
     W: Write,
-    F: FnMut(&Pointer, &SmudgeRequest) -> Result<(), FetchError>,
+    F: Fetch,
 {
     let mut reader = pktline::Reader::new(input);
     let mut writer = pktline::Writer::new(output);
 
-    handshake(&mut reader, &mut writer)?;
+    let can_delay = handshake(&mut reader, &mut writer)?;
 
     let mut malformed: Vec<String> = Vec::new();
+    // Delayed requests whose objects haven't been downloaded yet.
+    let mut pending: Vec<DelayedObject> = Vec::new();
+    // The pointers of delayed files, by path, until Git asks for them
+    // again, without the content.
+    let mut delayed: HashMap<String, Pointer> = HashMap::new();
 
     loop {
         // EOF between requests is how git ends the session.
@@ -107,6 +163,10 @@ where
             Err(e) => return Err(e),
         };
 
+        let Headers {
+            map: headers,
+            lossy,
+        } = headers;
         let mut payload = Payload::new(&mut reader);
         let command = headers
             .get("command")
@@ -125,10 +185,39 @@ where
             "smudge" => {
                 let mut content = spool(&mut payload, &store.tmp_dir())?;
                 payload.finish()?;
+                if let Some(pointer) = delayed.remove(pathname)
+                    && content.seek(io::SeekFrom::End(0))? == 0
+                {
+                    content = spool(&mut pointer.encode().as_bytes(), &store.tmp_dir())?;
+                }
+                content.rewind()?;
                 if skip_smudge || !smudge_path_filter(pathname) {
                     process_smudge_passthrough(&mut writer, &mut content)?;
                     writer.flush()?;
                     continue;
+                }
+                // A path that isn't UTF-8 can't be named back to Git
+                // exactly, so it isn't delayed.
+                let may_delay =
+                    can_delay && !lossy && headers.get("can-delay").is_some_and(|v| v == "1");
+                if may_delay {
+                    let (_, pointer) = detect_pointer(&mut content)?;
+                    content.rewind()?;
+                    if let Some(pointer) = pointer
+                        && !pointer.is_empty()
+                        && !store.contains_with_size(pointer.oid, pointer.size)
+                    {
+                        delayed.insert(pathname.to_owned(), pointer.clone());
+                        pending.push(DelayedObject {
+                            pointer,
+                            pathname: pathname.to_owned(),
+                            treeish: request.treeish.map(str::to_owned),
+                        });
+                        writer.write_text("status=delayed")?;
+                        writer.write_flush()?;
+                        writer.flush()?;
+                        continue;
+                    }
                 }
                 let outcome = process_smudge(
                     store,
@@ -136,12 +225,25 @@ where
                     &mut content,
                     &request,
                     extensions,
-                    &mut fetch,
+                    fetch,
                     skip_download_errors,
                 )?;
                 if matches!(outcome, Some(SmudgeOutcome::Passthrough)) {
                     malformed.push(pathname.to_owned());
                 }
+            }
+            "list_available_blobs" => {
+                // Git sends this once it has asked for every file, and
+                // then asks again until the list is empty.
+                if !pending.is_empty() {
+                    fetch.fetch_delayed(&pending);
+                }
+                for object in pending.drain(..) {
+                    writer.write_text(&format!("pathname={}", object.pathname))?;
+                }
+                writer.write_flush()?;
+                writer.write_text("status=success")?;
+                writer.write_flush()?;
             }
             other => return Err(FilterProcessError::UnknownCommand(other.into())),
         }
@@ -174,10 +276,12 @@ fn report_malformed(malformed: &[String]) {
     }
 }
 
+/// Exchange versions and capabilities with Git. Returns whether Git
+/// offered the `delay` capability, which is then ours too.
 fn handshake<R: Read, W: Write>(
     reader: &mut pktline::Reader<R>,
     writer: &mut pktline::Writer<W>,
-) -> Result<(), FilterProcessError> {
+) -> Result<bool, FilterProcessError> {
     let welcome = reader
         .read_text()?
         .into_text()?
@@ -199,13 +303,7 @@ fn handshake<R: Read, W: Write>(
     writer.write_text("git-filter-server")?;
     writer.write_text("version=2")?;
     writer.write_flush()?;
-
-    // Git sends its capabilities only after reading our version reply, so
-    // that has to be flushed before we read them. Ours go out with it,
-    // ahead of git's, which git accepts.
-    writer.write_text("capability=clean")?;
-    writer.write_text("capability=smudge")?;
-    writer.write_flush()?;
+    // Git sends its capabilities only after reading our version reply.
     writer.flush()?;
 
     let mut caps = Vec::new();
@@ -219,40 +317,60 @@ fn handshake<R: Read, W: Write>(
             )));
         }
     }
+    let delay = caps.iter().any(|c| c == "capability=delay");
 
-    Ok(())
+    writer.write_text("capability=clean")?;
+    writer.write_text("capability=smudge")?;
+    if delay {
+        writer.write_text("capability=delay")?;
+    }
+    writer.write_flush()?;
+    writer.flush()?;
+    Ok(delay)
+}
+
+/// A request's headers.
+struct Headers {
+    map: HashMap<String, String>,
+    /// Whether a header wasn't UTF-8, and had bytes replaced.
+    lossy: bool,
 }
 
 fn read_headers<R: Read>(
     reader: &mut pktline::Reader<R>,
-) -> Result<Option<HashMap<String, String>>, FilterProcessError> {
+) -> Result<Option<Headers>, FilterProcessError> {
     let first = read_header(reader)?;
-    let Some(first) = first else {
+    let Some((first, mut lossy)) = first else {
         // Git doesn't send a bare flush here. Treat it as the end.
         return Ok(None);
     };
     let mut map = HashMap::new();
     insert_kv(&mut map, &first);
-    while let Some(line) = read_header(reader)? {
+    while let Some((line, replaced)) = read_header(reader)? {
         insert_kv(&mut map, &line);
+        lossy |= replaced;
     }
-    Ok(Some(map))
+    Ok(Some(Headers { map, lossy }))
 }
 
-/// Read one header line, or `None` for a flush packet.
+/// Read one header line, and whether bytes were replaced, or `None` for a
+/// flush packet.
 ///
 /// A file name needn't be UTF-8, and failing here would end the whole
 /// session. Bytes that aren't are replaced, which only changes the name
 /// shown in messages, matched against the fetch filters, and given to
 /// extensions.
-fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<String>> {
+fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<(String, bool)>> {
     let Some(mut bytes) = reader.read_packet()?.into_data()? else {
         return Ok(None);
     };
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
-    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+    Ok(Some(match String::from_utf8(bytes) {
+        Ok(line) => (line, false),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+    }))
 }
 
 fn insert_kv(map: &mut HashMap<String, String>, line: &str) {
@@ -382,7 +500,7 @@ fn process_smudge<W, F>(
 ) -> Result<Option<SmudgeOutcome>, FilterProcessError>
 where
     W: Write,
-    F: FnMut(&Pointer, &SmudgeRequest) -> Result<(), FetchError>,
+    F: Fetch,
 {
     write_initial_status(writer)?;
     let mut outcome: Option<SmudgeOutcome> = None;
@@ -394,7 +512,7 @@ where
             sink,
             request.pathname,
             smudge_extensions,
-            |p| fetch(p, request),
+            |p| fetch.fetch(p, request),
         ) {
             Ok(o) => {
                 outcome = Some(o);
@@ -543,7 +661,7 @@ mod tests {
             store,
             Cursor::new(input),
             &mut output,
-            no_fetch,
+            &mut no_fetch,
             false,
             skip_download_errors,
             &[],
@@ -699,7 +817,7 @@ mod tests {
             &store,
             Cursor::new(input),
             &mut output,
-            |p: &Pointer, _: &SmudgeRequest| {
+            &mut |p: &Pointer, _: &SmudgeRequest| {
                 // Stand in for a real download by re-inserting the bytes.
                 store_ref.insert(&mut { &content[..] }).unwrap();
                 assert_eq!(p.oid, parsed.oid);
@@ -720,6 +838,118 @@ mod tests {
         assert_eq!(rest[2], Tok::Text("fetched on demand".into()));
         assert_eq!(rest[3], Tok::Flush);
         assert_eq!(rest[4], Tok::Text("status=success".into()));
+    }
+
+    /// Records the objects it's asked for, and downloads them by putting
+    /// `content` in the store.
+    struct BatchFetcher<'a> {
+        store: &'a Store,
+        content: &'a [u8],
+        batches: Vec<Vec<String>>,
+        single: usize,
+    }
+
+    impl Fetch for BatchFetcher<'_> {
+        fn fetch(&mut self, _: &Pointer, _: &SmudgeRequest) -> Result<(), FetchError> {
+            self.single += 1;
+            Err("test: no single fetch".into())
+        }
+
+        fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
+            self.batches
+                .push(objects.iter().map(|o| o.pathname.clone()).collect());
+            self.store.insert(&mut { self.content }).unwrap();
+        }
+    }
+
+    #[test]
+    fn delayed_smudge_downloads_in_one_batch() {
+        let (_t, store) = fixture();
+        let content = b"delayed\n";
+        let mut pointer = Vec::new();
+        clean(&store, &mut { &content[..] }, &mut pointer, "", &[]).unwrap();
+        let parsed = Pointer::parse(&pointer).unwrap();
+        std::fs::remove_file(store.object_path(parsed.oid)).unwrap();
+
+        let mut input = PktBuilder::new()
+            .text("git-filter-client")
+            .text("version=2")
+            .flush()
+            .text("capability=clean")
+            .text("capability=smudge")
+            .text("capability=delay")
+            .flush();
+        for path in ["a.dat", "b.dat"] {
+            input = input
+                .text("command=smudge")
+                .text(&format!("pathname={path}"))
+                .text("can-delay=1")
+                .flush()
+                .data(&pointer)
+                .flush();
+        }
+        input = input.text("command=list_available_blobs").flush();
+        // Git asks for each file again, without the content.
+        for path in ["a.dat", "b.dat"] {
+            input = input
+                .text("command=smudge")
+                .text(&format!("pathname={path}"))
+                .flush()
+                .flush();
+        }
+        let input = input.text("command=list_available_blobs").flush().build();
+
+        let mut fetcher = BatchFetcher {
+            store: &store,
+            content,
+            batches: Vec::new(),
+            single: 0,
+        };
+        let mut output = Vec::new();
+        filter_process(
+            &store,
+            Cursor::new(input),
+            &mut output,
+            &mut fetcher,
+            false,
+            false,
+            &[],
+            &|_| true,
+        )
+        .unwrap();
+
+        assert_eq!(fetcher.batches, [["a.dat", "b.dat"]]);
+        assert_eq!(fetcher.single, 0);
+        let text = |s: &str| Tok::Text(s.into());
+        let toks = decode(&output);
+        assert_eq!(toks[5], text("capability=delay"), "{toks:?}");
+        let delayed = [text("status=delayed"), Tok::Flush];
+        let listed = [
+            text("pathname=a.dat"),
+            text("pathname=b.dat"),
+            Tok::Flush,
+            text("status=success"),
+            Tok::Flush,
+        ];
+        let smudged = [
+            text("status=success"),
+            Tok::Flush,
+            text("delayed"),
+            Tok::Flush,
+            text("status=success"),
+            Tok::Flush,
+        ];
+        let empty_list = [Tok::Flush, text("status=success"), Tok::Flush];
+        let want: Vec<&Tok> = delayed
+            .iter()
+            .chain(&delayed)
+            .chain(&listed)
+            .chain(&smudged)
+            .chain(&smudged)
+            .chain(&empty_list)
+            .collect();
+        let got: Vec<&Tok> = toks[7..].iter().collect();
+        assert_eq!(got, want);
     }
 
     #[test]
@@ -809,7 +1039,7 @@ mod tests {
             &store,
             Cursor::new(input),
             &mut output,
-            no_fetch,
+            &mut no_fetch,
             false,
             false,
             &[extension],
@@ -842,7 +1072,7 @@ mod tests {
                 &store,
                 Cursor::new(input),
                 Vec::new(),
-                no_fetch,
+                &mut no_fetch,
                 false,
                 false,
                 &[],

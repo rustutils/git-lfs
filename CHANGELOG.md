@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
+- A clone or checkout downloads the missing LFS objects together, in
+  batches of `lfs.transfer.batchSize`, like upstream. Before, each object
+  was downloaded on its own, with a batch request of its own, which made a
+  clone of many LFS files slow. Git's filter protocol lets `git lfs
+  filter-process` delay those files and fill them in at the end.
 - Commands start fewer Git processes again, because the repository's
   directories, current branch and remotes are looked up once per command. A
   `git lfs locks` that started about 20 now starts 6.

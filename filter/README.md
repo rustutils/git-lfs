@@ -9,9 +9,11 @@ runs on checkout: it finds the file content for a pointer, downloading it if
 needed, and writes it to the working tree.
 
 This crate implements both filters, and Git's [long-running filter
-protocol][filter-process], which handles many files in one process. The entry
-points `clean`, `smudge`, and `filter_process` are the bodies of `git lfs
-clean`, `git lfs smudge`, and `git lfs filter-process`.
+protocol][filter-process], which handles many files in one process. In a
+checkout, it delays the files whose objects are missing, so they can be
+downloaded together. The entry points `clean`, `smudge`, and `filter_process`
+are the bodies of `git lfs clean`, `git lfs smudge`, and `git lfs
+filter-process`.
 
 LFS extensions are external programs that transform file content on the way in
 and reverse it on the way out, for things like encryption. They're configured

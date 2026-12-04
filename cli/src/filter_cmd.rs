@@ -118,7 +118,7 @@ pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
         &store,
         stdin,
         stdout,
-        |p, request| fetcher.fetch(p, request.treeish),
+        &mut fetcher,
         skip || skip_smudge_env(),
         env::skip_download_errors(repo.config()),
         &extensions,

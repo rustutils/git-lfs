@@ -162,9 +162,6 @@ come from reading the code.
 
 ## Deferred improvements
 
-- **Batched smudge downloads.** Supporting the filter protocol's `delay`
-  capability would let checkout download many objects in one batch instead
-  of one at a time.
 - **Faster hooks.** The post-checkout, post-commit, and post-merge hooks
   walk the whole index to set lockable files read-only. Upstream only looks
   at changed paths.

@@ -17,7 +17,9 @@
 //!
 //! [`filter_process`] serves git's [long-running filter
 //! protocol][filter-process], handling many clean and smudge requests in one
-//! process. Besides the fetch closure, it takes the switch for
+//! process. Missing objects are downloaded with a [`Fetch`]. When Git
+//! allows it, as in a checkout, the files that need one are delayed, and
+//! their objects downloaded together. It also takes the switch for
 //! `GIT_LFS_SKIP_SMUDGE` and a path filter (such as `lfs.fetchinclude` and
 //! `lfs.fetchexclude`). Skipped and filtered-out paths get the pointer back
 //! unchanged.
@@ -54,7 +56,7 @@ mod spool;
 
 pub use clean::{CleanError, CleanOutcome, build_pointer_with_extensions, clean};
 pub use extension::ExtensionCommands;
-pub use filter_process::{FilterProcessError, SmudgeRequest, filter_process};
+pub use filter_process::{DelayedObject, Fetch, FilterProcessError, SmudgeRequest, filter_process};
 pub use smudge::{SmudgeError, SmudgeOutcome, smudge, smudge_object_to, smudge_with_fetch};
 pub use spool::{Spooled, spool};
 

@@ -13,7 +13,8 @@
 
 use std::collections::HashMap;
 
-use git_lfs_filter::FetchError;
+use git_lfs_api::ObjectSpec;
+use git_lfs_filter::{DelayedObject, Fetch, FetchError, SmudgeRequest};
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
@@ -49,12 +50,7 @@ impl SmudgeFetcher {
     /// Download `pointer`, with the treeish of the request that needs it,
     /// if Git sent one.
     pub fn fetch(&mut self, pointer: &Pointer, treeish: Option<&str>) -> Result<(), FetchError> {
-        if self.autodetect && !self.detected {
-            self.detected = true;
-            if let Some(remote) = first_remote_for_treeish(&self.repo, treeish.unwrap_or("HEAD")) {
-                self.remote = Some(remote);
-            }
-        }
+        self.detect_remote(treeish);
         let remote = self.remote.clone();
         let err = match self.fetcher(remote)?.fetch(pointer) {
             Ok(()) => return Ok(()),
@@ -80,6 +76,47 @@ impl SmudgeFetcher {
             }
         }
         Err(last)
+    }
+
+    /// Download the objects of delayed smudge requests, in one transfer
+    /// from the remote in use.
+    ///
+    /// Failures are left for [`fetch`](Self::fetch), which filter-process
+    /// calls for each object still missing, and which searches the other
+    /// remotes with `lfs.remote.searchall`.
+    pub fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
+        self.detect_remote(objects.first().and_then(|o| o.treeish.as_deref()));
+        let fetcher = match self.fetcher(self.remote.clone()) {
+            Ok(fetcher) => fetcher,
+            Err(e) => {
+                trace(&format!("filter-process: delayed download: {e}"));
+                return;
+            }
+        };
+        let mut names: HashMap<String, &str> = HashMap::new();
+        let mut specs = Vec::new();
+        for object in objects {
+            let oid = object.pointer.oid.to_string();
+            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(oid) {
+                specs.push(ObjectSpec::new(entry.key().clone(), object.pointer.size));
+                entry.insert(&object.pathname);
+            }
+        }
+        fetcher.set_progress_names(&names);
+        if let Err(e) = fetcher.download_many(specs) {
+            trace(&format!("filter-process: delayed download: {e}"));
+        }
+    }
+
+    /// On the first request, with `lfs.remote.autodetect`, use the remote
+    /// that `treeish` came from.
+    fn detect_remote(&mut self, treeish: Option<&str>) {
+        if self.autodetect && !self.detected {
+            self.detected = true;
+            if let Some(remote) = first_remote_for_treeish(&self.repo, treeish.unwrap_or("HEAD")) {
+                self.remote = Some(remote);
+            }
+        }
     }
 
     /// Download `pointer` with no request metadata, as `git lfs smudge`
@@ -108,6 +145,16 @@ impl SmudgeFetcher {
             self.fetchers.insert(remote.clone(), fetcher);
         }
         Ok(&self.fetchers[&remote])
+    }
+}
+
+impl Fetch for SmudgeFetcher {
+    fn fetch(&mut self, pointer: &Pointer, request: &SmudgeRequest) -> Result<(), FetchError> {
+        SmudgeFetcher::fetch(self, pointer, request.treeish)
+    }
+
+    fn fetch_delayed(&mut self, objects: &[DelayedObject]) {
+        SmudgeFetcher::fetch_delayed(self, objects);
     }
 }
 
