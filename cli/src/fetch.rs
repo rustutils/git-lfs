@@ -232,36 +232,6 @@ pub fn fetch(
         entries
     };
 
-    // `git rev-list --objects` gives each blob only one of its paths, so
-    // an include pattern that matches another path of the same object
-    // would miss it. Add every path the object has in the tip trees of
-    // the walked refs.
-    if !walk_refs.is_empty() && opts.all {
-        use std::collections::HashMap;
-        let mut extra_paths: HashMap<git_lfs_pointer::Oid, Vec<PathBuf>> = HashMap::new();
-        for r in &walk_refs {
-            let Ok(entries) = git_lfs_git::scanner::scan_tree(repo.cwd(), r) else {
-                continue;
-            };
-            for e in entries {
-                let Some(p) = e.path else { continue };
-                let bucket = extra_paths.entry(e.oid).or_default();
-                if !bucket.contains(&p) {
-                    bucket.push(p);
-                }
-            }
-        }
-        for ptr in &mut pointers {
-            if let Some(extras) = extra_paths.get(&ptr.oid) {
-                for p in extras {
-                    if !ptr.paths.contains(p) {
-                        ptr.paths.push(p.clone());
-                    }
-                }
-            }
-        }
-    }
-
     // `--all` already walks the whole history.
     let fp_cfg = git_lfs_git::fetch_prune::FetchPruneConfig::from_config(repo.config());
     let want_recent = (opts.recent || fp_cfg.fetch_recent_always) && !opts.all;
