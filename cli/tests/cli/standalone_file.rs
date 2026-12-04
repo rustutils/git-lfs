@@ -337,3 +337,15 @@ fn standalone_file_error() {
         "{run}"
     );
 }
+
+/// `standalone-file` outside a repository says so and exits 128. Upstream
+/// runs it anyway, as NOTES.md records.
+#[test]
+fn standalone_file_outside_git_repository() {
+    let t = Test::new();
+    let outside = t.repo("outside");
+    std::fs::create_dir(outside.path()).unwrap();
+    let run = outside.lfs_command().args(["standalone-file"]).run();
+    assert_eq!(run.code(), Some(128), "{run}");
+    assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+}

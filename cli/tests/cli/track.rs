@@ -869,3 +869,18 @@ fn track_in_a_linked_worktree() {
     let added = std::fs::read_to_string(dir.join("a/.gitattributes")).unwrap_or_default();
     assert_eq!(added, "");
 }
+
+/// `--lockable` and `--not-lockable` together are refused, and nothing is
+/// tracked. Upstream applies `--lockable`, as NOTES.md records.
+#[test]
+fn track_lockable_and_not_lockable_fails() {
+    let t = Test::new();
+    let repo = t.init("track-lockable-conflict");
+    let run = repo
+        .lfs_command()
+        .args(["track", "--lockable", "--not-lockable", "*.bin"])
+        .run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("--lockable and --not-lockable are mutually exclusive");
+    assert!(!repo.path().join(".gitattributes").exists());
+}

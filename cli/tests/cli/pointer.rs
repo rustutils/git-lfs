@@ -467,3 +467,24 @@ fn pointer_in_a_sha256_repository() {
     let run = pointer(&repo, &["--file=some-file", "--pointer=pointer"], "");
     assert_eq!(run.ok().count(&format!("Git blob OID: {blob}")), 2);
 }
+
+/// `--pointer` and `--stdin` can't both give the pointer to compare. Exits
+/// 1, as upstream does.
+#[test]
+fn pointer_with_both_pointer_and_stdin_fails() {
+    let t = Test::new();
+    let dir = with_some_file(&t);
+    let run = pointer(&dir, &["--pointer=some-file", "--stdin"], "");
+    assert_eq!(run.code(), Some(1), "{run}");
+    assert_output(&run, "cannot read from STDIN and --pointer");
+}
+
+/// A `--file` that doesn't exist is reported, with exit code 1.
+#[test]
+fn pointer_with_a_missing_file_fails() {
+    let t = Test::new();
+    let dir = with_some_file(&t);
+    let run = pointer(&dir, &["--file=missing"], "");
+    assert_eq!(run.code(), Some(1), "{run}");
+    run.has("open missing: ");
+}

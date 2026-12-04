@@ -120,9 +120,10 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
     let mut compared_has_extensions = false;
     if let Some(path) = &opts.pointer {
         if opts.stdin {
-            return Err(PointerError::Usage(
-                "cannot read from STDIN and --pointer".into(),
-            ));
+            // Upstream prints this and exits 1, like a pointer it can't
+            // read, not as a usage error.
+            eprintln!("cannot read from STDIN and --pointer");
+            return Ok(1);
         }
         something = true;
         let bytes = match std::fs::read(path) {

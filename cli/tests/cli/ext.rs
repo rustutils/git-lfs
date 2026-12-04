@@ -73,3 +73,17 @@ fn extension_gets_a_file_name_that_is_not_utf8() {
 
     assert_eq!(std::fs::read(&seen).unwrap(), b"caf\xe9.dat");
 }
+
+/// `ext list` with an extension that isn't configured prints its name with
+/// empty settings. Upstream prints an empty name, as NOTES.md records.
+#[test]
+fn ext_list_unknown_extension() {
+    let t = Test::new();
+    let repo = t.init("ext-list-unknown");
+    let run = repo.lfs(["ext", "list", "unknown"]).ok();
+    assert_eq!(
+        run.stdout(),
+        "Extension: unknown\n    clean = \n    smudge = \n    priority = 0\n",
+        "{run}"
+    );
+}

@@ -48,3 +48,22 @@ fn trace_to_a_file_descriptor() {
     assert!(trace.contains(line), "{trace}");
     assert!(!run.stderr().contains(line), "{run}");
 }
+
+/// A `GIT_TRACE` path that can't be opened is reported, and the trace goes
+/// to stderr.
+#[test]
+fn trace_to_a_file_that_cannot_be_opened() {
+    let t = Test::new();
+    let repo = t.remote_with_file("trace-bad-path", "a.txt");
+    repo.remove_local_objects();
+    let log = t.dir().join("missing/trace.log");
+    let run = repo
+        .lfs_command()
+        .args(["fetch", "origin", "main"])
+        .env("GIT_TRACE", &log)
+        .run()
+        .ok();
+    run.has(&format!("Could not open '{}' for tracing: ", log.display()))
+        .has("Defaulting to tracing on stderr...")
+        .has("tq: sending batch of size 1");
+}

@@ -96,3 +96,14 @@ fn dedup_dirty_workdir() {
     };
     run.has("Working tree is dirty. Please commit or reset your change.");
 }
+
+/// `dedup` outside a repository says so and exits 128.
+#[test]
+fn dedup_outside_git_repository() {
+    let t = Test::new();
+    let outside = t.repo("outside");
+    std::fs::create_dir(outside.path()).unwrap();
+    let run = outside.lfs_command().args(["dedup"]).run();
+    assert_eq!(run.code(), Some(128), "{run}");
+    assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+}

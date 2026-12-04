@@ -246,3 +246,17 @@ fn uninstall_hooks_from_an_older_template() {
 
     assert_hooks_exist(&repo, false);
 }
+
+/// A mode other than `hooks` is refused, and the global config is left as
+/// it was. Upstream ignores it and uninstalls, as NOTES.md records.
+#[test]
+fn uninstall_unknown_mode_fails() {
+    let t = Test::new();
+    let repo = t.init("uninstall-unknown-mode");
+    let run = repo.lfs_command().args(["uninstall", "bogus"]).run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("unknown mode \"bogus\"");
+    repo.git(["config", "--global", "filter.lfs.clean"])
+        .ok()
+        .has("git-lfs clean -- %f");
+}

@@ -728,3 +728,34 @@ fn ls_files_without_git_hints_at_installing_it() {
         "{run}"
     );
 }
+
+/// `--deleted` takes one ref, not a range of two.
+#[test]
+fn ls_files_deleted_with_a_range_fails() {
+    let t = Test::new();
+    let repo = t.init("ls-files-deleted-range");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("one");
+    repo.write("a.dat", "b\n");
+    repo.commit_all("two");
+    let run = repo
+        .lfs_command()
+        .args(["ls-files", "--deleted", "HEAD~1", "HEAD"])
+        .run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Cannot use --deleted with reference range");
+}
+
+/// `--name-only` with `--size` prints the name and the size, without the
+/// OID.
+#[test]
+fn ls_files_name_only_with_size() {
+    let t = Test::new();
+    let repo = t.init("ls-files-name-only-size");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add");
+    let run = repo.lfs(["ls-files", "--name-only", "--size"]).ok();
+    assert_eq!(run.stdout(), "a.dat (2 B)\n", "{run}");
+}

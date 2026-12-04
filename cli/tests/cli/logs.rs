@@ -30,3 +30,20 @@ fn logs_show_missing_log() {
     assert_eq!(run.stdout(), "", "{run}");
     assert_eq!(run.stderr(), "Error reading log: nope\n", "{run}");
 }
+
+/// `logs` and its subcommands outside a repository say so and exit 128,
+/// and `logs clear` leaves an `lfs/logs` in the current directory alone.
+/// Upstream deletes it, as NOTES.md records.
+#[test]
+fn logs_outside_git_repository() {
+    let t = Test::new();
+    let outside = t.repo("outside");
+    std::fs::create_dir_all(outside.path().join("lfs/logs")).unwrap();
+    outside.write("lfs/logs/notes.txt", "keep\n");
+    for args in [&["logs"][..], &["logs", "last"], &["logs", "clear"]] {
+        let run = outside.lfs_command().args(args).run();
+        assert_eq!(run.code(), Some(128), "{run}");
+        assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
+    }
+    assert_eq!(outside.read("lfs/logs/notes.txt"), "keep\n");
+}

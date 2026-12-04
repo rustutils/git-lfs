@@ -107,7 +107,18 @@ come from reading the code.
 - **A command that takes no arguments refuses extra ones**, with a usage
   error and exit code 127. Upstream ignores them for most commands, so
   `git lfs status x` exits 0 there, and checks them for a few, such as
-  `prune`.
+  `prune`. Likewise `git lfs uninstall` refuses a mode other than `hooks`,
+  where upstream ignores it and removes the global config.
+- **Outside a repository, `git lfs logs`, `merge-driver` and
+  `standalone-file` stop** with `Not in a Git repository.`, as `dedup`
+  does. Upstream runs them, and its `git lfs logs clear` then deletes
+  `lfs/logs` under the current directory.
+- **`git lfs track` refuses `--lockable` with `--not-lockable`.** Upstream
+  applies `--lockable`.
+- **`git lfs fsck` accepts a symmetric range**, such as `a...b`, as Git
+  reads it. Upstream can't resolve it.
+- **`git lfs ext list <name>` prints the name of an extension that isn't
+  configured**, with empty settings. Upstream prints an empty name.
 - **Attributes in `.gitattributes` may be separated by tabs**, as in Git.
   Upstream splits lines on spaces only, so `git lfs track` doesn't list
   a line like `*.bin<TAB>filter=lfs`, although Git applies the filter.

@@ -46,6 +46,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   upstream does. It printed nothing. `import` and `export` refuse a detached
   HEAD, unless a branch is named or `--everything` is given, and now say so.
   They failed with "no resolvable refs to migrate".
+- `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
+  upstream does. It exited 2.
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

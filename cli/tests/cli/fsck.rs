@@ -506,3 +506,19 @@ fn fsck_unreadable_object_reports_trace_and_hint() {
         "{run}"
     );
 }
+
+/// A symmetric range such as `a...b` is accepted, as Git reads it.
+/// Upstream fails to resolve it, as NOTES.md records.
+#[test]
+fn fsck_symmetric_range() {
+    let t = Test::new();
+    let repo = t.init("fsck-symmetric-range");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("one");
+    repo.write("a.dat", "b\n");
+    repo.commit_all("two");
+    repo.lfs(["fsck", "HEAD~1...HEAD"])
+        .ok()
+        .has("Git LFS fsck OK");
+}
