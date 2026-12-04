@@ -140,6 +140,9 @@ come from reading the code.
   like object transfers. Upstream only retries a 429 and fails at once on a
   5xx from the batch API, although it retries a 5xx from storage. A 502 or
   503 from a proxy is often gone in seconds.
+- **Retries after the first wait a random part of the backoff**, between
+  half and all of it. Upstream waits the whole backoff every time, so
+  clients that failed together retry together.
 - **`lfs.locksverify` accepts `yes` and `on`.** Upstream reads it with Go's
   `strconv.ParseBool`, which treats them as false, unlike its other
   booleans.
@@ -168,8 +171,7 @@ come from reading the code.
 
 - **Crash logs.** `git lfs logs` reads and manages logs, but no command
   writes one when it fails.
-- **Retries.** No jitter in the backoff, and every HTTP error except decode
-  errors is retried.
+- **Retries.** Every HTTP error except decode errors is retried.
 - **Post-quantum key exchange.** rustls deprecates its ring provider since
   0.23.48, because ring has no post-quantum key exchange. The client and the
   test server use it, and so does reqwest. Moving to aws-lc-rs adds a C

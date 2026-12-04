@@ -288,7 +288,7 @@ impl Transfer {
             trace_retry_refused(&spec.oid, wait, config.max_retry_time);
             return None;
         }
-        let delay = server_delay.unwrap_or(state.backoff);
+        let delay = server_delay.unwrap_or_else(|| jittered(state.backoff, state.attempts));
         // A Retry-After delay doesn't advance the backoff.
         if server_delay.is_none() {
             state.backoff = (state.backoff * 2).min(config.backoff_max);
@@ -546,8 +546,8 @@ impl Transfer {
                         }
                         return Err(TransferError::BatchResponse(Box::new(e)));
                     }
-                    let delay = server_delay.unwrap_or(backoff);
                     retry_count += 1;
+                    let delay = server_delay.unwrap_or_else(|| jittered(backoff, retry_count));
                     if log::log_enabled!(log::Level::Trace) {
                         let secs = delay.as_secs_f64();
                         for obj in &req.objects {
@@ -603,6 +603,19 @@ impl Session {
 struct RetryState {
     attempts: u32,
     backoff: Duration,
+}
+
+/// The delay before retry number `retry`, from the current `backoff`.
+///
+/// From the second retry on, the delay is cut by up to half at random, so
+/// clients that failed together, such as when a server restarted, don't all
+/// retry together. The first retry keeps upstream's exact delay, which its
+/// trace shows.
+fn jittered(backoff: Duration, retry: u32) -> Duration {
+    if retry <= 1 {
+        return backoff;
+    }
+    backoff.mul_f64(1.0 - fastrand::f64() / 2.0)
 }
 
 /// Make one attempt at transferring an object from the batch response.
@@ -845,4 +858,28 @@ fn emit_retry_trace(oid: &str, size: u64, count: u32, delay: Duration, err: &Tra
     }
     // For a hex OID, {:?} quotes like Go's %q.
     log::trace!("tq: enqueue retry #{count} after {secs:.2}s for {oid:?} (size: {size}): {err}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_retry_waits_the_exact_backoff() {
+        let backoff = Duration::from_millis(250);
+        for _ in 0..100 {
+            assert_eq!(jittered(backoff, 1), backoff);
+        }
+    }
+
+    #[test]
+    fn later_retries_wait_between_half_and_all_of_the_backoff() {
+        let backoff = Duration::from_secs(4);
+        let delays: Vec<Duration> = (0..100).map(|_| jittered(backoff, 3)).collect();
+        for delay in &delays {
+            assert!(*delay >= backoff / 2 && *delay <= backoff, "{delay:?}");
+        }
+        // 100 equal draws from a continuous range don't happen by chance.
+        assert!(delays.iter().any(|d| *d != delays[0]), "no jitter");
+    }
 }

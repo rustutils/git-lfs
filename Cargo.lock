@@ -778,6 +778,7 @@ dependencies = [
 name = "git-lfs-transfer"
 version = "0.15.0"
 dependencies = [
+ "fastrand",
  "flate2",
  "futures",
  "git-lfs-api",

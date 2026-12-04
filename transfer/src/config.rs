@@ -32,7 +32,8 @@ pub struct TransferConfig {
     /// Delay before the first retry.
     ///
     /// Doubled after each retry that wasn't given a `Retry-After` delay,
-    /// up to [`backoff_max`](Self::backoff_max). Default 250 ms, as in
+    /// up to [`backoff_max`](Self::backoff_max). From the second retry on,
+    /// each delay is cut by up to half at random. Default 250 ms, as in
     /// upstream.
     pub initial_backoff: Duration,
     /// Upper bound for the backoff delay. Default 10 s, as for upstream's
