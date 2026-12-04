@@ -804,3 +804,48 @@ fn credentials_with_a_path_that_is_not_utf8() {
         String::from_utf8_lossy(&seen)
     );
 }
+
+/// The `requirecreds` repositories get their credentials from the helper
+/// when no URL has them, for the batch API and for storage, and the helper
+/// is told they worked.
+#[test]
+fn credentials_from_the_helper_for_storage() {
+    let t = Test::new();
+    let name = "requirecreds-helper";
+    t.remote(name);
+    let repo = t.clone(name, name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "push a\n");
+    repo.commit_all("add a.dat");
+    t.write_creds("127.0.0.1", ":requirecreds:pass");
+
+    let run = lfs_traced(&repo, &["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("push a\n")], &[]);
+    assert!(run.count("creds: git credential approve") > 0, "{run}");
+
+    repo.remove_local_objects();
+    let host = t.server().url().trim_start_matches("http://").to_owned();
+    let access = format!("lfs.http://{host}/storage/.access");
+    repo.git(["config", &access, "None"]).ok();
+    lfs_traced(&repo, &["fetch", "--all"]).ok().has("HTTP: 401");
+    repo.assert_local_object(&oid("push a\n"), 7);
+}
+
+/// A wrong password from the helper fails the push. The server answers
+/// 403, not 401, so the helper isn't told to forget it, as in upstream.
+#[test]
+fn wrong_credentials_from_the_helper() {
+    let t = Test::new();
+    let name = "requirecreds-helper-wrong";
+    t.remote(name);
+    let repo = t.clone(name, name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "push a\n");
+    repo.commit_all("add a.dat");
+    t.write_creds("127.0.0.1", ":requirecreds:wrong");
+
+    let run = lfs_traced(&repo, &["push", "origin", "main"]);
+    assert_ne!(run.code(), Some(0), "{run}");
+    assert_eq!(run.count("creds: git credential reject"), 0, "{run}");
+    t.assert_server_objects(name, &[], &[&oid("push a\n")]);
+}
