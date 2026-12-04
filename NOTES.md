@@ -98,6 +98,9 @@ come from reading the code.
   error and exit code 127. Upstream ignores them for most commands, so
   `git lfs status x` exits 0 there, and checks them for a few, such as
   `prune`.
+- **Attributes in `.gitattributes` may be separated by tabs**, as in Git.
+  Upstream splits lines on spaces only, so `git lfs track` doesn't list
+  a line like `*.bin<TAB>filter=lfs`, although Git applies the filter.
 - **`git lfs migrate import --no-rewrite` keeps other staged changes
   staged.** Upstream leaves them out of the new commit too, but then
   discards them, along with new files that were staged.
