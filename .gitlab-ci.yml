@@ -183,10 +183,16 @@ test-windows:
     - Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
     - .\rustup-init.exe -y -q --default-toolchain none --no-modify-path
     - $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+    # Git for Windows puts its sh on PATH for the commands it starts, which
+    # run GIT_SSH_COMMAND through it, so the tests get it too. Its bin has
+    # only sh, bash and git. usr\bin would shadow the MSVC linker with a
+    # Unix link.exe.
+    - $env:Path += ";" + (Join-Path (Split-Path (Split-Path (Get-Command git).Source)) "bin")
     - rustup show
     - git --version
+    - sh -c 'echo sh works'
   script:
-    - cargo test --locked -p git-lfs-pointer -p git-lfs-store -p git-lfs-git
+    - cargo test --locked --no-fail-fast -p git-lfs-pointer -p git-lfs-store -p git-lfs-git
       -p git-lfs-creds -p git-lfs-api -p git-lfs-transfer -p git-lfs-filter
 
 package:
