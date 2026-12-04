@@ -180,3 +180,46 @@ fn clean_unwritable_store_reports_trace_and_hint() {
         "{run}"
     );
 }
+
+/// A clean whose extension has nowhere to put its output says which
+/// temporary file it couldn't create.
+#[cfg(unix)]
+#[test]
+fn clean_with_an_extension_and_an_unwritable_tmp_dir_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("clean-extension-unwritable");
+    repo.git(["config", "lfs.extension.copy.clean", "cat"]).ok();
+    repo.git(["config", "lfs.extension.copy.smudge", "cat"])
+        .ok();
+    repo.git(["config", "lfs.extension.copy.priority", "0"])
+        .ok();
+    let tmp = repo.git_dir().join("lfs/tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo
+        .lfs_command()
+        .args(["clean", "b.bin"])
+        .stdin("b\n")
+        .run();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 6, "{run}");
+    assert_eq!(lines[0], "can't clean b.bin", "{run}");
+    assert_eq!(lines[1], "  -> can't run the clean extensions", "{run}");
+    assert_eq!(
+        lines[2],
+        format!("  -> creating a temporary file in {}", tmp.display()),
+        "{run}"
+    );
+    assert!(lines[3].starts_with("  -> Permission denied"), "{run}");
+    assert_eq!(
+        lines[5], "hint: check that you can write to that file's directory, and who owns it",
+        "{run}"
+    );
+}

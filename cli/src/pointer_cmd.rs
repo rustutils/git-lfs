@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 
 use git_lfs_filter::{CleanError, ExtensionCommands, build_pointer_with_extensions};
-use git_lfs_pointer::{Pointer, copy_and_hash};
+use git_lfs_pointer::{CopyError, Pointer, copy_and_hash};
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
@@ -77,8 +77,9 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
             build_pointer_with_extensions(&mut file, leaf, &opts.extensions, &std::env::temp_dir())?
         } else {
             // Hashed as it's read, so a large file isn't held in memory.
-            let hashed = std::fs::File::open(path)
-                .and_then(|mut file| copy_and_hash(&mut file, &mut std::io::sink()));
+            let hashed = std::fs::File::open(path).and_then(|mut file| {
+                copy_and_hash(&mut file, &mut std::io::sink()).map_err(CopyError::into_io_error)
+            });
             match hashed {
                 Ok((oid, size)) => Pointer::new(oid, size),
                 Err(e) => {

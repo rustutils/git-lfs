@@ -23,7 +23,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   host, a private CA, and a 403. An object that fails to transfer, and a
   download the smudge filter couldn't do, get the same trace below their
   line, so a failed download names the file it couldn't write. So do
-  failures of pure SSH transfers and custom transfer adapters.
+  failures of pure SSH transfers and custom transfer adapters. The filters
+  name the temporary file an extension couldn't use, and `git lfs
+  checkout` and `git lfs pull` name the file they couldn't replace.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

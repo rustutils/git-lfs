@@ -25,15 +25,8 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
     let mut output: Box<dyn Write> = Box::new(BufWriter::new(io::stdout().lock()));
     let extensions = ExtensionCommands::from_config(repo.config());
     let path = path.unwrap_or(Path::new(""));
-    git_lfs_filter::clean(&store, &mut input, &mut output, path, &extensions).with_context(
-        || {
-            if path.as_os_str().is_empty() {
-                "can't clean the input".to_owned()
-            } else {
-                format!("can't clean {}", path.display())
-            }
-        },
-    )?;
+    git_lfs_filter::clean(&store, &mut input, &mut output, path, &extensions)
+        .with_context(|| failed("clean", Some(path)))?;
     output.flush()?;
     Ok(0)
 }
@@ -64,7 +57,8 @@ pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outc
         // Keep the input, so the pointer can be written out if the
         // download fails. Input that isn't a pointer can be a
         // large file, which goes to a temporary file.
-        let mut input = git_lfs_filter::spool(&mut input, &store.tmp_dir())?;
+        let mut input = git_lfs_filter::spool(&mut input, &store.tmp_dir())
+            .with_context(|| failed("smudge", path))?;
         if !filter_passes {
             io::copy(&mut input, &mut output)?;
         } else {
@@ -90,13 +84,21 @@ pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outc
                         return Ok(2);
                     }
                 }
-                Err(e) => return Err(Box::new(e)),
+                Err(e) => Err(e).with_context(|| failed("smudge", path))?,
             }
             fetcher.persist_access_mode();
         }
     }
     output.flush()?;
     Ok(0)
+}
+
+/// The headline for a failed clean or smudge, such as "can't clean a.bin".
+fn failed(verb: &str, path: Option<&Path>) -> String {
+    match path.filter(|p| !p.as_os_str().is_empty()) {
+        Some(path) => format!("can't {verb} {}", path.display()),
+        None => format!("can't {verb} the input"),
+    }
 }
 
 /// Run `git lfs filter-process`, Git's long-running filter protocol.

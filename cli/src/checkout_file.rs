@@ -9,6 +9,28 @@ use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_object_to};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
+use crate::error::{FileAction, FileError};
+
+/// Why [`checkout_entry`] couldn't write a file.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CheckoutError {
+    /// The file in the working tree couldn't be read, removed or written.
+    #[error("can't check out {}", path.display())]
+    File {
+        path: PathBuf,
+        #[source]
+        source: FileError,
+    },
+    /// The object's content couldn't be written to it.
+    #[error("can't check out {}", path.display())]
+    Smudge {
+        path: PathBuf,
+        #[source]
+        source: SmudgeError,
+    },
+}
+
 /// Whether the filter is set up, as upstream's `newSingleCheckout` tests
 /// it: `filter.lfs.clean` is set and not empty.
 pub fn filter_installed(config: &git_lfs_git::Config) -> bool {
@@ -54,7 +76,7 @@ pub fn checkout_entry(
     pointer: &Pointer,
     smudge_extensions: &[ExtensionCommands],
     not_local: NotLocal,
-) -> Result<Outcome, SmudgeError> {
+) -> Result<Outcome, CheckoutError> {
     // An empty file is its own pointer. Rewriting it would change its
     // mtime, which t-pull.sh checks.
     if pointer.size == 0 {
@@ -62,6 +84,10 @@ pub fn checkout_entry(
     }
     let rel_str = rel.to_string_lossy();
     let dst = repo_root.join(rel);
+    let file_error = |action, e| CheckoutError::File {
+        path: rel.to_owned(),
+        source: FileError::new(action, &dst, e),
+    };
 
     if let Some(rel_parent) = rel.parent()
         && !rel_parent.as_os_str().is_empty()
@@ -80,7 +106,7 @@ pub fn checkout_entry(
             if meta.len() >= git_lfs_pointer::MAX_POINTER_SIZE as u64 {
                 return Ok(Outcome::Skipped);
             }
-            let bytes = std::fs::read(&dst)?;
+            let bytes = std::fs::read(&dst).map_err(|e| file_error(FileAction::Read, e))?;
             match Pointer::parse(&bytes) {
                 Ok(existing) if existing.oid == pointer.oid => {}
                 Ok(_) | Err(_) => return Ok(Outcome::Skipped),
@@ -92,7 +118,7 @@ pub fn checkout_entry(
             return Ok(Outcome::Skipped);
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(file_error(FileAction::Read, e)),
     }
 
     let local = store.contains_with_size(pointer.oid, pointer.size);
@@ -111,7 +137,7 @@ pub fn checkout_entry(
         // A file that is there already holds this pointer, so it's left
         // alone.
         if preserved_perms.is_none() {
-            std::fs::write(&dst, pointer.encode())?;
+            std::fs::write(&dst, pointer.encode()).map_err(|e| file_error(FileAction::Write, e))?;
         }
         return Ok(Outcome::NotLocal);
     }
@@ -120,7 +146,7 @@ pub fn checkout_entry(
     match std::fs::remove_file(&dst) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(file_error(FileAction::Remove, e)),
     }
     let mut out = match std::fs::File::create(&dst) {
         Ok(f) => f,
@@ -132,7 +158,7 @@ pub fn checkout_entry(
             println!("permission denied");
             return Ok(Outcome::Skipped);
         }
-        Err(e) => return Err(e.into()),
+        Err(e) => return Err(file_error(FileAction::Create, e)),
     };
     // Extensions run from the repository root, even when the command
     // runs in a subdirectory.
@@ -143,7 +169,11 @@ pub fn checkout_entry(
         rel,
         smudge_extensions,
         Some(repo_root),
-    )?;
+    )
+    .map_err(|source| CheckoutError::Smudge {
+        path: rel.to_owned(),
+        source,
+    })?;
     drop(out);
     if let Some(perms) = preserved_perms {
         let _ = std::fs::set_permissions(&dst, perms);

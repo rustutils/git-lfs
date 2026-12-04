@@ -8,6 +8,7 @@ use git_lfs_pointer::{Extension, Oid, Pointer};
 use git_lfs_store::{Store, StoreError};
 use tempfile::NamedTempFile;
 
+use crate::error::{FileAction, FileError, FillError, Stages};
 use crate::{ExtensionCommands, detect_pointer};
 
 /// Result of running the [`clean`] filter on a piece of input.
@@ -44,9 +45,15 @@ impl CleanOutcome {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CleanError {
-    /// Reading the input, writing the output, or a temporary file failed.
-    #[error(transparent)]
-    Io(#[from] io::Error),
+    /// The input couldn't be read.
+    #[error("can't read the input")]
+    Read(#[source] io::Error),
+    /// The pointer couldn't be written.
+    #[error("can't write the pointer")]
+    Write(#[source] io::Error),
+    /// A temporary file the extensions run through failed.
+    #[error("can't run the clean extensions")]
+    Extensions(#[source] FileError),
     /// The store couldn't insert the object.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -55,8 +62,16 @@ pub enum CleanError {
     ExtensionMissingCommand { name: String },
     /// An extension's program couldn't be started, usually because it isn't
     /// on `PATH`.
-    #[error("failed to spawn extension {name:?}: {source}")]
+    #[error("can't start extension {name:?}")]
     ExtensionSpawnFailed {
+        name: String,
+        #[source]
+        source: io::Error,
+    },
+    /// An extension's output couldn't be read, or waiting for it to exit
+    /// failed.
+    #[error("can't read the output of extension {name:?}")]
+    ExtensionIo {
         name: String,
         #[source]
         source: io::Error,
@@ -97,10 +112,10 @@ fn clean_content<R: Read, W: Write>(
     path: &Path,
     extensions: &[&ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
-    let (head, maybe_pointer) = detect_pointer(input)?;
+    let (head, maybe_pointer) = detect_pointer(input).map_err(CleanError::Read)?;
 
     if let Some(pointer) = maybe_pointer {
-        output.write_all(&head)?;
+        output.write_all(&head).map_err(CleanError::Write)?;
         return Ok(CleanOutcome::Passthrough(pointer));
     }
 
@@ -108,21 +123,25 @@ fn clean_content<R: Read, W: Write>(
         let mut combined = head.as_slice().chain(input);
         let (oid, size) = store.insert(&mut combined)?;
         let pointer = Pointer::new(oid, size);
-        output.write_all(pointer.encode().as_bytes())?;
+        output
+            .write_all(pointer.encode().as_bytes())
+            .map_err(CleanError::Write)?;
         return Ok(CleanOutcome::Stored(pointer));
     }
 
     let mut combined = head.as_slice().chain(input);
     let chain = run_chain(&mut combined, path, extensions, &store.tmp_dir())?;
     // Stored only once every extension has succeeded.
-    let mut last = std::fs::File::open(chain.output.path())?;
+    let mut last = Stages::open(&chain.output).map_err(CleanError::Extensions)?;
     let (oid, size) = store.insert(&mut last)?;
     let pointer = Pointer::with_extensions(
         oid,
         size,
         build_pointer_extensions(extensions, &chain.input_oids),
     );
-    output.write_all(pointer.encode().as_bytes())?;
+    output
+        .write_all(pointer.encode().as_bytes())
+        .map_err(CleanError::Write)?;
     Ok(CleanOutcome::Stored(pointer))
 }
 
@@ -141,7 +160,8 @@ pub fn build_pointer_with_extensions<R: Read>(
 ) -> Result<Pointer, CleanError> {
     let extensions = with_clean(extensions);
     if extensions.is_empty() {
-        let (oid, size) = git_lfs_pointer::copy_and_hash(input, &mut io::sink())?;
+        let (oid, size) = git_lfs_pointer::copy_and_hash(input, &mut io::sink())
+            .map_err(|e| CleanError::Read(e.into_io_error()))?;
         return Ok(Pointer::new(oid, size));
     }
 
@@ -173,9 +193,11 @@ fn run_chain<R: Read>(
     extensions: &[&ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Chain, CleanError> {
-    std::fs::create_dir_all(tmp_dir)?;
-    let mut current = NamedTempFile::new_in(tmp_dir)?;
-    let mut oid = hash_and_write(input, current.as_file_mut())?;
+    let stages = Stages::new(tmp_dir).map_err(CleanError::Extensions)?;
+    let (mut current, mut oid) = stages.fill(input).map_err(|e| match e {
+        FillError::Read(e) => CleanError::Read(e),
+        FillError::File(e) => CleanError::Extensions(e),
+    })?;
     let mut input_oids: Vec<Oid> = Vec::with_capacity(extensions.len());
 
     for ext in extensions {
@@ -187,7 +209,7 @@ fn run_chain<R: Read>(
         })?;
         let mut child = Command::new(prog)
             .args(&args)
-            .stdin(std::fs::File::open(current.path())?)
+            .stdin(Stages::open(&current).map_err(CleanError::Extensions)?)
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -196,9 +218,16 @@ fn run_chain<R: Read>(
                 source: e,
             })?;
         let mut stdout = child.stdout.take().expect("piped stdout");
-        let mut next = NamedTempFile::new_in(tmp_dir)?;
-        oid = hash_and_write(&mut stdout, next.as_file_mut())?;
-        let status = child.wait()?;
+        let extension_io = |source| CleanError::ExtensionIo {
+            name: ext.name.clone(),
+            source,
+        };
+        let (next, next_oid) = stages.fill(&mut stdout).map_err(|e| match e {
+            FillError::Read(e) => extension_io(e),
+            FillError::File(e) => CleanError::Extensions(e),
+        })?;
+        oid = next_oid;
+        let status = child.wait().map_err(extension_io)?;
         if !status.success() {
             return Err(CleanError::ExtensionFailed {
                 name: ext.name.clone(),
@@ -208,7 +237,11 @@ fn run_chain<R: Read>(
         current = next;
     }
 
-    let size = current.as_file().metadata()?.len();
+    let size = current
+        .as_file()
+        .metadata()
+        .map_err(|e| CleanError::Extensions(FileError::new(FileAction::Read, current.path(), e)))?
+        .len();
     Ok(Chain {
         output: current,
         oid,
@@ -234,13 +267,6 @@ fn build_pointer_extensions(
         .enumerate()
         .map(|(i, ext)| Extension::new(&ext.name, ext.priority, input_oids[i]))
         .collect()
-}
-
-/// Copy `src` to `dst` and flush it, returning the OID of what was copied.
-pub(crate) fn hash_and_write<R: Read>(src: &mut R, dst: &mut std::fs::File) -> io::Result<Oid> {
-    let (oid, _) = git_lfs_pointer::copy_and_hash(src, dst)?;
-    dst.flush()?;
-    Ok(oid)
 }
 
 #[cfg(test)]

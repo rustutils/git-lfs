@@ -94,6 +94,7 @@ pub(crate) fn path_to_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
 }
 
 mod clean;
+mod error;
 mod extension;
 mod filter_process;
 pub mod progress;
@@ -101,12 +102,14 @@ mod smudge;
 mod spool;
 
 pub use clean::{CleanError, CleanOutcome, build_pointer_with_extensions, clean};
+pub use error::{FileAction, FileError};
 pub use extension::ExtensionCommands;
 pub use filter_process::{
-    DelayedObject, Fetch, FilterProcessError, RequestError, SmudgeRequest, filter_process,
+    DelayedObject, Fetch, FilterProcessError, HandshakeError, RequestError, SmudgeRequest,
+    filter_process,
 };
 pub use smudge::{SmudgeError, SmudgeOutcome, smudge, smudge_object_to, smudge_with_fetch};
-pub use spool::{Spooled, spool};
+pub use spool::{SpoolError, Spooled, spool};
 
 /// Error returned by the fetch closure passed to [`smudge_with_fetch`] or
 /// [`filter_process`].

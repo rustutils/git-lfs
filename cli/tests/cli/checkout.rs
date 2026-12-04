@@ -330,6 +330,43 @@ fn checkout_read_only_directory() {
         .has("permission denied");
 }
 
+/// A pointer file that can't be replaced, because its directory is
+/// read-only, fails the checkout with the file and the reason.
+#[test]
+fn checkout_pointer_in_read_only_directory_says_why() {
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = local_repo(&t, "checkout-read-only-pointer");
+    repo.write("dir/a.bin", "a");
+    repo.git(["add", ".gitattributes", "dir/a.bin"]).ok();
+    repo.git(["commit", "-m", "add dir/a.bin"]).ok();
+
+    repo.write("dir/a.bin", pointer(&oid("a"), 1));
+    let dir = repo.path().join("dir");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo.lfs_command().args(["checkout"]).run();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(run.code(), Some(0), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| *l == "can't check out dir/a.bin")
+        .unwrap_or_else(|| panic!("{run}"));
+    assert_eq!(
+        lines[start + 1],
+        format!("  -> removing {}", dir.join("a.bin").display()),
+        "{run}"
+    );
+    assert!(
+        lines[start + 2].starts_with("  -> Permission denied"),
+        "{run}"
+    );
+    run.has("hint: check that you can write to that file's directory, and who owns it");
+}
+
 #[test]
 fn checkout_read_only_file() {
     let t = Test::new();

@@ -34,7 +34,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
-use git_lfs_pointer::Oid;
+use git_lfs_pointer::{CopyError, Oid};
 use tempfile::NamedTempFile;
 
 /// The null device, which [`Store::object_path`] returns for [`Oid::EMPTY`].
@@ -175,6 +175,12 @@ pub enum StoreError {
         #[source]
         source: FileError,
     },
+    /// The content to store couldn't be read.
+    #[error("can't read the content to store")]
+    Read {
+        #[source]
+        source: io::Error,
+    },
     /// The content given to [`Store::insert_verified`] doesn't match the
     /// expected OID. Nothing is stored.
     #[error("expected OID {expected}, got {actual}")]
@@ -190,7 +196,7 @@ impl StoreError {
             | Self::InsertObject { source, .. }
             | Self::List { source }
             | Self::PrepareIncomplete { source } => Some(source),
-            Self::HashMismatch { .. } => None,
+            Self::Read { .. } | Self::HashMismatch { .. } => None,
         }
     }
 
@@ -595,9 +601,7 @@ impl Store {
     /// If the object is already stored, the existing file is left alone, since
     /// it may be a hardlink into a fallback store.
     pub fn insert(&self, src: &mut impl Read) -> Result<(Oid, u64), StoreError> {
-        let (oid, size, tmp) = self
-            .stream_to_tmp(src)
-            .map_err(|source| StoreError::Insert { source })?;
+        let (oid, size, tmp) = self.stream_to_tmp(src, |source| StoreError::Insert { source })?;
         if oid != Oid::EMPTY && self.object_path(oid).is_file() {
             drop(tmp);
             return Ok((oid, size));
@@ -617,7 +621,7 @@ impl Store {
             oid: expected,
             source,
         };
-        let (actual, size, tmp) = self.stream_to_tmp(src).map_err(insert_error)?;
+        let (actual, size, tmp) = self.stream_to_tmp(src, insert_error)?;
         if actual != expected {
             return Err(StoreError::HashMismatch { expected, actual });
         }
@@ -625,12 +629,22 @@ impl Store {
         Ok(size)
     }
 
-    fn stream_to_tmp(&self, src: &mut impl Read) -> Result<(Oid, u64, NamedTempFile), FileError> {
-        let mut tmp = self.temp_file()?;
-        let file = tmp.as_file_mut();
-        let (oid, total) = git_lfs_pointer::copy_and_hash(src, file)
-            .and_then(|r| file.flush().map(|()| r))
-            .map_err(|source| FileError::new(FileAction::Write, tmp.path(), source))?;
+    /// Copy `src` to a temporary file. A filesystem error goes through
+    /// `file_error`, which says what failed.
+    fn stream_to_tmp(
+        &self,
+        src: &mut impl Read,
+        file_error: impl Fn(FileError) -> StoreError,
+    ) -> Result<(Oid, u64, NamedTempFile), StoreError> {
+        let mut tmp = self.temp_file().map_err(&file_error)?;
+        let copied = git_lfs_pointer::copy_and_hash(src, tmp.as_file_mut());
+        let written = match copied {
+            Ok(r) => tmp.as_file_mut().flush().map(|()| r),
+            Err(CopyError::Read(source)) => return Err(StoreError::Read { source }),
+            Err(e) => Err(e.into_io_error()),
+        };
+        let (oid, total) = written
+            .map_err(|source| file_error(FileError::new(FileAction::Write, tmp.path(), source)))?;
         Ok((oid, total, tmp))
     }
 
@@ -743,6 +757,23 @@ mod tests {
 
     fn abc_oid() -> Oid {
         ABC_OID_HEX.parse().unwrap()
+    }
+
+    /// Input that can't be read is a read error, not one writing the
+    /// temporary file.
+    #[test]
+    fn insert_from_failing_reader_is_a_read_error() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("broken pipe"))
+            }
+        }
+        let (_tmp, store) = fixture();
+        let err = store.insert(&mut Failing).unwrap_err();
+        assert!(matches!(err, StoreError::Read { .. }), "{err:?}");
+        let err = store.insert_verified(abc_oid(), &mut Failing).unwrap_err();
+        assert!(matches!(err, StoreError::Read { .. }), "{err:?}");
     }
 
     #[test]

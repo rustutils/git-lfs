@@ -76,7 +76,7 @@ impl Oid {
 /// assert_eq!(oid, Oid::digest(b"hello"));
 /// assert_eq!((size, copy.as_slice()), (5, &b"hello"[..]));
 /// ```
-pub fn copy_and_hash<R, W>(reader: &mut R, writer: &mut W) -> io::Result<(Oid, u64)>
+pub fn copy_and_hash<R, W>(reader: &mut R, writer: &mut W) -> Result<(Oid, u64), CopyError>
 where
     R: Read + ?Sized,
     W: Write + ?Sized,
@@ -89,13 +89,40 @@ where
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
+            Err(e) => return Err(CopyError::Read(e)),
         };
         hasher.update(&buf[..n]);
-        writer.write_all(&buf[..n])?;
+        writer.write_all(&buf[..n]).map_err(CopyError::Write)?;
         size += n as u64;
     }
     Ok((Oid(hasher.finalize().into()), size))
+}
+
+/// Why [`copy_and_hash`] failed: reading the input or writing the copy.
+#[derive(Debug, thiserror::Error)]
+pub enum CopyError {
+    /// Reading the input failed.
+    #[error("reading the input")]
+    Read(#[source] io::Error),
+    /// Writing the copy failed.
+    #[error("writing the copy")]
+    Write(#[source] io::Error),
+}
+
+impl CopyError {
+    /// The operating system's error.
+    pub fn io_error(&self) -> &io::Error {
+        match self {
+            Self::Read(e) | Self::Write(e) => e,
+        }
+    }
+
+    /// The operating system's error, taken out.
+    pub fn into_io_error(self) -> io::Error {
+        match self {
+            Self::Read(e) | Self::Write(e) => e,
+        }
+    }
 }
 
 fn hex_digit(b: u8) -> Result<u8, OidParseError> {
@@ -154,6 +181,30 @@ mod tests {
         assert_eq!(oid, Oid::digest(&content));
         assert_eq!(size, content.len() as u64);
         assert_eq!(copy, content);
+    }
+
+    /// A failing reader or writer is told apart, so the caller can say
+    /// which side failed.
+    #[test]
+    fn copy_and_hash_says_which_side_failed() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("read"))
+            }
+        }
+        impl Write for Failing {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::other("write"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let read = copy_and_hash(&mut Failing, &mut Vec::new()).unwrap_err();
+        assert!(matches!(read, CopyError::Read(_)), "{read:?}");
+        let write = copy_and_hash(&mut &b"x"[..], &mut Failing).unwrap_err();
+        assert!(matches!(write, CopyError::Write(_)), "{write:?}");
     }
 
     #[test]

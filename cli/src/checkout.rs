@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use git_lfs_filter::{SmudgeError, smudge_object_to};
+use git_lfs_filter::smudge_object_to;
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
 use globset::{Glob, GlobSetBuilder};
@@ -43,8 +43,8 @@ pub enum CheckoutError {
     /// `main.rs` prints the message to stderr and exits 2, like upstream.
     #[error("{0}")]
     Usage(String),
-    #[error("smudge: {0}")]
-    Smudge(#[from] SmudgeError),
+    #[error(transparent)]
+    Checkout(#[from] crate::checkout_file::CheckoutError),
     /// The blob to check out isn't a pointer.
     #[error("Could not find decoder pointer for object {blob:?}")]
     DecodePointer {
@@ -380,7 +380,11 @@ fn run_to_conflict(
         Path::new(&lookup_path),
         &smudge_extensions,
         Some(&repo_root_for_path),
-    )?;
+    )
+    .map_err(|source| crate::checkout_file::CheckoutError::Smudge {
+        path: to_path.clone(),
+        source,
+    })?;
     Ok(())
 }
 

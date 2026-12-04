@@ -88,6 +88,7 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
         let found = of::<FsckError>(e)
             .or_else(|| of::<FileError>(e))
             .or_else(|| of::<git_lfs_store::FileError>(e))
+            .or_else(|| of::<git_lfs_filter::FileError>(e))
             .or_else(|| of::<git_lfs_git::Error>(e))
             .or_else(|| of::<git_lfs_git::FileError>(e))
             .or_else(|| of::<git_lfs_creds::HelperError>(e))
@@ -154,6 +155,12 @@ pub struct FileError {
 pub enum FileAction {
     /// Reading a file.
     Read,
+    /// Creating a file.
+    Create,
+    /// Writing a file.
+    Write,
+    /// Removing a file.
+    Remove,
     /// Creating a directory and its parents.
     CreateDir,
     /// Moving a file to `to`.
@@ -174,6 +181,9 @@ impl FileError {
         let path = self.path.display();
         match &self.action {
             FileAction::Read => format!("reading file at {path}"),
+            FileAction::Create => format!("creating file at {path}"),
+            FileAction::Write => format!("writing to {path}"),
+            FileAction::Remove => format!("removing {path}"),
             FileAction::CreateDir => format!("creating directory {path}"),
             FileAction::Rename { to } => format!("moving {path} to {}", to.display()),
         }
@@ -203,6 +213,9 @@ impl Hint for FileError {
     fn hint(&self) -> Option<Cow<'static, str>> {
         let what = match self.action {
             FileAction::Read => "read that file",
+            FileAction::Create | FileAction::Write | FileAction::Remove => {
+                "write to that file's directory"
+            }
             FileAction::CreateDir => "create that directory",
             FileAction::Rename { .. } => "write to both directories",
         };
@@ -218,6 +231,18 @@ impl Hint for git_lfs_store::FileError {
             FileAction::CreateDir => "create that directory",
             FileAction::ReadDir => "read that directory",
             FileAction::Rename { .. } => "write to both directories",
+            _ => "write to that file's directory",
+        };
+        io_hint(self.io_error(), what)
+    }
+}
+
+impl Hint for git_lfs_filter::FileError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        use git_lfs_filter::FileAction;
+        let what = match self.action() {
+            FileAction::Open | FileAction::Read => "read that file",
+            FileAction::CreateDir => "create that directory",
             _ => "write to that file's directory",
         };
         io_hint(self.io_error(), what)

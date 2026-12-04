@@ -465,8 +465,10 @@ fn blob_info(
     // An all-zero ID means the working-tree file.
     let path = repo_root.join(name);
     // Hashed as it's read, so a large file isn't held in memory.
-    let hashed = std::fs::File::open(&path)
-        .and_then(|mut file| git_lfs_pointer::copy_and_hash(&mut file, &mut std::io::sink()));
+    let hashed = std::fs::File::open(&path).and_then(|mut file| {
+        git_lfs_pointer::copy_and_hash(&mut file, &mut std::io::sink())
+            .map_err(git_lfs_pointer::CopyError::into_io_error)
+    });
     match hashed {
         Ok((oid, _)) => {
             let sha = oid.to_string();

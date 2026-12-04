@@ -18,8 +18,8 @@ use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
 use crate::{
-    CleanError, ExtensionCommands, FetchError, SmudgeError, SmudgeOutcome, Spooled, clean,
-    detect_pointer, path_from_bytes, path_to_bytes, smudge_with_fetch, spool,
+    CleanError, ExtensionCommands, FetchError, SmudgeError, SmudgeOutcome, SpoolError, Spooled,
+    clean, detect_pointer, path_from_bytes, path_to_bytes, smudge_with_fetch, spool,
 };
 
 /// Why one clean or smudge request failed.
@@ -49,13 +49,20 @@ pub enum RequestError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum FilterProcessError {
-    /// Reading from or writing to git failed.
-    #[error(transparent)]
+    /// Reading from or writing to Git failed.
+    #[error("can't talk to Git")]
     Io(#[from] io::Error),
     /// Git's handshake was malformed, or didn't offer version 2 or both the
     /// clean and smudge capabilities.
-    #[error("filter-process handshake: {0}")]
-    Handshake(String),
+    #[error("the filter-process handshake failed")]
+    Handshake(#[from] HandshakeError),
+    /// The content Git sent to smudge couldn't be held.
+    #[error("can't smudge {}", path.display())]
+    Spool {
+        path: PathBuf,
+        #[source]
+        source: SpoolError,
+    },
     /// A request had no `command` header.
     #[error("filter-process: missing required header {0:?}")]
     MissingHeader(&'static str),
@@ -63,6 +70,27 @@ pub enum FilterProcessError {
     /// `list_available_blobs`.
     #[error("filter-process: unknown command {0:?}")]
     UnknownCommand(String),
+}
+
+/// What was wrong with Git's side of the filter-process handshake.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum HandshakeError {
+    /// Git sent a flush where its welcome should be.
+    #[error("expected git-filter-client, got a flush")]
+    NoWelcome,
+    /// Git's welcome was something else.
+    #[error("expected git-filter-client, got {0:?}")]
+    Welcome(String),
+    /// Git doesn't speak version 2 of the protocol.
+    #[error("Git doesn't offer version=2 (it offers {0:?})")]
+    NoVersion2(Vec<String>),
+    /// Git can't do both clean and smudge.
+    #[error("Git doesn't offer {required} (it offers {offered:?})")]
+    MissingCapability {
+        required: &'static str,
+        offered: Vec<String>,
+    },
 }
 
 /// What Git said about a smudge request, for the `fetch` callback of
@@ -231,12 +259,21 @@ where
                 )?;
             }
             "smudge" => {
-                let mut content = spool(&mut payload, &store.tmp_dir())?;
+                // Reading the content is reading from Git.
+                let spool_error = |e| match e {
+                    SpoolError::Read(e) => FilterProcessError::Io(e),
+                    source => FilterProcessError::Spool {
+                        path: pathname.to_owned(),
+                        source,
+                    },
+                };
+                let mut content = spool(&mut payload, &store.tmp_dir()).map_err(spool_error)?;
                 payload.finish()?;
                 if let Some(pointer) = delayed.remove(pathname)
                     && content.seek(io::SeekFrom::End(0))? == 0
                 {
-                    content = spool(&mut pointer.encode().as_bytes(), &store.tmp_dir())?;
+                    content = spool(&mut pointer.encode().as_bytes(), &store.tmp_dir())
+                        .map_err(spool_error)?;
                 }
                 content.rewind()?;
                 if skip_smudge || !smudge_path_filter(&pathname.to_string_lossy()) {
@@ -333,20 +370,16 @@ fn handshake<R: Read, W: Write>(
     let welcome = reader
         .read_text()?
         .into_text()?
-        .ok_or_else(|| FilterProcessError::Handshake("expected welcome, got flush".into()))?;
+        .ok_or(HandshakeError::NoWelcome)?;
     if welcome != "git-filter-client" {
-        return Err(FilterProcessError::Handshake(format!(
-            "expected git-filter-client, got {welcome:?}"
-        )));
+        return Err(HandshakeError::Welcome(welcome).into());
     }
     let mut versions = Vec::new();
     while let Some(line) = reader.read_text()?.into_text()? {
         versions.push(line);
     }
     if !versions.iter().any(|v| v == "version=2") {
-        return Err(FilterProcessError::Handshake(format!(
-            "client doesn't advertise version=2 (got {versions:?})"
-        )));
+        return Err(HandshakeError::NoVersion2(versions).into());
     }
     writer.write_text("git-filter-server")?;
     writer.write_text("version=2")?;
@@ -360,9 +393,11 @@ fn handshake<R: Read, W: Write>(
     }
     for required in ["capability=clean", "capability=smudge"] {
         if !caps.iter().any(|c| c == required) {
-            return Err(FilterProcessError::Handshake(format!(
-                "client missing required {required} (got {caps:?})"
-            )));
+            return Err(HandshakeError::MissingCapability {
+                required,
+                offered: caps,
+            }
+            .into());
         }
     }
     let delay = caps.iter().any(|c| c == "capability=delay");

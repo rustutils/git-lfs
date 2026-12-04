@@ -4,6 +4,10 @@ use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use git_lfs_pointer::CopyError;
+
+use crate::error::{FileAction, FileError, copy};
+
 /// The most of [`spool`]'s input kept in memory. Pointers are far smaller.
 const IN_MEMORY: u64 = 1024 * 1024;
 
@@ -28,19 +32,41 @@ enum Inner {
 /// before it reads any of the reply, so the reply can't start until the
 /// input has been read. A pointer may also be written back out after its
 /// download fails.
-pub fn spool<R: Read>(input: &mut R, tmp_dir: &Path) -> io::Result<Spooled> {
+pub fn spool<R: Read>(input: &mut R, tmp_dir: &Path) -> Result<Spooled, SpoolError> {
     let mut head = Vec::new();
-    input.take(IN_MEMORY).read_to_end(&mut head)?;
+    input
+        .take(IN_MEMORY)
+        .read_to_end(&mut head)
+        .map_err(SpoolError::Read)?;
     if (head.len() as u64) < IN_MEMORY {
         return Ok(Spooled(Inner::Memory(Cursor::new(head))));
     }
-    std::fs::create_dir_all(tmp_dir)?;
-    let mut file = tempfile::tempfile_in(tmp_dir)?;
-    file.write_all(&head)?;
+    let file_error = |action, e| SpoolError::File(FileError::new(action, tmp_dir, e));
+    std::fs::create_dir_all(tmp_dir).map_err(|e| file_error(FileAction::CreateDir, e))?;
+    // The file has no name, so errors name its directory.
+    let mut file =
+        tempfile::tempfile_in(tmp_dir).map_err(|e| file_error(FileAction::CreateTemp, e))?;
+    file.write_all(&head)
+        .map_err(|e| file_error(FileAction::Write, e))?;
     drop(head);
-    io::copy(input, &mut file)?;
-    file.rewind()?;
+    copy(input, &mut file).map_err(|e| match e {
+        CopyError::Read(e) => SpoolError::Read(e),
+        CopyError::Write(e) => file_error(FileAction::Write, e),
+    })?;
+    file.rewind().map_err(|e| file_error(FileAction::Read, e))?;
     Ok(Spooled(Inner::File(file)))
+}
+
+/// Why [`spool`] failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SpoolError {
+    /// The input couldn't be read.
+    #[error("can't read the input")]
+    Read(#[source] io::Error),
+    /// The temporary file for large input failed.
+    #[error("can't hold the input in a temporary file")]
+    File(#[source] FileError),
 }
 
 impl Read for Spooled {

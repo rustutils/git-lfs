@@ -9,7 +9,6 @@
 
 use std::path::PathBuf;
 
-use git_lfs_filter::SmudgeError;
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
 
@@ -29,8 +28,8 @@ pub enum PullCommandError {
     /// Some objects failed to download. Holds the endpoint URL.
     #[error("Failed to fetch some objects from '{0}'")]
     FetchFailures(String),
-    #[error("smudge: {0}")]
-    Smudge(#[from] SmudgeError),
+    #[error(transparent)]
+    Checkout(#[from] crate::checkout_file::CheckoutError),
 }
 
 /// Run `git lfs pull` with the given arguments and include and exclude
