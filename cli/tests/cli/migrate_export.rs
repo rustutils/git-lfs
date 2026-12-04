@@ -590,8 +590,8 @@ fn migrate_export_pointer_with_a_huge_size() {
     assert_eq!(repo.blob("HEAD", "a.dat").as_deref(), Some("a\n"));
 }
 
-/// Not in t-migrate-export: `--everything` rewrites a branch whose name
-/// isn't UTF-8, under its own name, as in upstream.
+/// `--everything` rewrites a branch whose name isn't UTF-8, under its own name,
+/// as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn migrate_export_everything_with_a_branch_that_is_not_utf8() {

@@ -316,8 +316,7 @@ fn fetch_recent_looks_at_the_default_remote_only() {
     );
 }
 
-/// Not in t-fetch-recent: a recent branch whose name isn't UTF-8 is
-/// fetched too, as in upstream.
+/// A recent branch whose name isn't UTF-8 is fetched too, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn fetch_recent_with_a_branch_that_is_not_utf8() {

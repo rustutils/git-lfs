@@ -638,8 +638,7 @@ fn ls_files_json_with_a_closed_stdout() {
     assert_eq!(run.stderr(), "", "{run}");
 }
 
-/// Not in t-ls-files: `--all` includes a branch whose name isn't UTF-8,
-/// as in upstream.
+/// `--all` includes a branch whose name isn't UTF-8, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn ls_files_all_with_a_branch_that_is_not_utf8() {

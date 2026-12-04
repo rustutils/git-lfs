@@ -1634,8 +1634,8 @@ fn migrate_import_leaves_out_what_a_remote_tag_has() {
     assert_ref_unmoved(&repo, "HEAD", &before);
 }
 
-/// Not in t-migrate-import: `--everything` rewrites a branch whose name
-/// isn't UTF-8, under its own name, as in upstream.
+/// `--everything` rewrites a branch whose name isn't UTF-8, under its own name,
+/// as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn migrate_import_everything_with_a_branch_that_is_not_utf8() {
@@ -1650,8 +1650,8 @@ fn migrate_import_everything_with_a_branch_that_is_not_utf8() {
     repo.assert_pointer(&after, "b.txt", &oid("b\n"), 2);
 }
 
-/// Not in t-migrate-import: a branch whose name isn't UTF-8, at a commit
-/// that's rewritten, is moved to the new commit, as in upstream.
+/// A branch whose name isn't UTF-8, at a commit that's rewritten, is moved to
+/// the new commit, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn migrate_import_moves_a_branch_that_is_not_utf8() {

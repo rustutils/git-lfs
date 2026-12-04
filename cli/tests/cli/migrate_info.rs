@@ -718,8 +718,7 @@ fn migrate_outside_git_repository() {
     }
 }
 
-/// Not in t-migrate-info: `--everything` includes a branch whose name
-/// isn't UTF-8, as in upstream.
+/// `--everything` includes a branch whose name isn't UTF-8, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn migrate_info_everything_with_a_branch_that_is_not_utf8() {

@@ -1069,8 +1069,7 @@ fn prune_stops_when_the_index_of_a_worktree_cannot_be_read() {
     assert_kept(&repo, &[staged, IN_REPO]);
 }
 
-/// Not in t-prune: a branch whose name isn't UTF-8 keeps its objects, as
-/// in upstream.
+/// A branch whose name isn't UTF-8 keeps its objects, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn prune_keeps_the_objects_of_a_branch_that_is_not_utf8() {
@@ -1082,4 +1081,50 @@ fn prune_keeps_the_objects_of_a_branch_that_is_not_utf8() {
     repo.branch_not_utf8("b.dat", "b\n");
     repo.lfs(["prune"]).ok();
     repo.assert_local_object(&oid("b\n"), 2);
+}
+
+/// With a linked worktree on a branch with no commits, prune refuses rather
+/// than delete the objects of its staged files. Upstream deletes them, a
+/// difference NOTES.md lists.
+#[test]
+fn prune_refuses_with_a_linked_worktree_on_an_unborn_branch() {
+    let t = Test::new();
+    let repo = t.init("prune-unborn-worktree");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("a");
+    repo.git(["worktree", "add", "-b", "wt", "../wt"]).ok();
+    let wt = t.repo("wt");
+    wt.git(["checkout", "--orphan", "new"]).ok();
+    wt.write("staged.dat", "staged\n");
+    wt.git(["add", "staged.dat"]).ok();
+
+    let run = repo.lfs(["prune", "--force"]);
+    assert_ne!(run.code(), Some(0), "{run}");
+    repo.assert_local_object(&oid("staged\n"), 7);
+}
+
+/// When the server can't be asked, `--verify-remote` fails and prunes nothing,
+/// as in upstream.
+#[test]
+fn prune_verify_remote_with_the_server_down() {
+    let t = Test::new();
+    let name = "prune_verify_down";
+    let repo = prune_setup(&t, name);
+    let old = ["old content 1", "old content 2"];
+    repo.add_commits(&[
+        Commit::new().days_ago(50).file("file.dat", old[0]),
+        Commit::new().days_ago(40).file("file.dat", old[1]),
+        Commit::new().days_ago(25).file("file.dat", "head content"),
+    ]);
+    repo.git(["push", "origin", "main"]).ok();
+    configure(&repo, &NO_RECENTS);
+    // Nothing listens on port 1.
+    repo.git(["config", "lfs.url", "http://127.0.0.1:1/repo.git/info/lfs"])
+        .ok();
+    repo.git(["config", "lfs.transfer.maxretries", "1"]).ok();
+
+    let run = prune_run(&repo, &["--verify-remote"]);
+    assert_ne!(run.code(), Some(0), "{run}");
+    assert_kept(&repo, &old);
 }
