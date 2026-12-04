@@ -49,7 +49,27 @@ pub fn helper_dir() -> &'static Path {
             "debug" => "dev",
             name => name,
         };
-        let output = Command::new(option_env!("CARGO").unwrap_or("cargo"))
+        let mut cargo = Command::new(option_env!("CARGO").unwrap_or("cargo"));
+        // Drop what Cargo sets for this test, like CARGO_MANIFEST_DIR. Build
+        // scripts such as ring's rerun when these change, so passing them on
+        // would make the next build outside the tests rebuild them again.
+        for (key, _) in std::env::vars_os() {
+            let key = key.to_string_lossy();
+            if key.starts_with("CARGO_PKG_")
+                || key.starts_with("CARGO_MANIFEST_")
+                || key.starts_with("CARGO_BIN_")
+                || [
+                    "CARGO_CRATE_NAME",
+                    "CARGO_PRIMARY_PACKAGE",
+                    "CARGO_TARGET_TMPDIR",
+                    "OUT_DIR",
+                ]
+                .contains(&&*key)
+            {
+                cargo.env_remove(&*key);
+            }
+        }
+        let output = cargo
             .args(["build", "--quiet", "-p", "lfstest", "--bins"])
             .args(["--profile", profile])
             .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap())
