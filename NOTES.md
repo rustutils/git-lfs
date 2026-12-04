@@ -183,6 +183,9 @@ come from reading the code.
   exits 0.
 - **`git lfs checkout` with a path outside the repository fails**, such as
   `../x`, for the same reason. Upstream matches nothing and exits 0.
+- **`git lfs checkout --to` downloads the object of the stage it writes**
+  when it isn't local, as the smudge filter would. Upstream fails, so
+  during a merge the other branch's object has to be fetched first.
 
 ## Deferred improvements
 

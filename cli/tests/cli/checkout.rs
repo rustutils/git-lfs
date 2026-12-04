@@ -972,3 +972,84 @@ fn checkout_to_a_path_that_cannot_be_written_says_why() {
     run.has("can't check out")
         .has(&format!("  -> creating directory {}", blocker.display()));
 }
+
+/// A clone of `name` with `file1.dat` in conflict: "first" (theirs) has
+/// `abc123`, "second" (ours) has `def456`. Both branches are pushed, so
+/// their objects are on the server.
+fn conflicted_clone<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    t.remote_with_file(name, "file1.dat");
+    let repo = t.clone(name, &format!("{name}_checkout"));
+    for (branch, contents) in [("first", "abc123\n"), ("second", "def456\n")] {
+        repo.git(["checkout", "-b", branch, "main"]).ok();
+        repo.write("file1.dat", contents);
+        repo.git(["commit", "-am", branch]).ok();
+        repo.git(["push", "origin", branch]).ok();
+    }
+    repo.git(["merge", "first"]).fails();
+    repo
+}
+
+/// `--to` downloads the stage's object when it isn't in the local store.
+/// Upstream fails instead, as NOTES.md records.
+#[test]
+fn checkout_to_downloads_a_missing_object() {
+    let t = Test::new();
+    let repo = conflicted_clone(&t, "checkout-to-download");
+    let theirs = oid("abc123\n");
+    repo.delete_local_object(&theirs);
+
+    repo.lfs(["checkout", "--to", "theirs.txt", "--theirs", "file1.dat"])
+        .ok();
+    assert_eq!(repo.read("theirs.txt"), "abc123\n");
+    repo.assert_local_object(&theirs, 7);
+}
+
+/// `--to` outside a repository says so.
+#[test]
+fn checkout_to_outside_git_repository() {
+    let t = Test::new();
+    let outside = t.repo("outside");
+    std::fs::create_dir(outside.path()).unwrap();
+    let run = outside
+        .lfs_command()
+        .args(["checkout", "--to", "x.txt", "--ours", "a.dat"])
+        .run();
+    assert_ne!(run.code(), Some(0), "{run}");
+    run.has("Not in a Git repository");
+}
+
+/// `--to` in a bare repository says it needs a work tree, on stdout and
+/// with exit code 0, as plain `checkout` does.
+#[test]
+fn checkout_to_in_bare_repository() {
+    let t = Test::new();
+    t.command(t.dir(), "git")
+        .args(["init", "--bare", "checkout-to-bare"])
+        .run()
+        .ok();
+    let run = t
+        .repo("checkout-to-bare")
+        .lfs(["checkout", "--to", "x.txt", "--ours", "a.dat"])
+        .ok();
+    assert_eq!(
+        run.output().trim(),
+        "This operation must be run in a work tree."
+    );
+}
+
+/// A path argument starting with `./` checks out only that file.
+#[test]
+fn checkout_dot_slash_path() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("checkout-dot-slash");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.write("b.dat", "b\n");
+    repo.commit_all("add");
+    std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+    std::fs::remove_file(repo.path().join("b.dat")).unwrap();
+
+    repo.lfs(["checkout", "./a.dat"]).ok();
+    assert_eq!(repo.read("a.dat"), "a\n");
+    assert!(!repo.path().join("b.dat").exists());
+}
