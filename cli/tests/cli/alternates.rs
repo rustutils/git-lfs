@@ -168,3 +168,36 @@ fn alternates_push() {
         t.assert_server_objects(&other, &[&oid], &[]);
     }
 }
+
+/// A quoted alternate with octal escapes, as Git quotes a path that isn't
+/// ASCII, is unquoted, as in upstream.
+#[test]
+fn alternates_quoted_with_octal_escapes() {
+    let t = Test::new();
+    let (repo, alternates) = with_alternates(&t, "alternates-octal-caf\u{e9}", false);
+    let quoted: String = display(&alternates[0])
+        .bytes()
+        .map(|b| {
+            if b.is_ascii() {
+                char::from(b).to_string()
+            } else {
+                format!("\\{b:03o}")
+            }
+        })
+        .collect();
+    assert!(quoted.contains("\\303\\251"), "{quoted}");
+    write_alternates(&repo, &[format!("\"{quoted}\"")]);
+
+    assert_eq!(fetch(&repo, &[]).count(BATCH), 0);
+}
+
+/// A quoted alternate that can't be unquoted is skipped, as in upstream, so the
+/// object is downloaded.
+#[test]
+fn alternates_quoted_badly() {
+    let t = Test::new();
+    let (repo, alternates) = with_alternates(&t, "alternates-bad-quote", false);
+    write_alternates(&repo, &[format!("\"{}\\q\"", display(&alternates[0]))]);
+
+    assert_eq!(fetch(&repo, &[]).count(BATCH), 1);
+}

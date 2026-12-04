@@ -31,6 +31,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   with an unknown ref, and `git lfs fetch --recent` fetches its objects.
   `git lfs migrate import` and `export` move it to the rewritten commit,
   where they used to leave it and make a branch with the bytes replaced.
+- An alternate in `objects/info/alternates` whose path isn't ASCII, which
+  Git writes quoted with octal escapes, is used, as upstream does. A
+  quoted line that can't be unquoted is skipped.
 
 ### Security
 

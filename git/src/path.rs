@@ -1,5 +1,6 @@
 //! Find the directories of a repository.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::{Error, run_git};
@@ -129,52 +130,85 @@ pub fn lfs_alternate_dirs(repo: &crate::Repo) -> Result<Vec<PathBuf>, Error> {
             if trimmed.is_empty() || trimmed.starts_with('#') {
                 continue;
             }
-            let raw = unquote_alternate(trimmed);
-            push(Path::new(raw.as_ref()));
+            if let Some(raw) = unquote_alternate(trimmed) {
+                push(&path_from_bytes(&raw));
+            }
         }
     }
 
     Ok(dirs)
 }
 
-/// Unquote a C-style quoted line of `objects/info/alternates`.
+/// Unquote a line of `objects/info/alternates`, as upstream does with Go's
+/// `strconv.Unquote`.
 ///
-/// Expands the escapes `\\`, `\"`, `\n`, `\t`, and `\r`, and keeps any
-/// other escape as is. Returns a line without a leading quote unchanged.
-fn unquote_alternate(line: &str) -> std::borrow::Cow<'_, str> {
+/// A line that starts with a quote is unquoted up to its last quote, with
+/// Go's escapes: `\a`, `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\"`,
+/// three octal digits or `\x` and two hex digits for a byte, and `\u` or
+/// `\U` for a character. Git writes octal escapes for bytes that aren't
+/// ASCII. `None` if it can't be unquoted, and upstream skips the line. A
+/// line without a leading quote is returned as it is.
+fn unquote_alternate(line: &str) -> Option<Cow<'_, [u8]>> {
     if !line.starts_with('"') {
-        return std::borrow::Cow::Borrowed(line);
+        return Some(Cow::Borrowed(line.as_bytes()));
     }
-    let Some(end) = line.rfind('"') else {
-        return std::borrow::Cow::Borrowed(line);
+    let end = line.rfind('"').filter(|&end| end > 0)?;
+    let mut inner = line[1..end].bytes();
+    let mut out = Vec::with_capacity(end);
+    let digits = |inner: &mut std::str::Bytes<'_>, n: usize, radix: u32| -> Option<u32> {
+        (0..n).try_fold(0u32, |acc, _| {
+            let d = char::from(inner.next()?).to_digit(radix)?;
+            Some(acc * radix + d)
+        })
     };
-    if end == 0 {
-        return std::borrow::Cow::Borrowed(line);
-    }
-    let inner = &line[1..end];
-    let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('\\') => out.push('\\'),
-            Some('"') => out.push('"'),
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('r') => out.push('\r'),
-            // Git also supports octal escapes, which alternate paths
-            // rarely need.
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
+    while let Some(b) = inner.next() {
+        match b {
+            b'"' | b'\n' => return None,
+            b'\\' => {}
+            _ => {
+                out.push(b);
+                continue;
             }
-            None => out.push('\\'),
+        }
+        match inner.next()? {
+            b'a' => out.push(0x07),
+            b'b' => out.push(0x08),
+            b'f' => out.push(0x0c),
+            b'n' => out.push(b'\n'),
+            b'r' => out.push(b'\r'),
+            b't' => out.push(b'\t'),
+            b'v' => out.push(0x0b),
+            b'\\' => out.push(b'\\'),
+            b'"' => out.push(b'"'),
+            b'x' => out.push(u8::try_from(digits(&mut inner, 2, 16)?).ok()?),
+            d @ b'0'..=b'7' => {
+                let rest = digits(&mut inner, 2, 8)?;
+                let value = u32::from(d - b'0') * 64 + rest;
+                out.push(u8::try_from(value).ok()?);
+            }
+            u @ (b'u' | b'U') => {
+                let n = if u == b'u' { 4 } else { 8 };
+                let c = char::from_u32(digits(&mut inner, n, 16)?)?;
+                out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            _ => return None,
         }
     }
-    std::borrow::Cow::Owned(out)
+    Some(Cow::Owned(out))
+}
+
+/// `bytes` as a path. Elsewhere than Unix, bytes that aren't UTF-8 are
+/// replaced.
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+    }
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
 }
 
 #[cfg(test)]
@@ -276,11 +310,34 @@ mod tests {
 
     #[test]
     fn unquote_alternate_handles_escapes() {
-        assert_eq!(unquote_alternate("/plain/path"), "/plain/path");
-        assert_eq!(unquote_alternate(r#""/quoted/path""#), "/quoted/path");
-        assert_eq!(unquote_alternate(r#""a\\b""#), "a\\b");
-        assert_eq!(unquote_alternate(r#""a\"b""#), "a\"b");
-        assert_eq!(unquote_alternate(r#""line1\nline2""#), "line1\nline2");
+        let unquote = |line| unquote_alternate(line).map(Cow::into_owned);
+        assert_eq!(unquote("/plain/path").unwrap(), b"/plain/path");
+        assert_eq!(unquote(r#""/quoted/path""#).unwrap(), b"/quoted/path");
+        assert_eq!(unquote(r#""a\\b""#).unwrap(), b"a\\b");
+        assert_eq!(unquote(r#""a\"b""#).unwrap(), b"a\"b");
+        assert_eq!(unquote(r#""l1\nl2\tx\r""#).unwrap(), b"l1\nl2\tx\r");
+        assert_eq!(unquote(r#""caf\303\251""#).unwrap(), "café".as_bytes());
+        assert_eq!(unquote(r#""\xffb""#).unwrap(), b"\xffb");
+        assert_eq!(unquote(r#""é\U0001F600""#).unwrap(), "é😀".as_bytes());
+        // Anything after the last quote is ignored, as in upstream.
+        assert_eq!(unquote(r#""a" b"#).unwrap(), b"a");
+    }
+
+    #[test]
+    fn unquote_alternate_refuses_what_go_refuses() {
+        for line in [
+            r#""a\q""#,
+            r#""a\'""#,
+            r#""\400""#,
+            r#""\12""#,
+            r#""\xg0""#,
+            r#""\ud800""#,
+            r#""a"b""#,
+            r#"""#,
+            r#""a\""#,
+        ] {
+            assert_eq!(unquote_alternate(line), None, "{line}");
+        }
     }
 
     #[test]
