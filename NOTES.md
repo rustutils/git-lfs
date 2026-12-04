@@ -89,6 +89,10 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **`git lfs migrate` leaves out the commits the remotes' tags point at,
+  as the remote lists them.** Upstream leaves out the local tags of the
+  same names. If a tag was moved locally after it was pushed, upstream
+  skips the unpushed commits it now reaches and leaves them unconverted.
 - **The post-commit hook makes the lockable files of a first commit
   read-only.** Upstream's hook compares the commit with its parent, and
   a commit without one leaves them writable.
