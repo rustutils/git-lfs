@@ -8,7 +8,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// An open progress log.
 #[derive(Debug)]
@@ -86,7 +86,9 @@ pub(crate) fn log_file(event: &str, name: &str, size: u64) {
     if name.is_empty() {
         return;
     }
-    if let Some(log) = ProgressLog::from_env() {
+    // Opened once, for filter-process, which handles many files.
+    static LOG: OnceLock<Option<ProgressLog>> = OnceLock::new();
+    if let Some(log) = LOG.get_or_init(ProgressLog::from_env) {
         log.line(event, 1, 1, size, Some(size), name);
     }
 }
