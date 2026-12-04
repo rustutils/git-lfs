@@ -4541,6 +4541,7 @@ fn serve_lfs_over_tls_with(
     let key = rustls_pemfile::private_key(&mut TLS_KEY.as_bytes())
         .unwrap()
         .unwrap();
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let algorithms = provider.signature_verification_algorithms;
     let builder = rustls::ServerConfig::builder_with_provider(provider)

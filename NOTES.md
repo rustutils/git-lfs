@@ -170,5 +170,9 @@ come from reading the code.
   writes one when it fails.
 - **Retries.** No jitter in the backoff, and every HTTP error except decode
   errors is retried.
+- **Post-quantum key exchange.** rustls deprecates its ring provider since
+  0.23.48, because ring has no post-quantum key exchange. The client and the
+  test server use it, and so does reqwest. Moving to aws-lc-rs adds a C
+  library to the build of every release target.
 - **Cancellation.** There's no way to cancel a batch in flight other than
   dropping it.

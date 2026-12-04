@@ -8,6 +8,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- Updated dependencies with security advisories: rustls, rustls-webpki,
+  webpki-roots, h2, url and cookie. Among them, a server certificate issued
+  by a distrusted intermediate could be accepted.
+
 ## [0.15.0] - 2026-12-04
 
 Large repositories are faster. A clone downloads its LFS objects in batches

@@ -233,6 +233,9 @@ fn pinned_cert_config(
         return Err(format!("No certificate in http.sslCAInfo file {path:?}"));
     }
 
+    // rustls deprecates its ring provider, which lacks post-quantum key
+    // exchange. reqwest uses ring too, so they move together: see NOTES.md.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots.add_parsable_certificates(pinned.iter().cloned());
@@ -541,6 +544,7 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
         std::fs::write(&ca, ca_info).unwrap();
         let client_config = pinned_cert_config(&ca, None).unwrap();
 
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let key = rustls_pemfile::private_key(&mut server_key.as_bytes())
             .unwrap()
