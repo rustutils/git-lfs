@@ -183,12 +183,23 @@ test-windows:
     - Invoke-WebRequest -Uri https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
     - .\rustup-init.exe -y -q --default-toolchain none --no-modify-path
     - $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+    # The toolchain rust-toolchain.toml names.
+    - rustup toolchain install
+    - rustup show
     # Git for Windows puts its sh on PATH for the commands it starts, which
     # run GIT_SSH_COMMAND through it, so the tests get it too. Its bin has
     # only sh, bash and git. usr\bin would shadow the MSVC linker with a
-    # Unix link.exe.
-    - $env:Path += ";" + (Join-Path (Split-Path (Split-Path (Get-Command git).Source)) "bin")
-    - rustup show
+    # Unix link.exe. git may be a shim elsewhere, so look above it and in
+    # the usual place.
+    - |
+      $git = (Get-Command git).Source
+      $dirs = @()
+      for ($d = Split-Path $git; $d; $d = Split-Path $d) { $dirs += $d }
+      $dirs += Join-Path $env:ProgramFiles "Git"
+      $gitdir = $dirs | Where-Object { Test-Path (Join-Path $_ "bin\sh.exe") } | Select-Object -First 1
+      if (-not $gitdir) { throw "no bin\sh.exe above $git or in Program Files" }
+      Write-Output "git is $git, sh is in $gitdir\bin"
+      $env:Path += ";$gitdir\bin"
     - git --version
     - sh -c 'echo sh works'
   script:
