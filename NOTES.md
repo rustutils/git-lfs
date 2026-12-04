@@ -89,6 +89,11 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **Git 2.34 or later is required**, and only `git lfs install` checks.
+  Upstream requires Git 2.0, checks in ten commands, and has separate code
+  paths for behavior that changed in Git versions up to 2.42. We use the
+  newer behavior only, and CI tests against Git 2.34.
+
 - **`git lfs migrate` leaves out the commits the remotes' tags point at,
   as the remote lists them.** Upstream leaves out the local tags of the
   same names. If a tag was moved locally after it was pushed, upstream

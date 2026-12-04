@@ -103,6 +103,30 @@ test:
     - su-exec tester env HOME=/home/tester cargo test --workspace
     - su-exec tester sccache --show-stats || true
 
+# The oldest Git we support, 2.34, which is Ubuntu 22.04's. Its git package
+# has git-http-backend for the test server. Ubuntu 22.04 has no sccache.
+test-git-minimum:
+  stage: test
+  image: ubuntu:22.04
+  variables:
+    RUSTC_WRAPPER: ""
+  cache:
+    - *cache-registry
+  before_script:
+    - apt-get update -qq
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
+      git curl ca-certificates build-essential >/dev/null
+    - git --version
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain none --no-modify-path
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - rustup show
+  script:
+    # As in the test job: some tests need a user that can't write
+    # everywhere, unlike root.
+    - useradd -m tester
+    - chown -R tester "$CI_PROJECT_DIR"
+    - runuser -u tester -- env HOME=/home/tester PATH="$PATH" cargo test --workspace --locked
+
 # Builds with the rust-version declared in Cargo.toml, so it stays accurate.
 msrv:
   extends: .rust

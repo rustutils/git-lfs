@@ -408,16 +408,7 @@ fn clean_paths(config: &Config, key: &str) -> Vec<String> {
 }
 
 fn git_version() -> String {
-    Command::new("git")
-        .arg("--version")
-        .output()
-        .ok()
-        .and_then(|o| {
-            o.status
-                .success()
-                .then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        })
-        .unwrap_or_else(|| "git version unknown".to_owned())
+    crate::git_version::output().unwrap_or_else(|| "git version unknown".to_owned())
 }
 
 fn working_dir(cwd: &Path) -> Option<std::path::PathBuf> {

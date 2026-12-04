@@ -427,3 +427,70 @@ fn install_with_a_hook_that_is_not_utf8() {
     repo.lfs(["install", "--force"]).ok();
     assert_eq!(repo.read(".git/hooks/pre-push"), hook("pre-push"));
 }
+
+/// A `PATH` whose `git` reports `version` and runs the real Git for
+/// everything else.
+fn path_with_git_version(t: &Test, version: &str) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real_git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .expect("git on PATH");
+    let shim_dir = t.dir().join("git-version-shim");
+    std::fs::create_dir_all(&shim_dir).unwrap();
+    let shim = shim_dir.join("git");
+    std::fs::write(
+        &shim,
+        format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = version ] || [ \"$1\" = --version ]; then\n\
+             echo 'git version {version}'\n\
+             exit 0\n\
+             fi\n\
+             exec '{}' \"$@\"\n",
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let git_lfs = crate::harness::git_lfs();
+    std::env::join_paths(
+        [shim_dir.as_path(), git_lfs.parent().unwrap()]
+            .into_iter()
+            .map(std::path::Path::to_owned)
+            .chain(std::env::split_paths(&path)),
+    )
+    .unwrap()
+}
+
+// Not in upstream's suite, which requires Git 2.0 and has no test for it.
+#[test]
+fn install_refuses_git_older_than_the_minimum() {
+    let t = Test::new();
+    let repo = t.init("install-old-git");
+    let run = repo
+        .lfs_command()
+        .args(["install", "--local"])
+        .env("PATH", path_with_git_version(&t, "2.33.9"))
+        .run()
+        .fails();
+    assert_eq!(run.code(), Some(2));
+    assert_eq!(
+        run.stderr(),
+        "Git version 2.34.0 or higher is required for Git LFS; \
+         your version: git version 2.33.9\n"
+    );
+    assert!(!repo.path().join(".git/hooks/pre-push").exists());
+}
+
+#[test]
+fn install_accepts_the_minimum_git_version() {
+    let t = Test::new();
+    let repo = t.init("install-minimum-git");
+    repo.lfs_command()
+        .args(["install", "--local"])
+        .env("PATH", path_with_git_version(&t, "2.34.0 (Apple Git-154)"))
+        .run()
+        .ok()
+        .has("Git LFS initialized.");
+}

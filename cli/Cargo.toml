@@ -66,7 +66,7 @@ name = "git-lfs-rs"
 maintainer = "Patrick Elsen <pelsen@xfbs.net>"
 section = "vcs"
 priority = "optional"
-depends = "git"
+depends = "git (>= 1:2.34)"
 conflicts = "git-lfs"
 provides = "git-lfs"
 extended-description = """
@@ -90,7 +90,7 @@ auto-req = "no"
 name = "git-lfs-rs"
 license = "MIT"
 summary = "Git extension for versioning large files (Rust reimplementation)"
-requires = { git = "*" }
+requires = { git = ">= 2.34" }
 assets = [
     { source = "target/release/git-lfs",  dest = "/usr/bin/git-lfs",                mode = "755" },
     { source = "target/man/git-lfs*.1",   dest = "/usr/share/man/man1/",            mode = "644", doc = true },

@@ -21,6 +21,7 @@ mod fetch;
 mod fetcher;
 mod filter_cmd;
 mod fsck;
+mod git_version;
 mod hooks;
 mod http_client;
 mod humanize;
@@ -397,6 +398,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             skip_smudge,
             manual,
         }) => {
+            if let Err(msg) = git_version::require() {
+                eprintln!("{msg}");
+                return Ok(2);
+            }
             let scope = match resolve_install_scope(local, system, worktree, file) {
                 Ok(s) => s,
                 Err(msg) => {

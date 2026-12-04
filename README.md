@@ -53,7 +53,8 @@ Planned:
 > LFS at hand for anything important.
 
 Packages are published at [pkg.rustutils.com][pkg] and in a Homebrew tap. The
-package is called `git-lfs-rs`, and installs the `git-lfs` command.
+package is called `git-lfs-rs`, and installs the `git-lfs` command. It needs
+Git 2.34 or later.
 
 **Homebrew** (Linux and macOS):
 

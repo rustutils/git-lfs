@@ -80,7 +80,7 @@ pub fn boomtown(repo: &git_lfs_git::Repo, argv: &[String]) -> Result<u8, LogsErr
     let filename = format!("{}.log", panic_timestamp());
     let path = dir.join(&filename);
 
-    let git_version = git_version().unwrap_or_else(|| "git: <unknown>".to_owned());
+    let git_version = crate::git_version::output().unwrap_or_else(|| "git: <unknown>".to_owned());
     // Upstream logs the program's base name, and tests grep for
     // `$ git-lfs ...`.
     let prog = std::env::args_os()
@@ -180,18 +180,6 @@ fn epoch_to_ymdhms(secs: i64) -> (i32, u32, u32, u32, u32, u32) {
 
 fn is_leap(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-/// The output of `git --version`, or `None` if it fails.
-fn git_version() -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 
 `git-lfs` ships three ways: as native packages for the major Linux
 distributions, as a Homebrew tap (Linux + macOS), and as a Rust crate
-on crates.io. Pick the one that matches your platform.
+on crates.io. Pick the one that matches your platform. All of them need Git
+2.34 or later, the version in Ubuntu 22.04.
 
 ## Homebrew (Linux and macOS)
 
