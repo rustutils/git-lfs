@@ -26,7 +26,6 @@ md-5       = { workspace = true }
 reflink-copy = "0.1.33"
 reqwest    = { workspace = true }
 rustls         = { workspace = true }
-rustls-pemfile = "2"
 rustls-pki-types = "1"
 serde      = { workspace = true }
 serde_json = { workspace = true }

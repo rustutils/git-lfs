@@ -4531,16 +4531,16 @@ fn serve_lfs_over_tls_with(
     storage_host: &str,
     require_client_cert: bool,
 ) -> u16 {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use std::io::{BufRead, BufReader, Read};
     use std::net::TcpListener;
     use std::sync::Arc;
 
-    let cert = rustls_pemfile::certs(&mut TLS_CERT.as_bytes())
+    let cert = CertificateDer::pem_slice_iter(TLS_CERT.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    let key = rustls_pemfile::private_key(&mut TLS_KEY.as_bytes())
-        .unwrap()
-        .unwrap();
+    let key = PrivateKeyDer::from_pem_slice(TLS_KEY.as_bytes()).unwrap();
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let algorithms = provider.signature_verification_algorithms;

@@ -24,6 +24,7 @@ use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 
 use crate::client_key::{self, EncryptedKey, Key};
@@ -318,7 +319,7 @@ fn load_client_identity(
 
 /// The certificates in a PEM file's contents.
 fn parse_certs(pem: &[u8]) -> Vec<CertificateDer<'static>> {
-    rustls_pemfile::certs(&mut std::io::Cursor::new(pem))
+    CertificateDer::pem_slice_iter(pem)
         .filter_map(Result::ok)
         .collect()
 }
@@ -530,7 +531,7 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
     }
 
     fn pem_certs(pem: &str) -> Vec<CertificateDer<'static>> {
-        rustls_pemfile::certs(&mut pem.as_bytes())
+        CertificateDer::pem_slice_iter(pem.as_bytes())
             .map(Result::unwrap)
             .collect()
     }
@@ -546,9 +547,7 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
 
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let key = rustls_pemfile::private_key(&mut server_key.as_bytes())
-            .unwrap()
-            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(server_key.as_bytes()).unwrap();
         let signing_key = provider.key_provider.load_private_key(key).unwrap();
         let certified = CertifiedKey::new(pem_certs(chain), signing_key);
         let server_config = rustls::ServerConfig::builder_with_provider(provider)
@@ -577,9 +576,7 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
 
     #[test]
     fn identity_pem_is_read_back_by_reqwest() {
-        let key = rustls_pemfile::private_key(&mut CERT_KEY.as_bytes())
-            .unwrap()
-            .unwrap();
+        let key = PrivateKeyDer::from_pem_slice(CERT_KEY.as_bytes()).unwrap();
         let pem = identity_pem(&(vec![pem_cert()], key));
         let text = String::from_utf8(pem.clone()).unwrap();
         assert!(text.starts_with("-----BEGIN CERTIFICATE-----\n"), "{text}");

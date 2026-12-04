@@ -23,6 +23,7 @@ use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit};
 use base64::Engine as _;
 use md5::{Digest, Md5};
+use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
 
 /// Why a key file couldn't be loaded.
@@ -57,10 +58,9 @@ pub fn parse(pem: &[u8]) -> Result<Key, KeyError> {
     if let Some(encrypted) = parse_encrypted(pem)? {
         return Ok(Key::Encrypted(encrypted));
     }
-    match rustls_pemfile::private_key(&mut &pem[..]) {
-        Ok(Some(key)) => Ok(Key::Plain(key)),
-        _ => Err(KeyError::NoKey),
-    }
+    PrivateKeyDer::from_pem_slice(pem)
+        .map(Key::Plain)
+        .map_err(|_| KeyError::NoKey)
 }
 
 impl EncryptedKey {
