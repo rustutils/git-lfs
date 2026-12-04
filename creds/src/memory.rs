@@ -32,7 +32,7 @@ impl Helper for CachingHelper {
                 "creds: git credential cache ({:?}, {:?}, {:?})",
                 query.protocol,
                 query.host,
-                query.path
+                query.path_lossy()
             );
         }
         Ok(hit)
@@ -72,7 +72,7 @@ mod tests {
         Query {
             protocol: "https".into(),
             host: "git.example.com".into(),
-            path: String::new(),
+            path: Vec::new(),
         }
     }
 
@@ -111,7 +111,7 @@ mod tests {
         let other = Query {
             protocol: "https".into(),
             host: "other.example.com".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         assert!(h.fill(&other).unwrap().is_none());
     }

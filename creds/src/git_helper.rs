@@ -140,7 +140,7 @@ fn trace_call(subcommand: &str, query: &Query) {
         "creds: git credential {subcommand} ({:?}, {:?}, {:?})",
         query.protocol,
         query.host,
-        query.path
+        query.path_lossy()
     );
 }
 
@@ -213,14 +213,17 @@ fn write_input(
 fn write_field(
     sink: &mut impl Write,
     key: &str,
-    value: &str,
+    value: impl AsRef<[u8]>,
     protect_protocol: bool,
 ) -> Result<(), HelperError> {
+    let value = value.as_ref();
     if value.is_empty() {
         return Ok(());
     }
     validate_value(key, value, protect_protocol)?;
-    writeln!(sink, "{key}={value}")?;
+    write!(sink, "{key}=")?;
+    sink.write_all(value)?;
+    writeln!(sink)?;
     Ok(())
 }
 
@@ -229,18 +232,24 @@ fn write_field(
 /// Newlines and null bytes are always refused. Carriage returns are
 /// refused when `protect_protocol` is set. The error messages use
 /// upstream's wording, which `t-credentials-protect` checks for.
-fn validate_value(key: &str, value: &str, protect_protocol: bool) -> Result<(), HelperError> {
-    if value.contains('\n') {
+fn validate_value(
+    key: &str,
+    value: impl AsRef<[u8]>,
+    protect_protocol: bool,
+) -> Result<(), HelperError> {
+    let bytes = value.as_ref();
+    let value = String::from_utf8_lossy(bytes);
+    if bytes.contains(&b'\n') {
         return Err(HelperError::Failed(format!(
             "credential value for {key} contains newline: {value:?}"
         )));
     }
-    if value.contains('\0') {
+    if bytes.contains(&0) {
         return Err(HelperError::Failed(format!(
             "credential value for {key} contains null byte: {value:?}"
         )));
     }
-    if protect_protocol && value.contains('\r') {
+    if protect_protocol && bytes.contains(&b'\r') {
         return Err(HelperError::Failed(format!(
             "credential value for {key} contains carriage return: {value:?}\n\
              If this is intended, set `credential.protectProtocol=false`"
@@ -382,7 +391,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "h.example".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let mut buf = Vec::new();
         write_input(&mut buf, &q, None, None, true).unwrap();

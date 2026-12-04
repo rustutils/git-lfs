@@ -154,7 +154,7 @@ mod tests {
         Query {
             protocol: "https".into(),
             host: "h".into(),
-            path: String::new(),
+            path: Vec::new(),
         }
     }
 

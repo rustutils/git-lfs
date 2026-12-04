@@ -739,3 +739,58 @@ fn credentials_are_sent_up_front_with_basic_access() {
     assert_eq!(run.count("HTTP: 401"), 1, "{run}");
     assert_fills(&run, 1, 1);
 }
+
+/// Not in t-credentials: with `useHttpPath`, the helper gets a path whose
+/// percent escapes decode to bytes that aren't UTF-8 as those bytes, as
+/// Git and upstream send it.
+#[cfg(unix)]
+#[test]
+fn credentials_with_a_path_that_is_not_utf8() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let name = "creds-path-not-utf8";
+    t.remote(name);
+    let repo = t.clone(name, name);
+    let seen = repo.path().with_file_name(format!("{name}-seen"));
+    let helper = repo.path().with_file_name(format!("{name}-helper"));
+    std::fs::write(
+        &helper,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = get ] || exit 0\ncat >> '{}'\necho username=user\necho password=pass\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    repo.git(["config", "credential.helper", ""]).ok();
+    repo.git([
+        "config",
+        "--add",
+        "credential.helper",
+        &helper.display().to_string(),
+    ])
+    .ok();
+    repo.git(["config", "credential.useHttpPath", "true"]).ok();
+    // Upstream asks for the remote's credentials when the LFS server is
+    // on the same host.
+    let url = format!("{}/{name}%FF", t.server().url());
+    repo.git(["config", "remote.origin.url", &url]).ok();
+    let lfs_url = format!("{url}.git/info/lfs");
+    repo.git(["config", &format!("lfs.{lfs_url}.access"), "basic"])
+        .ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a");
+    repo.commit_all("add a.dat");
+
+    // Only the query matters, not whether the push succeeds.
+    repo.lfs(["push", "origin", "main"]);
+
+    let seen = std::fs::read(&seen).unwrap();
+    let want = [&b"path="[..], name.as_bytes(), b"\xff\n"].concat();
+    assert!(
+        seen.windows(want.len()).any(|w| w == want),
+        "{}",
+        String::from_utf8_lossy(&seen)
+    );
+}

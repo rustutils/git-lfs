@@ -366,7 +366,8 @@ fn decrypt_client_key(
     key: &EncryptedKey,
 ) -> Result<PrivateKeyDer<'static>, String> {
     let query = Query::new("cert", "", path.to_string_lossy().replace('\\', "/"));
-    let url = url::Url::parse(&format!("cert:///{}", query.path)).map_err(|e| e.to_string())?;
+    let url =
+        url::Url::parse(&format!("cert:///{}", query.path_lossy())).map_err(|e| e.to_string())?;
     let helpers = crate::fetcher::default_helper_chain(config, &url);
     let mut ctx = FillContext::default();
     ctx.username = Some(String::new());

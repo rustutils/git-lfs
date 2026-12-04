@@ -37,6 +37,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- With `credential.useHttpPath`, a credential helper gets a remote path
+  whose percent escapes decode to bytes that aren't UTF-8 as those bytes,
+  as Git sends it, so it finds the credentials Git stored. Before, the
+  bytes were replaced.
 - A pointer extension gets a file name that isn't UTF-8 as it is, in place
   of `%f`, like upstream. Before, the bytes that aren't UTF-8 were replaced.
   A checkout also delays such a file and downloads its object with the

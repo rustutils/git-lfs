@@ -19,9 +19,9 @@ pub struct Query {
     pub host: String,
     /// Path without the leading slash, or empty for none.
     ///
-    /// An empty path isn't sent to `git credential`, so helpers match on
-    /// host alone.
-    pub path: String,
+    /// Bytes, since a percent-decoded path needn't be UTF-8. An empty path
+    /// isn't sent to `git credential`, so helpers match on host alone.
+    pub path: Vec<u8>,
 }
 
 impl Query {
@@ -29,7 +29,7 @@ impl Query {
     pub fn new(
         protocol: impl Into<String>,
         host: impl Into<String>,
-        path: impl Into<String>,
+        path: impl Into<Vec<u8>>,
     ) -> Self {
         Self {
             protocol: protocol.into(),
@@ -51,10 +51,13 @@ impl Query {
         Self {
             protocol: url.scheme().to_owned(),
             host: host_with_port(url),
-            path: percent_decode_str(raw_path)
-                .decode_utf8_lossy()
-                .into_owned(),
+            path: percent_decode_str(raw_path).collect(),
         }
+    }
+
+    /// The path, with any bytes that aren't UTF-8 replaced, for messages.
+    pub fn path_lossy(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.path)
     }
 
     /// The same query with the path cleared.
@@ -85,7 +88,7 @@ mod tests {
             Query::from_url(&Url::parse("https://git.example.com/foo/bar.git/info/lfs").unwrap());
         assert_eq!(q.protocol, "https");
         assert_eq!(q.host, "git.example.com");
-        assert_eq!(q.path, "foo/bar.git/info/lfs");
+        assert_eq!(q.path, b"foo/bar.git/info/lfs");
     }
 
     #[test]
@@ -107,13 +110,20 @@ mod tests {
         // upstream's `url.URL.Path` behavior in Go.
         let q =
             Query::from_url(&Url::parse("https://h.example/test%0aprotect-linefeed.git").unwrap());
-        assert_eq!(q.path, "test\nprotect-linefeed.git");
+        assert_eq!(q.path, b"test\nprotect-linefeed.git");
     }
 
     #[test]
     fn from_url_preserves_invalid_percent_sequences() {
         // `%25` decodes to a literal `%`, which isn't decoded again.
         let q = Query::from_url(&Url::parse("https://h.example/100%25done").unwrap());
-        assert_eq!(q.path, "100%done");
+        assert_eq!(q.path, b"100%done");
+    }
+
+    #[test]
+    fn from_url_keeps_decoded_bytes_that_are_not_utf8() {
+        let q = Query::from_url(&Url::parse("https://h.example/caf%E9.git").unwrap());
+        assert_eq!(q.path, b"caf\xe9.git");
+        assert_eq!(q.path_lossy(), "caf\u{fffd}.git");
     }
 }

@@ -133,7 +133,12 @@ impl Helper for NetrcCredentialHelper {
         let Some(entry) = self.find_machine(host, ctx.username.as_deref()) else {
             return Ok(None);
         };
-        trace_netrc_fill(&query.protocol, &query.host, &entry.login, &query.path);
+        trace_netrc_fill(
+            &query.protocol,
+            &query.host,
+            &entry.login,
+            &query.path_lossy(),
+        );
         Ok(Some(Credentials::new(&entry.login, &entry.password)))
     }
 
@@ -146,7 +151,7 @@ impl Helper for NetrcCredentialHelper {
             // These came from another helper.
             return Ok(HelperOutcome::Continue);
         }
-        trace_netrc_simple("approve", &query.protocol, &query.host, &query.path);
+        trace_netrc_simple("approve", &query.protocol, &query.host, &query.path_lossy());
         self.skip.lock().unwrap().remove(host);
         Ok(HelperOutcome::Handled)
     }
@@ -159,7 +164,7 @@ impl Helper for NetrcCredentialHelper {
         if entry.login != creds.username || entry.password != creds.password {
             return Ok(HelperOutcome::Continue);
         }
-        trace_netrc_simple("reject", &query.protocol, &query.host, &query.path);
+        trace_netrc_simple("reject", &query.protocol, &query.host, &query.path_lossy());
         self.skip.lock().unwrap().insert(host.to_owned());
         Ok(HelperOutcome::Handled)
     }
@@ -294,7 +299,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "netrcuser");
@@ -308,7 +313,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost:12345".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "alice");
@@ -325,7 +330,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "netrcuser");
@@ -339,7 +344,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "anywhere".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "defuser");
@@ -353,7 +358,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         assert_eq!(creds.username, "a");
@@ -368,7 +373,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "example.com".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let fill = |username: Option<&str>| {
             let ctx = FillContext {
@@ -392,7 +397,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         assert!(helper.fill(&q).unwrap().is_none());
     }
@@ -403,7 +408,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         helper.reject(&q, &creds).unwrap();
@@ -417,7 +422,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let creds = helper.fill(&q).unwrap().unwrap();
         helper.reject(&q, &creds).unwrap();
@@ -432,7 +437,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "localhost".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         helper.skip.lock().unwrap().insert("localhost".into());
         let mismatched = Credentials::new("b", "2");

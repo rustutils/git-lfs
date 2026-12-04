@@ -122,7 +122,7 @@ fn format_url(query: &Query, username: Option<&str>) -> String {
     s.push_str(&query.host);
     if !query.path.is_empty() {
         s.push('/');
-        s.push_str(&query.path);
+        s.push_str(&query.path_lossy());
     }
     s
 }
@@ -159,7 +159,7 @@ mod tests {
         let q = Query {
             protocol: "http".into(),
             host: "h:42".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         assert_eq!(format_url(&q, None), "http://h:42");
     }
@@ -226,7 +226,7 @@ mod tests {
         let q = Query {
             protocol: "https".into(),
             host: "h.example".into(),
-            path: String::new(),
+            path: Vec::new(),
         };
         let tmp = tempfile::TempDir::new().unwrap();
         let token_only = script(

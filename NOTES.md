@@ -168,5 +168,3 @@ come from reading the code.
   errors is retried.
 - **Cancellation.** There's no way to cancel a batch in flight other than
   dropping it.
-- **Non-UTF-8 paths in credential queries.** `Query.path` is a `String`, so
-  invalid UTF-8 is replaced. Upstream passes the bytes through.
