@@ -34,6 +34,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - An alternate in `objects/info/alternates` whose path isn't ASCII, which
   Git writes quoted with octal escapes, is used, as upstream does. A
   quoted line that can't be unquoted is skipped.
+- `git lfs fsck` reports the missing object of a file that's staged but
+  not committed. It used to store the object again by cleaning the file,
+  when its timestamps looked racy, and then report everything as fine.
 
 ### Security
 

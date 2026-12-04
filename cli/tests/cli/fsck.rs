@@ -436,3 +436,22 @@ fn fsck_detects_invalid_ref() {
         .fails()
         .has("can't resolve ref");
 }
+
+/// A staged file that was never committed is checked too, from the index,
+/// as in upstream.
+#[test]
+fn fsck_checks_staged_files() {
+    let t = Test::new();
+    let repo = two_files(&t, "fsck-staged");
+    let staged = "staged data\n";
+    repo.write("c.dat", staged);
+    repo.git(["add", "c.dat"]).ok();
+    let c = oid(staged);
+    std::fs::remove_file(repo.local_object_path(&c)).unwrap();
+
+    let run = repo.lfs(["fsck"]);
+    assert_eq!(run.code(), Some(1), "{run}");
+    run.has(&format!(
+        "objects: openError: c.dat ({c}) could not be checked"
+    ));
+}

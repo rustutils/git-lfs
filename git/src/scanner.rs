@@ -437,7 +437,21 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut seen: std::collections::HashSet<(String, PathBuf)> = std::collections::HashSet::new();
     for cached_arg in [&[][..], &["--cached"][..]] {
-        let mut args = vec!["diff-index", "-z"];
+        // Without the LFS filter, as upstream runs it. Otherwise Git may
+        // clean a file whose timestamps look racy, which stores its object
+        // again, and `fsck` wouldn't see that it was missing.
+        let mut args = vec![
+            "-c",
+            "filter.lfs.clean=",
+            "-c",
+            "filter.lfs.smudge=",
+            "-c",
+            "filter.lfs.process=",
+            "-c",
+            "filter.lfs.required=false",
+            "diff-index",
+            "-z",
+        ];
         args.extend_from_slice(cached_arg);
         args.push(reference);
         let out = Command::new("git")

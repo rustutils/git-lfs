@@ -131,8 +131,7 @@ pub fn run(
             check(entry, &mut corrupt_oids)?;
         }
         // The index is scanned after HEAD's objects are checked, as in
-        // upstream: `git diff-index` can run the clean filter on files
-        // that look racily modified, which stores their objects again.
+        // upstream.
         if refspec.is_none() {
             let seen: std::collections::HashSet<_> =
                 pointers.iter().map(|e| (e.oid, e.path.clone())).collect();
