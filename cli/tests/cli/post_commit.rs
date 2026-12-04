@@ -96,9 +96,8 @@ fn post_commit_does_not_enter_submodules() {
     repo.assert_writeable("submodule/foo.dat");
 }
 
-/// Not in t-post-commit: like upstream, the hook only checks the files the
-/// commit changed. A lockable file made writable by hand, which the commit
-/// doesn't touch, stays writable.
+/// Like upstream, the hook only checks the files the commit changed. A lockable
+/// file made writable by hand, which the commit doesn't touch, stays writable.
 #[test]
 fn post_commit_only_checks_changed_files() {
     use std::os::unix::fs::PermissionsExt;

@@ -187,8 +187,8 @@ fn askpass_defaults_to_provided_credentials() {
     .has("main -> main");
 }
 
-/// Not in t-askpass: the lines about running the askpass program are
-/// trace output, so they need `GIT_TRACE`.
+/// The lines about running the askpass program are trace output, so they need
+/// `GIT_TRACE`.
 #[test]
 fn askpass_is_quiet_without_git_trace() {
     let t = Test::new();
@@ -212,8 +212,7 @@ fn askpass_is_quiet_without_git_trace() {
     t.assert_server_objects(name, &[&oid("quiet\n")], &[]);
 }
 
-/// Not in t-askpass: with a username in the remote's URL, only the
-/// password is asked for.
+/// With a username in the remote's URL, only the password is asked for.
 #[test]
 fn askpass_with_username_in_the_url() {
     let t = Test::new();

@@ -25,8 +25,7 @@ fn usage_no_command_specified() {
     }
 }
 
-/// Not in t-usage: a command line that can't be parsed exits 127, and
-/// says why on stderr.
+/// A command line that can't be parsed exits 127, and says why on stderr.
 #[test]
 fn usage_errors_exit_127() {
     let t = Test::new();
@@ -44,8 +43,8 @@ fn usage_errors_exit_127() {
     }
 }
 
-/// Not in t-usage: `untrack` and `migrate`, which upstream runs without
-/// arguments, exit 0, as there. `lock` is checked with its tests.
+/// `untrack` and `migrate`, which upstream runs without arguments, exit 0, as
+/// there. `lock` is checked with its tests.
 #[test]
 fn usage_commands_without_arguments_exit_0() {
     let t = Test::new();

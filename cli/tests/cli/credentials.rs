@@ -677,9 +677,8 @@ fn credential_helper_stderr_passes_through() {
         .has("CREDS received command: store (ignored)");
 }
 
-/// Not in t-credentials: without a remote on the command line, the
-/// credential query is for the default remote's URL, as Git's own is, not
-/// for the LFS endpoint.
+/// Without a remote on the command line, the credential query is for the
+/// default remote's URL, as Git's own is, not for the LFS endpoint.
 #[test]
 fn credentials_query_uses_the_default_remote_url() {
     let t = Test::new();
@@ -696,9 +695,9 @@ fn credentials_query_uses_the_default_remote_url() {
     repo.assert_local_object(&oid("a.dat\n"), 6);
 }
 
-/// Not in t-credentials: a username in the remote's URL is sent with the
-/// credential query, to get that user's password. One in `lfs.url` isn't,
-/// when the remote's URL is on the same host.
+/// A username in the remote's URL is sent with the credential query, to get
+/// that user's password. One in `lfs.url` isn't, when the remote's URL is on
+/// the same host.
 #[test]
 fn credentials_query_sends_the_username_from_the_url() {
     let t = Test::new();
@@ -723,9 +722,8 @@ fn credentials_query_sends_the_username_from_the_url() {
     repo.assert_local_object(&oid("a.dat\n"), 6);
 }
 
-/// Not in t-credentials: once the endpoint's access is known to be
-/// `basic`, credentials are sent with the first request, with no 401
-/// first.
+/// Once the endpoint's access is known to be `basic`, credentials are sent with
+/// the first request, with no 401 first.
 #[test]
 fn credentials_are_sent_up_front_with_basic_access() {
     let t = Test::new();
@@ -750,9 +748,8 @@ fn credentials_are_sent_up_front_with_basic_access() {
     assert_fills(&run, 1, 1);
 }
 
-/// Not in t-credentials: with `useHttpPath`, the helper gets a path whose
-/// percent escapes decode to bytes that aren't UTF-8 as those bytes, as
-/// Git and upstream send it.
+/// With `useHttpPath`, the helper gets a path whose percent escapes decode to
+/// bytes that aren't UTF-8 as those bytes, as Git and upstream send it.
 #[cfg(unix)]
 #[test]
 fn credentials_with_a_path_that_is_not_utf8() {

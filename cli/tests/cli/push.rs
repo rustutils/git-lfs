@@ -77,8 +77,8 @@ fn push_with_nothing() {
         .has("At least one ref must be supplied without --all");
 }
 
-/// Not in t-push: without refs or object IDs, the message goes to stdout
-/// and the push exits 1, like upstream.
+/// Without refs or object IDs, the message goes to stdout and the push exits 1,
+/// like upstream.
 #[test]
 fn push_with_nothing_exits_1() {
     let t = Test::new();
@@ -948,9 +948,9 @@ fn two_branches<'a>(t: &'a Test, name: &str) -> Repo<'a> {
     repo
 }
 
-/// Not in t-push: each ref is uploaded with its own name in the batch
-/// request, not the current branch's. This server only accepts `main`, so
-/// only `main`'s object gets there.
+/// Each ref is uploaded with its own name in the batch request, not the current
+/// branch's. This server only accepts `main`, so only `main`'s object gets
+/// there.
 #[test]
 fn push_several_refs_sends_each_refs_name() {
     let t = Test::new();
@@ -963,8 +963,7 @@ fn push_several_refs_sends_each_refs_name() {
     t.assert_server_objects(name, &[&oid("push a\n")], &[&oid("push b\n")]);
 }
 
-/// Not in t-push: like [`push_several_refs_sends_each_refs_name`], with
-/// `--all`.
+/// Like [`push_several_refs_sends_each_refs_name`], with `--all`.
 #[test]
 fn push_all_sends_each_refs_name() {
     let t = Test::new();
@@ -977,8 +976,8 @@ fn push_all_sends_each_refs_name() {
     t.assert_server_objects(name, &[&oid("push a\n")], &[&oid("push b\n")]);
 }
 
-/// Not in t-push: when a batch request fails after others succeeded, the
-/// summary counts the objects those uploaded.
+/// When a batch request fails after others succeeded, the summary counts the
+/// objects those uploaded.
 #[test]
 fn push_counts_objects_uploaded_before_a_failed_batch() {
     let t = Test::new();

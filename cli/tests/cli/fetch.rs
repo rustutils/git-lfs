@@ -457,8 +457,8 @@ fn fetch_with_missing_object() {
     clone.refute_local_object(&oid("b"));
 }
 
-/// Not in t-fetch: `--all` can't be combined with `--recent` or with path
-/// filters, and a bad argument exits 2.
+/// `--all` can't be combined with `--recent` or with path filters, and a bad
+/// argument exits 2.
 #[test]
 fn fetch_refuses_bad_arguments() {
     let t = Test::new();
@@ -497,8 +497,7 @@ fn announcements(run: &Run) -> Vec<String> {
         .collect()
 }
 
-/// Not in t-fetch: `fetch` names each ref on stderr with its full name,
-/// and `pull` doesn't.
+/// `fetch` names each ref on stderr with its full name, and `pull` doesn't.
 #[test]
 fn fetch_announces_references() {
     let t = Test::new();
@@ -534,8 +533,8 @@ fn fetch_announces_references() {
     );
 }
 
-/// Not in t-fetch: `--all` fetches every object, whatever
-/// `lfs.fetchinclude` and `lfs.fetchexclude` say, and says so.
+/// `--all` fetches every object, whatever `lfs.fetchinclude` and
+/// `lfs.fetchexclude` say, and says so.
 #[test]
 fn fetch_all_ignores_configured_paths() {
     let t = Test::new();
@@ -853,8 +852,8 @@ fn fetch_prune() {
     repo.refute_local_object(&oid(commit2));
 }
 
-/// Not in t-fetch: the prune after a fetch stops, and exits 2, when an
-/// object to prune is missing on the remote.
+/// The prune after a fetch stops, and exits 2, when an object to prune is
+/// missing on the remote.
 #[test]
 fn fetch_prune_missing_on_remote() {
     let t = Test::new();

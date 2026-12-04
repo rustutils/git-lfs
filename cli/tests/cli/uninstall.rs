@@ -228,8 +228,7 @@ fn uninstall_file() {
     );
 }
 
-/// Not in t-uninstall: hooks written from an older template are removed
-/// too.
+/// Hooks written from an older template are removed too.
 #[test]
 fn uninstall_hooks_from_an_older_template() {
     let t = Test::new();

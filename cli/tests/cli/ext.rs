@@ -37,8 +37,8 @@ fn ext() {
     }
 }
 
-/// Not in t-ext: an extension gets a file name that isn't UTF-8 as it is,
-/// in place of `%f`, as in upstream.
+/// An extension gets a file name that isn't UTF-8 as it is, in place of `%f`,
+/// as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn extension_gets_a_file_name_that_is_not_utf8() {

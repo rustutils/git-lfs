@@ -77,9 +77,9 @@ fn pre_push_with_bad_ref() {
     t.assert_server_objects(name, &[], &[&oid("hi\n")]);
 }
 
-/// Not in t-pre-push: each ref is uploaded with its own name in the batch
-/// request. This server only accepts `main`, so only `main`'s object gets
-/// there, although `other` is checked out.
+/// Each ref is uploaded with its own name in the batch request. This server
+/// only accepts `main`, so only `main`'s object gets there, although `other` is
+/// checked out.
 #[test]
 fn pre_push_with_several_refs() {
     let t = Test::new();
@@ -910,8 +910,8 @@ fn pre_push_with_local_path() {
     other.lfs(["fsck"]).ok();
 }
 
-/// Not in t-pre-push: Git gives the hook a branch name that isn't UTF-8
-/// as it is, and the push goes through, as in upstream.
+/// Git gives the hook a branch name that isn't UTF-8 as it is, and the push
+/// goes through, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn pre_push_with_a_branch_that_is_not_utf8() {

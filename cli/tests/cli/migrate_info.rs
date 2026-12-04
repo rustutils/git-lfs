@@ -219,8 +219,7 @@ fn migrate_info_invalid_ref() {
         .has("can't resolve ref");
 }
 
-/// Not in t-migrate-info: the error is upstream's, and exits 2 like
-/// upstream's `ExitWithError`.
+/// The error is upstream's, and exits 2 like upstream's `ExitWithError`.
 #[test]
 fn migrate_info_invalid_ref_exits_2() {
     let t = Test::new();

@@ -222,9 +222,9 @@ fn migrate_import_given_branch_exclude_remote_refs() {
     assert_attrs(&repo, "refs/heads/my-feature", &[MD, TXT]);
 }
 
-/// Not in t-migrate-import: without `--skip-fetch`, the remote refs are
-/// fetched first, so what the remote already has isn't rewritten even if
-/// the local copy of its ref is gone.
+/// Without `--skip-fetch`, the remote refs are fetched first, so what the
+/// remote already has isn't rewritten even if the local copy of its ref is
+/// gone.
 #[test]
 fn migrate_import_fetches_remote_refs_first() {
     let t = Test::new();
@@ -1179,8 +1179,7 @@ fn migrate_import_filename_special_characters() {
     assert_eq!(run.count("filter: lfs"), 3, "{run}");
 }
 
-/// Not in t-migrate-import: in a bare repository, what a remote-tracking
-/// ref has is rewritten too.
+/// In a bare repository, what a remote-tracking ref has is rewritten too.
 #[test]
 fn migrate_import_in_a_bare_repository() {
     let t = Test::new();
@@ -1590,9 +1589,9 @@ fn migrate_import_and_info_have_no_remote_option() {
     }
 }
 
-/// Not in t-migrate-import: a file larger than what migrate keeps in
-/// memory, which goes through a temporary file, comes out the same after
-/// `migrate import` and `migrate export`.
+/// A file larger than what migrate keeps in memory, which goes through a
+/// temporary file, comes out the same after `migrate import` and `migrate
+/// export`.
 #[test]
 fn migrate_round_trips_a_large_file() {
     const SIZE: usize = 3 << 20;
@@ -1614,8 +1613,8 @@ fn migrate_round_trips_a_large_file() {
     assert!(repo.blob("HEAD", "large.bin").unwrap() == data);
 }
 
-/// Not in t-migrate-import: a commit that only a tag on the remote
-/// reaches is left out, like upstream, as the remote already has it.
+/// A commit that only a tag on the remote reaches is left out, like upstream,
+/// as the remote already has it.
 #[test]
 fn migrate_import_leaves_out_what_a_remote_tag_has() {
     let t = Test::new();

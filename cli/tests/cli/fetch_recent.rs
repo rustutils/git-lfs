@@ -230,9 +230,8 @@ fn fetch_recent_window_for_each_recent_branch() {
     }
 }
 
-/// Not in t-fetch-recent: `--recent` says on stderr which refs and
-/// history it looks at. A recent ref at a commit that was already named
-/// isn't looked at again.
+/// `--recent` says on stderr which refs and history it looks at. A recent ref
+/// at a commit that was already named isn't looked at again.
 #[test]
 fn fetch_recent_announces_what_it_fetches() {
     let t = Test::new();
@@ -273,8 +272,8 @@ fn fetch_recent_announces_what_it_fetches() {
     );
 }
 
-/// Not in t-fetch-recent: without a remote on the command line, only the
-/// default remote's branches count as recent, not another remote's.
+/// Without a remote on the command line, only the default remote's branches
+/// count as recent, not another remote's.
 #[test]
 fn fetch_recent_looks_at_the_default_remote_only() {
     let t = Test::new();

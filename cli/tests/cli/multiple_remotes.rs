@@ -201,8 +201,8 @@ fn pushed_to_other<'a>(t: &'a Test, case: &str) -> Repo<'a> {
     repo
 }
 
-/// Not in t-multiple-remotes: without a remote on the command line, the
-/// one the current branch tracks is used.
+/// Without a remote on the command line, the one the current branch tracks is
+/// used.
 #[test]
 fn default_remote_is_the_one_the_branch_tracks() {
     let t = Test::new();
@@ -230,8 +230,7 @@ fn default_remote_is_the_one_the_branch_tracks() {
     assert_eq!(repo.read("a.bin"), A_BIN);
 }
 
-/// Not in t-multiple-remotes: `remote.lfsdefault` names the remote for a
-/// branch that tracks none.
+/// `remote.lfsdefault` names the remote for a branch that tracks none.
 #[test]
 fn default_remote_from_remote_lfsdefault() {
     let t = Test::new();

@@ -142,8 +142,8 @@ fn alternates_os_environment_multiple() {
     assert_environment_alternates(&repo, &dirs);
 }
 
-/// Not in t-alternates: an object that is only in an alternate is
-/// pushed, with its branch and by its ID. Upstream reports it missing.
+/// An object that is only in an alternate is pushed, with its branch and by its
+/// ID. Upstream reports it missing.
 #[test]
 fn alternates_push() {
     let t = Test::new();

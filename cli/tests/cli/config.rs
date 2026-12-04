@@ -466,8 +466,8 @@ fn config_ignoring_non_lfs_access_keys_in_lfsconfig() {
     assert_line(&run, "  other.example.access");
 }
 
-/// Not in t-config: a Git config that git can't read is reported, as
-/// upstream does, not read as empty.
+/// A Git config that git can't read is reported, as upstream does, not read as
+/// empty.
 #[test]
 fn config_reports_git_config_it_cannot_read() {
     let t = Test::new();
@@ -589,8 +589,8 @@ fn config_newline_in_lfsconfig_value_does_not_inject_another_key() {
     assert_not_injected(&repo);
 }
 
-/// Not in t-config: `lfs.storage` moves the LFS directory. A relative
-/// path is taken from the Git directory.
+/// `lfs.storage` moves the LFS directory. A relative path is taken from the Git
+/// directory.
 #[test]
 fn config_lfs_storage() {
     let t = Test::new();

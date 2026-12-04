@@ -20,7 +20,7 @@ fn logs() {
     assert_eq!(last.trim_end(), log.trim_end());
 }
 
-/// Not in t-logs: a log that doesn't exist is an error with exit code 2.
+/// A log that doesn't exist is an error with exit code 2.
 #[test]
 fn logs_show_missing_log() {
     let t = Test::new();

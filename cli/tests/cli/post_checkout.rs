@@ -203,9 +203,8 @@ fn post_checkout_warns_when_the_check_fails() {
     run.ok();
 }
 
-/// Not in t-post-checkout: a hook run with the wrong number of arguments
-/// says so on stdout and exits 1, like upstream. `post-commit` ignores its
-/// arguments.
+/// A hook run with the wrong number of arguments says so on stdout and exits 1,
+/// like upstream. `post-commit` ignores its arguments.
 #[test]
 fn hooks_not_run_by_git_exit_1() {
     let t = Test::new();
@@ -228,9 +227,9 @@ fn hooks_not_run_by_git_exit_1() {
     repo.lfs(["post-commit", "extra"]).ok();
 }
 
-/// Not in t-post-checkout: like upstream, a branch checkout only checks
-/// the files that differ between the two commits. A lockable file made
-/// writable by hand, which is the same on both, stays writable.
+/// Like upstream, a branch checkout only checks the files that differ between
+/// the two commits. A lockable file made writable by hand, which is the same on
+/// both, stays writable.
 #[test]
 fn post_checkout_only_checks_changed_files() {
     use std::os::unix::fs::PermissionsExt;

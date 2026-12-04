@@ -611,8 +611,8 @@ fn ls_files_not_affected_by_lfs_fetchexclude() {
     assert_output(&repo.lfs(["ls-files"]).ok(), "6bbd052ab0 * missing.dat");
 }
 
-/// Not in t-ls-files: an error exits 2 and prints the message alone, like
-/// upstream's `ExitWithError`.
+/// An error exits 2 and prints the message alone, like upstream's
+/// `ExitWithError`.
 #[test]
 fn ls_files_with_an_unknown_ref_exits_2() {
     let t = Test::new();
@@ -623,8 +623,8 @@ fn ls_files_with_an_unknown_ref_exits_2() {
     run.has("bogusref");
 }
 
-/// Not in t-ls-files: output written in one piece, such as the JSON, ends
-/// with SIGPIPE too when stdout is closed early.
+/// Output written in one piece, such as the JSON, ends with SIGPIPE too when
+/// stdout is closed early.
 #[test]
 fn ls_files_json_with_a_closed_stdout() {
     let t = Test::new();

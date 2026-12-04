@@ -183,9 +183,8 @@ fn migrate_import_no_rewrite_strict_gitattributes() {
     repo.assert_local_object(&oid("bar"), 3);
 }
 
-/// Not in t-migrate-import-no-rewrite: the new commit has only the
-/// converted files. Other staged changes stay staged. Upstream leaves
-/// them out of the commit too, but then discards them.
+/// The new commit has only the converted files. Other staged changes stay
+/// staged. Upstream leaves them out of the commit too, but then discards them.
 #[test]
 fn migrate_import_no_rewrite_leaves_other_staged_changes() {
     let t = Test::new();

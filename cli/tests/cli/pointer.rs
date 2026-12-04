@@ -445,8 +445,7 @@ fn pointer_extension_with_multiple_files() {
     assert_eq!(log.matches("clean:").count(), 3, "{log}");
 }
 
-/// Not in t-pointer: in a SHA-256 repository the blob ID is the one Git
-/// gives there.
+/// In a SHA-256 repository the blob ID is the one Git gives there.
 #[test]
 fn pointer_in_a_sha256_repository() {
     let t = Test::new();
