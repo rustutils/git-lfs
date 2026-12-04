@@ -88,12 +88,41 @@ impl Credentials {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum HelperError {
-    /// Failed to start or talk to the helper program.
-    #[error("io error invoking credential helper: {0}")]
-    Io(#[from] std::io::Error),
-    /// The helper ran but failed, or the input couldn't be sent safely.
-    #[error("credential helper failed: {0}")]
-    Failed(String),
+    /// The helper's program failed.
+    #[error(transparent)]
+    Command(#[from] crate::CommandError),
+    /// A value can't be sent to the helper safely. Upstream's wording.
+    #[error("credential value for {key} contains {problem}: {value:?}")]
+    InvalidValue {
+        /// The key, such as `path`.
+        key: String,
+        /// The value, lossily decoded.
+        value: String,
+        /// What it contains.
+        problem: InvalidValue,
+    },
+    /// The askpass program is configured as an empty string.
+    #[error("the askpass program is empty")]
+    EmptyAskpass,
+    /// Any other failure, from a helper outside this crate.
+    #[error(transparent)]
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// What makes a credential value unsafe to send to a helper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidValue {
+    /// A newline, which would end the value early.
+    #[error("newline")]
+    Newline,
+    /// A null byte.
+    #[error("null byte")]
+    NullByte,
+    /// A carriage return, refused unless `credential.protectProtocol` is
+    /// off.
+    #[error("carriage return")]
+    CarriageReturn,
 }
 
 /// Extra input for a [`Helper::fill_with_context`] call.

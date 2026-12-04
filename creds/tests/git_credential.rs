@@ -13,7 +13,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use git_lfs_creds::{Credentials, GitCredentialHelper, Helper, HelperError, Query};
+use git_lfs_creds::{CommandFailure, Credentials, GitCredentialHelper, Helper, HelperError, Query};
 use tempfile::TempDir;
 
 /// Drop a script at `dir/git` that runs `body` and exits. Returns the
@@ -43,7 +43,8 @@ fn with_etxtbsy_retry<T>(mut op: impl FnMut() -> Result<T, HelperError>) -> Resu
     let mut delay_ms = 10;
     for _ in 0..6 {
         match op() {
-            Err(HelperError::Io(e)) if e.raw_os_error() == Some(26) => {
+            Err(HelperError::Command(e)) if matches!(e.failure(), CommandFailure::Spawn(e) if e.raw_os_error() == Some(26)) =>
+            {
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                 delay_ms *= 2;
             }

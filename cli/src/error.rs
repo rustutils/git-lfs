@@ -82,7 +82,8 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
             .or_else(|| of::<FileError>(e))
             .or_else(|| of::<git_lfs_store::FileError>(e))
             .or_else(|| of::<git_lfs_git::Error>(e))
-            .or_else(|| of::<git_lfs_git::FileError>(e));
+            .or_else(|| of::<git_lfs_git::FileError>(e))
+            .or_else(|| of::<git_lfs_creds::HelperError>(e));
         if found.is_some() {
             return found;
         }
@@ -232,6 +233,18 @@ impl Hint for git_lfs_git::FileError {
             _ => "read that file",
         };
         io_hint(self.io_error(), what)
+    }
+}
+
+impl Hint for git_lfs_creds::HelperError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::InvalidValue {
+                problem: git_lfs_creds::InvalidValue::CarriageReturn,
+                ..
+            } => Some("If this is intended, set `credential.protectProtocol=false`".into()),
+            _ => None,
+        }
     }
 }
 

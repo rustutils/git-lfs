@@ -77,7 +77,7 @@ impl Helper for HelperChain {
                 Ok(None) => continue,
                 Err(e) => {
                     self.failed.lock().unwrap().insert(i);
-                    log::trace!("credential fill error: {e}");
+                    log::trace!("credential fill error: {}", crate::error::one_line(&e));
                     last_err = Some(e);
                     continue;
                 }
@@ -195,7 +195,7 @@ mod tests {
         fn call(&self, name: &'static str) -> Result<HelperOutcome, HelperError> {
             self.calls.lock().unwrap().push(name);
             if self.fails.contains(&name) {
-                return Err(HelperError::Failed(format!("{name} failed")));
+                return Err(HelperError::Other(format!("{name} failed").into()));
             }
             Ok(HelperOutcome::Continue)
         }

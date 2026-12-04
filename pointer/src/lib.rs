@@ -317,11 +317,11 @@ fn parse_extension_key(key: &str) -> Option<(u8, &str)> {
 #[non_exhaustive]
 pub enum DecodeError {
     /// The input isn't a pointer. Treat it as ordinary content.
-    #[error("not a git-lfs pointer: {0}")]
-    NotAPointer(NotAPointerReason),
+    #[error("not a git-lfs pointer")]
+    NotAPointer(#[source] NotAPointerReason),
     /// The input looks like a pointer but is invalid. Report it as an error.
-    #[error("malformed git-lfs pointer: {0}")]
-    Malformed(MalformedReason),
+    #[error("malformed git-lfs pointer")]
+    Malformed(#[source] MalformedReason),
 }
 
 impl DecodeError {
@@ -375,10 +375,10 @@ pub enum MalformedReason {
     #[error("oid value {0:?} is not in the form <type>:<hash>")]
     MalformedOidValue(String),
     /// An OID's type isn't `sha256`, the only supported type.
-    #[error("unsupported oid type {0:?}; only sha256 is supported")]
+    #[error("unsupported oid type {0:?}, expected sha256")]
     UnsupportedOidType(String),
     /// An OID's hash is invalid.
-    #[error("invalid oid hash: {0}")]
+    #[error("invalid oid hash")]
     InvalidOidHash(#[source] OidParseError),
     /// The size isn't a non-negative integer.
     #[error("size value {0:?} is not a non-negative integer")]

@@ -47,6 +47,8 @@ use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
+use crate::{CommandError, CommandFailure};
+
 /// Whether objects go to the server or come from it.
 ///
 /// The operation of a batch request, and the argument of
@@ -116,23 +118,36 @@ impl SshAuth {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum SshAuthError {
-    /// The SSH program couldn't be run.
-    #[error("io error invoking ssh: {0}")]
-    Io(#[from] std::io::Error),
-    /// The SSH program string is empty, or the command exited non-zero.
-    ///
-    /// Holds the command's stderr, or its exit status if stderr was empty.
-    #[error("ssh git-lfs-authenticate failed: {0}")]
-    Failed(String),
-    /// The command's output wasn't a valid JSON response.
-    #[error("ssh git-lfs-authenticate returned malformed JSON: {0}")]
-    Json(String),
+    /// Running `git-lfs-authenticate` over SSH failed.
+    #[error("can't authenticate with {host} over SSH")]
+    Failed {
+        /// The user and host, such as `git@example.com`.
+        host: String,
+        #[source]
+        source: crate::CommandError,
+    },
+    /// `git-lfs-authenticate`'s output wasn't a valid JSON response.
+    #[error("can't read the response of git-lfs-authenticate on {host}")]
+    Json {
+        /// The user and host, such as `git@example.com`.
+        host: String,
+        #[source]
+        source: serde_json::Error,
+    },
     /// The server has no `git-lfs-authenticate` command.
     ///
     /// Callers should use the endpoint guessed from the SSH URL instead.
-    /// Holds the command's stderr.
-    #[error("git-lfs-authenticate isn't available on the server: {0}")]
-    Unavailable(String),
+    #[error("git-lfs-authenticate isn't available on {host}")]
+    Unavailable {
+        /// The user and host, such as `git@example.com`.
+        host: String,
+        #[source]
+        source: crate::CommandError,
+    },
+    /// Running `git-lfs-authenticate` is turned off, as by
+    /// `lfs.sshtransfer=always`. Upstream's wording.
+    #[error("git-lfs-authenticate has been disabled by request")]
+    Disabled,
 }
 
 /// Stderr messages, in lowercase, that mean the server has no
@@ -425,10 +440,11 @@ impl SshAuthClient {
         let resolved = loop {
             match self.spawn(user_and_host, port, path, operation) {
                 Ok(r) => break r,
-                Err(e @ SshAuthError::Unavailable(_)) => return Err(e),
+                Err(e @ SshAuthError::Unavailable { .. }) => return Err(e),
                 Err(e) if attempt >= tries => return Err(e),
                 Err(e) => trace(format_args!(
-                    "ssh: {user_and_host} failed, error: {e} (try: {attempt}/{tries})"
+                    "ssh: {user_and_host} failed, error: {} (try: {attempt}/{tries})",
+                    crate::error::one_line(&e)
                 )),
             }
             attempt += 1;
@@ -453,31 +469,57 @@ impl SshAuthClient {
         argv.extend(self.variant.host_args(port, user_and_host));
         // The remote command is one argument, for the remote shell.
         argv.push(remote_command(path, operation));
+        // As the user would type it, without the `sh -c` around a
+        // configured command line.
+        let shown = match &self.program {
+            SshProgram::Exe(program) => std::iter::once(program)
+                .chain(&argv)
+                .map(|a| shell_quote(a))
+                .collect::<Vec<_>>()
+                .join(" "),
+            SshProgram::Shell(command) => std::iter::once(command.clone())
+                .chain(argv.iter().map(|a| shell_quote(a).into_owned()))
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
         let (prog, argv) = self.program.command_line(argv);
 
         log::trace!("{}", exec_trace(&prog, &argv));
 
+        let host = || user_and_host.to_owned();
         let now = SystemTime::now();
         let out = Command::new(&prog)
             .args(&argv)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()?;
+            .output()
+            .map_err(|e| SshAuthError::Failed {
+                host: host(),
+                source: CommandError::of_line(shown.clone(), CommandFailure::Spawn(e)),
+            })?;
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-            if is_unavailable(out.status, &stderr) {
-                return Err(SshAuthError::Unavailable(stderr));
+            let unavailable = is_unavailable(out.status, &stderr);
+            let code = out.status.code();
+            let source = CommandError::of_line(shown, CommandFailure::Exited { code, stderr });
+            if unavailable {
+                return Err(SshAuthError::Unavailable {
+                    host: host(),
+                    source,
+                });
             }
-            return Err(SshAuthError::Failed(if stderr.is_empty() {
-                format!("ssh {prog:?} exited {}", out.status)
-            } else {
-                stderr
-            }));
+            return Err(SshAuthError::Failed {
+                host: host(),
+                source,
+            });
         }
 
         let wire: WireResponse =
-            serde_json::from_slice(&out.stdout).map_err(|e| SshAuthError::Json(e.to_string()))?;
+            serde_json::from_slice(&out.stdout).map_err(|source| SshAuthError::Json {
+                host: host(),
+                source,
+            })?;
 
         Ok(SshAuth {
             href: wire.href,
@@ -911,7 +953,10 @@ mod tests {
             .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
         match err {
-            SshAuthError::Failed(msg) => assert!(msg.contains("permission denied"), "got {msg}"),
+            SshAuthError::Failed { source, .. } => {
+                let failure = source.failure().to_string();
+                assert!(failure.contains("permission denied"), "got {failure}");
+            }
             other => panic!("unexpected: {other}"),
         }
     }
@@ -964,7 +1009,7 @@ mod tests {
         let err = client
             .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
-        assert!(matches!(err, SshAuthError::Failed(_)), "{err}");
+        assert!(matches!(err, SshAuthError::Failed { .. }), "{err}");
         assert_eq!(runs(&tmp), 3);
 
         let tmp = tempfile::TempDir::new().unwrap();
@@ -984,7 +1029,7 @@ mod tests {
         let err = client
             .resolve("git@host", None, "/repo", Operation::Download)
             .unwrap_err();
-        assert!(matches!(err, SshAuthError::Unavailable(_)), "{err}");
+        assert!(matches!(err, SshAuthError::Unavailable { .. }), "{err}");
         assert_eq!(runs(&tmp), 1);
     }
 
@@ -1108,7 +1153,7 @@ mod tests {
                 .resolve("git@host", None, "/repo", Operation::Upload)
                 .unwrap_err();
             assert_eq!(
-                matches!(err, SshAuthError::Unavailable(_)),
+                matches!(err, SshAuthError::Unavailable { .. }),
                 unavailable,
                 "{script}: {err}"
             );

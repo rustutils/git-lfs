@@ -86,9 +86,13 @@ pub enum ApiError {
         message: String,
     },
 
-    /// A credential helper failed to store or erase credentials.
-    #[error("{0}")]
-    CredentialHelper(String),
+    /// A credential helper failed to store credentials that worked.
+    #[error("can't save the credentials")]
+    SaveCredentials(#[source] git_lfs_creds::HelperError),
+
+    /// A credential helper failed to erase credentials that were refused.
+    #[error("can't erase the credentials")]
+    EraseCredentials(#[source] git_lfs_creds::HelperError),
 
     /// A task running a credential helper or `git-lfs-authenticate`
     /// panicked or was cancelled.
@@ -114,14 +118,15 @@ pub enum ApiError {
 
     /// No credential helper could supply credentials after a 401.
     ///
-    /// Displays as upstream does: `Git credentials for <url> not found.`, or
-    /// with `:` and the detail on the next line.
-    #[error("Git credentials for {url} not found{}", detail.as_deref().map(|d| format!(":\n{d}")).unwrap_or_else(|| ".".into()))]
+    /// Displays as upstream does: `Git credentials for <url> not found.`,
+    /// without the period when a helper failed.
+    #[error("Git credentials for {url} not found{}", if source.is_some() { "" } else { "." })]
     CredentialsNotFound {
         /// URL the credentials were requested for.
         url: String,
         /// Error from the helper, if one failed rather than finding nothing.
-        detail: Option<String>,
+        #[source]
+        source: Option<git_lfs_creds::HelperError>,
     },
 
     /// The server kept answering 401 after every allowed auth attempt.
@@ -136,10 +141,9 @@ pub enum ApiError {
     ControlCharacterInHref { href: String },
     /// SSH auth failed: `git-lfs-authenticate` failed or is disabled.
     ///
-    /// Returned by an [`SshResolver`](crate::SshResolver). Displays the
-    /// resolver's message as is.
-    #[error("{0}")]
-    SshAuth(String),
+    /// Returned by an [`SshResolver`](crate::SshResolver).
+    #[error(transparent)]
+    SshAuth(#[from] git_lfs_creds::SshAuthError),
     /// A redirect wasn't followed: from HTTPS to HTTP, or one too many.
     #[error("{0}")]
     Redirect(String),

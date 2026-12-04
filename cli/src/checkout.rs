@@ -45,6 +45,13 @@ pub enum CheckoutError {
     Usage(String),
     #[error("smudge: {0}")]
     Smudge(#[from] SmudgeError),
+    /// The blob to check out isn't a pointer.
+    #[error("Could not find decoder pointer for object {blob:?}")]
+    DecodePointer {
+        blob: String,
+        #[source]
+        source: git_lfs_pointer::DecodeError,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -338,14 +345,10 @@ fn run_to_conflict(
     };
 
     let blob = read_blob(repo.cwd(), &blob_oid)?;
-    let pointer = match Pointer::parse(&blob) {
-        Ok(p) => p,
-        Err(e) => {
-            return Err(CheckoutError::Other(format!(
-                "Could not find decoder pointer for object {blob_oid:?}: {e}"
-            )));
-        }
-    };
+    let pointer = Pointer::parse(&blob).map_err(|source| CheckoutError::DecodePointer {
+        blob: blob_oid.clone(),
+        source,
+    })?;
 
     let store = crate::open_store_with_alternates(repo)?;
     if !store.contains_with_size(pointer.oid, pointer.size) {

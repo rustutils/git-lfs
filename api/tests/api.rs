@@ -719,7 +719,7 @@ async fn batch_unauthorized_with_no_creds_returns_credentials_not_found() {
     // a bare 401 (which would render as "server returned status 401"
     // and lose the "no helper had anything" signal).
     assert!(
-        matches!(err, ApiError::CredentialsNotFound { detail: None, .. }),
+        matches!(err, ApiError::CredentialsNotFound { source: None, .. }),
         "expected CredentialsNotFound, got {err:?}"
     );
     // Helper had nothing to give → no approve, no reject.

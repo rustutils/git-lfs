@@ -115,7 +115,7 @@ pub enum TransferError {
     ///
     /// Displays with upstream's `batch response:` prefix.
     #[error("batch response: {0}")]
-    BatchResponse(Box<ApiError>),
+    BatchResponse(#[source] Box<ApiError>),
 
     /// The batch request couldn't be built, such as for an invalid `href`
     /// from `git-lfs-authenticate`.

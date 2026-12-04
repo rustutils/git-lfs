@@ -34,7 +34,7 @@ pub enum FetchCommandError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("fetch failed: {0}")]
-    Fetch(git_lfs_filter::FetchError),
+    Fetch(#[source] git_lfs_filter::FetchError),
     /// An error whose message is shown as is.
     #[error("{0}")]
     Usage(String),

@@ -638,7 +638,7 @@ impl Client {
                     None => {
                         return Err(ApiError::CredentialsNotFound {
                             url: cred_url_str,
-                            detail: None,
+                            source: None,
                         });
                     }
                 };
@@ -799,7 +799,7 @@ async fn fill_for_endpoint(
         .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
         .map_err(|e| ApiError::CredentialsNotFound {
             url: endpoint_str,
-            detail: Some(e.to_string()),
+            source: Some(e),
         })
 }
 
@@ -812,7 +812,7 @@ async fn approve_blocking(
         .await
         .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
         .map(|_| ())
-        .map_err(|e| ApiError::CredentialHelper(format!("credential helper approve: {e}")))
+        .map_err(ApiError::SaveCredentials)
 }
 
 async fn reject_blocking(
@@ -824,7 +824,7 @@ async fn reject_blocking(
         .await
         .map_err(|e| ApiError::Task(format!("credential helper join: {e}")))?
         .map(|_| ())
-        .map_err(|e| ApiError::CredentialHelper(format!("credential helper reject: {e}")))
+        .map_err(ApiError::EraseCredentials)
 }
 
 /// Turn filled credentials into an [`Auth`].

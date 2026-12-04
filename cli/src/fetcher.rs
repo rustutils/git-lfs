@@ -619,9 +619,7 @@ struct DisabledSshResolver;
 
 impl SshResolver for DisabledSshResolver {
     fn resolve(&self, _op: Operation) -> Result<SshAuth, git_lfs_api::ApiError> {
-        Err(git_lfs_api::ApiError::SshAuth(
-            "git-lfs-authenticate has been disabled by request".into(),
-        ))
+        Err(git_lfs_api::ApiError::SshAuth(SshAuthError::Disabled))
     }
 }
 
@@ -799,14 +797,14 @@ impl SshResolver for SshAuthAdapter {
             Ok(resolved) => Ok(resolved),
             // The server discovery spec says to use the guessed endpoint,
             // which an empty href keeps.
-            Err(SshAuthError::Unavailable(_)) => {
+            Err(SshAuthError::Unavailable { .. }) => {
                 ssh_trace(format_args!(
                     "ssh: {} does not provide git-lfs-authenticate, falling back to guessed LFS endpoint",
                     self.ssh.user_and_host
                 ));
                 Ok(SshAuth::default())
             }
-            Err(e) => Err(git_lfs_api::ApiError::SshAuth(e.to_string())),
+            Err(e) => Err(e.into()),
         }
     }
 }

@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
+use crate::{CommandError, CommandFailure};
 
 /// A [`Helper`] that asks an askpass program for the username and password.
 ///
@@ -39,9 +40,10 @@ impl AskpassHelper {
     fn spawn(&self, prompt: &str) -> Result<String, HelperError> {
         let prog = self.program.as_str();
         if prog.is_empty() {
-            return Err(HelperError::Failed("askpass program is empty".into()));
+            return Err(HelperError::EmptyAskpass);
         }
         let args = [prompt];
+        let fail = |failure| HelperError::from(CommandError::new(prog, &args, failure));
 
         log::trace!("creds: filling with GIT_ASKPASS: {prog} {}", args.join(" "));
 
@@ -56,22 +58,20 @@ impl AskpassHelper {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // t-credentials-no-prompt.sh greps for this line.
                 log::trace!("creds: failed to find GIT_ASKPASS command: {prog}");
-                return Err(e.into());
+                return Err(fail(CommandFailure::Spawn(e)));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(fail(CommandFailure::Spawn(e))),
         };
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         if !out.status.success() {
-            return Err(HelperError::Failed(format!(
-                "askpass {prog:?} exited {}: {}",
-                out.status,
-                String::from_utf8_lossy(&out.stderr).trim(),
-            )));
+            return Err(fail(CommandFailure::Exited {
+                code: out.status.code(),
+                stderr,
+            }));
         }
         // Like upstream, any stderr output means failure.
         if !out.stderr.is_empty() {
-            return Err(HelperError::Failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ));
+            return Err(fail(CommandFailure::Stderr(stderr)));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }

@@ -14,8 +14,9 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
+use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome, InvalidValue};
 use crate::query::Query;
+use crate::{CommandError, CommandFailure};
 
 /// Runs `git credential` to fill, approve and reject credentials.
 ///
@@ -83,23 +84,30 @@ impl GitCredentialHelper {
         trace_call(subcommand, query);
         let mut input = Vec::new();
         write_input(&mut input, query, creds, ctx, self.protect_protocol)?;
-        let mut child = spawn(&self.git_program, subcommand)?;
+        let args = ["credential", subcommand];
+        let fail = |failure| CommandError::new(&self.git_program, &args, failure);
+        let mut child =
+            spawn(&self.git_program, subcommand).map_err(|e| fail(CommandFailure::Spawn(e)))?;
         // Git can exit before reading it all, so a failed write is left to
         // the exit status.
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all(&input);
         }
-        let out = child.wait_with_output()?;
+        let out = child
+            .wait_with_output()
+            .map_err(|e| fail(CommandFailure::Io(e)))?;
         if !out.status.success() {
             // `git credential fill` exits 128 when it can't get
             // credentials. Treat that as "none" so the chain moves on.
             if subcommand == "fill" && out.status.code() == Some(128) {
                 return Ok(String::new());
             }
-            return Err(HelperError::Failed(format!(
-                "git credential {subcommand} exited {}",
-                out.status,
-            )));
+            // Its stderr went to ours, so there's nothing more to say.
+            return Err(fail(CommandFailure::Exited {
+                code: out.status.code(),
+                stderr: String::new(),
+            })
+            .into());
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -147,18 +155,17 @@ fn trace_call(subcommand: &str, query: &Query) {
 /// Run `git credential <subcommand>`, with its stderr passed through
 /// rather than read. Reading it would wait for every process holding it
 /// open, such as the daemon `git credential-cache` starts.
-fn spawn(program: &str, subcommand: &str) -> Result<std::process::Child, HelperError> {
+fn spawn(program: &str, subcommand: &str) -> std::io::Result<std::process::Child> {
     Command::new(program)
         .args(["credential", subcommand])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(HelperError::Io)
 }
 
 fn write_input(
-    sink: &mut impl Write,
+    sink: &mut Vec<u8>,
     query: &Query,
     creds: Option<&Credentials>,
     ctx: Option<&FillContext>,
@@ -168,11 +175,11 @@ fn write_input(
     // Git refuses input without a host line, so it's sent even when
     // empty, as for a client certificate key.
     validate_value("host", &query.host, protect_protocol)?;
-    writeln!(sink, "host={}", query.host)?;
+    sink.extend(format!("host={}\n", query.host).bytes());
     write_field(sink, "path", &query.path, protect_protocol)?;
     if let Some(username) = ctx.and_then(|c| c.username.as_deref()) {
         validate_value("username", username, protect_protocol)?;
-        writeln!(sink, "username={username}")?;
+        sink.extend(format!("username={username}\n").bytes());
     }
     if let Some(c) = creds {
         if let (Some(at), Some(cred)) = (&c.authtype, &c.credential) {
@@ -185,7 +192,7 @@ fn write_input(
             // Always send the password line, even when empty, and let git
             // decide what that means.
             validate_value("password", &c.password, protect_protocol)?;
-            writeln!(sink, "password={}", c.password)?;
+            sink.extend(format!("password={}\n", c.password).bytes());
         }
     }
     if let Some(ctx) = ctx {
@@ -202,7 +209,7 @@ fn write_input(
         }
     }
     // A blank line ends the input.
-    writeln!(sink)?;
+    sink.push(b'\n');
     Ok(())
 }
 
@@ -211,7 +218,7 @@ fn write_input(
 /// Fails if `value` contains bytes that would break the line-based
 /// protocol (see [`validate_value`]).
 fn write_field(
-    sink: &mut impl Write,
+    sink: &mut Vec<u8>,
     key: &str,
     value: impl AsRef<[u8]>,
     protect_protocol: bool,
@@ -221,9 +228,9 @@ fn write_field(
         return Ok(());
     }
     validate_value(key, value, protect_protocol)?;
-    write!(sink, "{key}=")?;
-    sink.write_all(value)?;
-    writeln!(sink)?;
+    sink.extend(format!("{key}=").bytes());
+    sink.extend(value);
+    sink.push(b'\n');
     Ok(())
 }
 
@@ -238,24 +245,20 @@ fn validate_value(
     protect_protocol: bool,
 ) -> Result<(), HelperError> {
     let bytes = value.as_ref();
-    let value = String::from_utf8_lossy(bytes);
-    if bytes.contains(&b'\n') {
-        return Err(HelperError::Failed(format!(
-            "credential value for {key} contains newline: {value:?}"
-        )));
-    }
-    if bytes.contains(&0) {
-        return Err(HelperError::Failed(format!(
-            "credential value for {key} contains null byte: {value:?}"
-        )));
-    }
-    if protect_protocol && bytes.contains(&b'\r') {
-        return Err(HelperError::Failed(format!(
-            "credential value for {key} contains carriage return: {value:?}\n\
-             If this is intended, set `credential.protectProtocol=false`"
-        )));
-    }
-    Ok(())
+    let problem = if bytes.contains(&b'\n') {
+        InvalidValue::Newline
+    } else if bytes.contains(&0) {
+        InvalidValue::NullByte
+    } else if protect_protocol && bytes.contains(&b'\r') {
+        InvalidValue::CarriageReturn
+    } else {
+        return Ok(());
+    };
+    Err(HelperError::InvalidValue {
+        key: key.to_owned(),
+        value: String::from_utf8_lossy(bytes).into_owned(),
+        problem,
+    })
 }
 
 /// Parse the `key=value` lines written by `git credential fill`.
@@ -338,7 +341,13 @@ mod tests {
         let mut buf = Vec::new();
         let err = write_input(&mut buf, &q, None, None, true).unwrap_err();
         assert!(
-            matches!(&err, HelperError::Failed(m) if m.contains("contains newline")),
+            matches!(
+                &err,
+                HelperError::InvalidValue {
+                    problem: InvalidValue::Newline,
+                    ..
+                }
+            ),
             "got {err:?}"
         );
     }
@@ -353,7 +362,13 @@ mod tests {
         let mut buf = Vec::new();
         let err = write_input(&mut buf, &q, None, None, false).unwrap_err();
         assert!(
-            matches!(&err, HelperError::Failed(m) if m.contains("contains null byte")),
+            matches!(
+                &err,
+                HelperError::InvalidValue {
+                    problem: InvalidValue::NullByte,
+                    ..
+                }
+            ),
             "got {err:?}"
         );
     }
@@ -368,7 +383,13 @@ mod tests {
         let mut buf = Vec::new();
         let err = write_input(&mut buf, &q, None, None, true).unwrap_err();
         assert!(
-            matches!(&err, HelperError::Failed(m) if m.contains("contains carriage return")),
+            matches!(
+                &err,
+                HelperError::InvalidValue {
+                    problem: InvalidValue::CarriageReturn,
+                    ..
+                }
+            ),
             "got {err:?}"
         );
     }

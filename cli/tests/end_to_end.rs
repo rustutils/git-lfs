@@ -1280,7 +1280,11 @@ fn lfs_ssh_retries_sets_the_authenticate_retries() {
         // The error is ssh's, not a malformed response.
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains("ssh git-lfs-authenticate failed: boom"),
+            stderr.contains("can't authenticate with git@example.invalid over SSH"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("  -> exited with code 255: boom"),
             "{stderr}"
         );
         assert!(!stderr.contains("malformed"), "{stderr}");

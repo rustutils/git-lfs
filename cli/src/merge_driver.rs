@@ -36,7 +36,7 @@ pub enum MergeDriverError {
     #[error(transparent)]
     Clean(#[from] git_lfs_filter::CleanError),
     #[error("fetch failed: {0}")]
-    Fetch(FetchError),
+    Fetch(#[source] FetchError),
     #[error("the --ancestor, --current, --other, and --output options are mandatory")]
     MissingOptions,
 }
