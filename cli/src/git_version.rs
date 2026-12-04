@@ -44,18 +44,27 @@ pub fn parse(output: &str) -> Option<Version> {
 
 /// Check that the installed Git is at least [`MINIMUM`].
 ///
-/// The error is the message to print, in upstream's wording. A version that
-/// can't be parsed passes, so an unusual build of Git isn't refused.
-pub fn require() -> Result<(), String> {
+/// A version that can't be parsed passes, so an unusual build of Git isn't
+/// refused.
+pub fn require() -> Result<(), VersionError> {
     let Some(output) = output() else {
-        return Err("Error getting Git version: git version failed".to_owned());
+        return Err(VersionError::Unknown);
     };
     match parse(&output) {
-        Some(version) if version < MINIMUM => Err(format!(
-            "Git version {MINIMUM} or higher is required for Git LFS; your version: {output}"
-        )),
+        Some(version) if version < MINIMUM => Err(VersionError::TooOld(output)),
         _ => Ok(()),
     }
+}
+
+/// Why [`require`] refused Git. The messages are upstream's.
+#[derive(Debug, thiserror::Error)]
+pub enum VersionError {
+    /// `git version` failed.
+    #[error("Error getting Git version: git version failed")]
+    Unknown,
+    /// Git is older than [`MINIMUM`]. Holds what `git version` printed.
+    #[error("Git version {MINIMUM} or higher is required for Git LFS; your version: {0}")]
+    TooOld(String),
 }
 
 #[cfg(test)]

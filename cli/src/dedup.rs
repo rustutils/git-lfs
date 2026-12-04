@@ -95,13 +95,30 @@ fn check_clone_support(dir: &Path) -> io::Result<()> {
     reflink_copy::reflink(&src, scratch.path().join("dst"))
 }
 
+/// Why a file wasn't de-duplicated.
+#[derive(Debug, thiserror::Error)]
+enum SkipError {
+    /// The store doesn't have the object. Upstream's wording.
+    #[error("Git LFS object file does not exist")]
+    NoObject,
+    #[error("{} has no parent directory", .0.display())]
+    NoParent(std::path::PathBuf),
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
 /// Replace `dest` with a clone of the object `oid`, keeping its mode.
 ///
 /// The clone is made next to `dest` and renamed over it, so a failure
 /// leaves the original file as it was.
-fn dedup_file(store: &Store, oid: git_lfs_pointer::Oid, size: u64, dest: &Path) -> io::Result<()> {
+fn dedup_file(
+    store: &Store,
+    oid: git_lfs_pointer::Oid,
+    size: u64,
+    dest: &Path,
+) -> Result<(), SkipError> {
     if !store.contains_with_size(oid, size) {
-        return Err(io::Error::other("Git LFS object file does not exist"));
+        return Err(SkipError::NoObject);
     }
     let permissions = fs::metadata(dest)?.permissions();
     // The empty object has no file to clone, and an empty file shares
@@ -111,12 +128,13 @@ fn dedup_file(store: &Store, oid: git_lfs_pointer::Oid, size: u64, dest: &Path) 
     }
     let dir = dest
         .parent()
-        .ok_or_else(|| io::Error::other("file has no parent directory"))?;
+        .ok_or_else(|| SkipError::NoParent(dest.to_owned()))?;
     let scratch = tempfile::Builder::new()
         .prefix(".git-lfs-dedup")
         .tempdir_in(dir)?;
     let clone = scratch.path().join("clone");
     reflink_copy::reflink(store.object_path(oid), &clone)?;
     fs::set_permissions(&clone, permissions)?;
-    fs::rename(&clone, dest)
+    fs::rename(&clone, dest)?;
+    Ok(())
 }

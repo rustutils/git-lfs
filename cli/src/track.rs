@@ -22,7 +22,7 @@ pub enum TrackError {
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error("failed to commit .gitattributes: {0}")]
-    Persist(String),
+    Persist(#[source] tempfile::PersistError),
 }
 
 /// Whether `--lockable` or `--not-lockable` was given.
@@ -265,8 +265,7 @@ impl Attributes {
         let tmp = NamedTempFile::new_in(dir)?;
         fs::write(tmp.path(), content)?;
         fs::set_permissions(tmp.path(), permissions)?;
-        tmp.persist(target)
-            .map_err(|e| TrackError::Persist(e.to_string()))?;
+        tmp.persist(target).map_err(TrackError::Persist)?;
         Ok(())
     }
 }

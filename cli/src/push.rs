@@ -27,10 +27,11 @@ pub enum PushCommandError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("git for-each-ref failed: {0}")]
-    ForEachRef(String),
     #[error("upload failed: {0}")]
     Fetch(#[source] git_lfs_filter::FetchError),
+    /// The LFS endpoint couldn't be worked out.
+    #[error("can't find the LFS endpoint")]
+    Endpoint(#[source] git_lfs_git::endpoint::EndpointError),
     /// An error whose message is shown as is.
     #[error("{0}")]
     Usage(String),
@@ -310,22 +311,8 @@ fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
 
 /// Every local branch and tag, as full ref names.
 fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, PushCommandError> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads/",
-            "refs/tags/",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(PushCommandError::ForEachRef(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(ref_args::lines(&out.stdout))
+    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/heads/", "refs/tags/"])?;
+    Ok(ref_args::lines(&out))
 }
 
 /// A ref being pushed.
@@ -459,7 +446,7 @@ pub(crate) fn upload_in_range_with_args(
         Some(remote),
         git_lfs_git::endpoint::Operation::Upload,
     )
-    .map_err(|e| std::io::Error::other(e.to_string()))?
+    .map_err(PushCommandError::Endpoint)?
     .url;
     let includes: Vec<&str> = updates.iter().map(|u| u.local.as_str()).collect();
     let changed_paths =
@@ -744,17 +731,8 @@ pub(crate) fn remote_tracking_refs(
     remote: &str,
 ) -> Result<Vec<String>, PushCommandError> {
     let pattern = format!("refs/remotes/{remote}/");
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["for-each-ref", "--format=%(refname)", &pattern])
-        .output()?;
-    if !out.status.success() {
-        return Err(PushCommandError::ForEachRef(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(ref_args::lines(&out.stdout)
+    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &[&pattern])?;
+    Ok(ref_args::lines(&out)
         .iter()
         .map(|r| ref_args::rev(cwd, r))
         .collect())

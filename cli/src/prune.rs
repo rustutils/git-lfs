@@ -68,7 +68,7 @@ pub enum PruneError {
     UnverifiedHalt,
     /// The verify batch request failed.
     #[error("prune verify failed: {0}")]
-    Verify(String),
+    Verify(#[source] git_lfs_filter::FetchError),
     /// Some objects couldn't be deleted. Each was printed already.
     #[error("Prune failed, see errors above")]
     DeleteFailed,
@@ -253,7 +253,7 @@ fn verify_prunable(
         .collect();
     let verified: HashSet<Oid> = fetcher
         .check_server_can_download(specs)
-        .map_err(|e| PruneError::Verify(e.to_string()))?
+        .map_err(PruneError::Verify)?
         .iter()
         .filter_map(|s| s.parse().ok())
         .collect();
@@ -455,24 +455,9 @@ fn build_retain_set(
 
 /// Every local branch and tag, as revisions: the full ref name, or the
 /// object it points at if the name isn't UTF-8.
-fn local_branches_and_tags(cwd: &Path) -> std::io::Result<Vec<String>> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads/",
-            "refs/tags/",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(std::io::Error::other(format!(
-            "git for-each-ref failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
-    Ok(crate::ref_args::lines(&out.stdout)
+fn local_branches_and_tags(cwd: &Path) -> Result<Vec<String>, git_lfs_git::Error> {
+    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/heads/", "refs/tags/"])?;
+    Ok(crate::ref_args::lines(&out)
         .iter()
         .map(|r| crate::ref_args::rev(cwd, r))
         .collect())

@@ -126,6 +126,23 @@ pub enum RefKind {
     Other,
 }
 
+/// The output of `git for-each-ref --format=<format>` for the refs
+/// matching `patterns`, or every ref if there are none: a line per ref.
+///
+/// Ref names keep their bytes, which needn't be UTF-8.
+pub fn for_each_ref(cwd: &Path, format: &str, patterns: &[&str]) -> Result<Vec<u8>, Error> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .arg("for-each-ref")
+        .arg(format!("--format={format}"))
+        .args(patterns);
+    crate::error::checked_output(&mut command)
+        .map(|out| out.stdout)
+        .map_err(|source| Error::ListRefs { source })
+}
+
 /// Refs whose commit was committed at or after `since`, newest first.
 ///
 /// Like upstream's `RecentBranches` in `git/git.go`. Remote-tracking refs

@@ -171,11 +171,13 @@ pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec
         from,
     ]);
     cmd.args(to);
-    let out = cmd.arg("--").output()?;
+    cmd.arg("--");
+    let out = cmd
+        .output()
+        .map_err(|e| io::Error::other(git_lfs_git::CommandError::spawn(&cmd, e)))?;
     if !out.status.success() {
-        return Err(io::Error::other(format!(
-            "git diff-tree failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        return Err(io::Error::other(git_lfs_git::CommandError::from_output(
+            &cmd, &out,
         )));
     }
     Ok(split_paths(&out.stdout))

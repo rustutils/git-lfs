@@ -33,6 +33,8 @@ pub enum FetchCommandError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("could not serialize JSON: {0}")]
+    Json(#[source] serde_json::Error),
     #[error("fetch failed: {0}")]
     Fetch(#[source] git_lfs_filter::FetchError),
     /// An error whose message is shown as is.
@@ -512,8 +514,7 @@ fn print_json_transfers(
     let mut buf = Vec::new();
     let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
     let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    serde::Serialize::serialize(&doc, &mut ser)
-        .map_err(|e| FetchCommandError::Io(std::io::Error::other(e.to_string())))?;
+    serde::Serialize::serialize(&doc, &mut ser).map_err(FetchCommandError::Json)?;
     buf.push(b'\n');
     crate::stdio::write_stdout_bytes(&buf);
     Ok(())

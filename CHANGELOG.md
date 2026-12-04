@@ -31,7 +31,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   is reported with the Git command that failed. A client certificate, key
   or CA file that can't be used gets a hint naming its setting. `git lfs
   migrate` says what it was doing when it failed, such as storing which
-  file or running which Git command.
+  file or running which Git command. A lock request that fails shows its
+  cause and hint below upstream's "lock api" line.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

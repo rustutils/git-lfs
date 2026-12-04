@@ -47,12 +47,16 @@ pub enum LockClientError {
         existing: Option<Lock>,
         message: String,
     },
-    /// An HTTP API error.
-    #[error(transparent)]
-    Api(Box<ApiError>),
+    /// An HTTP API error. Not transparent, so the hint lookup finds the
+    /// [`ApiError`].
+    #[error("{0}")]
+    Api(#[source] Box<ApiError>),
     /// The SSH pool couldn't start, or the connection failed.
     #[error("ssh: {0}")]
-    Ssh(String),
+    Ssh(#[source] ConnectionError),
+    /// The SSH server said the lock succeeded but didn't describe it.
+    #[error("ssh lock response missing lock attributes (status {status})")]
+    MissingLock { status: u16 },
     /// The SSH server returned an error status other than a conflict.
     #[error("ssh: status {status}: {message}")]
     SshStatus { status: u16, message: String },
@@ -77,7 +81,7 @@ impl From<CreateLockError> for LockClientError {
 
 impl From<ConnectionError> for LockClientError {
     fn from(e: ConnectionError) -> Self {
-        LockClientError::Ssh(e.to_string())
+        LockClientError::Ssh(e)
     }
 }
 
@@ -421,9 +425,7 @@ fn translate_lock_response(resp: ssh_lock::LockResponse) -> Result<Lock, LockCli
         if let Some(spec) = resp.lock {
             return Ok(lock_from_spec(spec));
         }
-        return Err(LockClientError::Ssh(format!(
-            "ssh lock response missing lock attributes (status {status})"
-        )));
+        return Err(LockClientError::MissingLock { status });
     }
     if status == 409 {
         let existing = resp.lock.map(lock_from_spec);

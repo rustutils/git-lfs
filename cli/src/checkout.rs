@@ -29,8 +29,39 @@ pub enum CheckoutError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("{0}")]
-    Other(String),
+    /// A path argument is outside the repository.
+    #[error("path is outside the repository: {0}")]
+    OutsideRepo(String),
+    /// A path argument isn't a valid pattern.
+    #[error("invalid pattern {pattern:?}: {source}")]
+    Pattern {
+        pattern: String,
+        #[source]
+        source: globset::Error,
+    },
+    /// The patterns couldn't be combined.
+    #[error("can't build the pattern set")]
+    PatternSet(#[source] globset::Error),
+    /// `--to` without the conflicted file in the index. Upstream's wording.
+    #[error(
+        "Could not checkout (are you not in the middle of a merge?): Git can't resolve ref: {0:?}"
+    )]
+    NotInMerge(String),
+    /// The blob of the conflicted file couldn't be read.
+    #[error("Could not read blob {oid}")]
+    ReadBlob {
+        oid: String,
+        #[source]
+        source: git_lfs_git::CommandError,
+    },
+    /// The object for `--to` couldn't be downloaded. Upstream's wording.
+    #[error("Error checking out {oid} to {:?}: {source}", to.display())]
+    Fetch {
+        oid: git_lfs_pointer::Oid,
+        to: PathBuf,
+        #[source]
+        source: git_lfs_filter::FetchError,
+    },
     /// Run inside a bare repository, which has no working tree to write
     /// to.
     #[error("This operation must be run in a work tree.")]
@@ -102,20 +133,17 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     } else {
         let mut builder = GlobSetBuilder::new();
         for pat in &opts.paths {
-            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, pat).ok_or_else(|| {
-                CheckoutError::Other(format!("path is outside the repository: {pat}"))
-            })?;
+            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, pat)
+                .ok_or_else(|| CheckoutError::OutsideRepo(pat.clone()))?;
             for gp in glob_pats {
-                let glob = Glob::new(&gp)
-                    .map_err(|e| CheckoutError::Other(format!("invalid pattern {pat:?}: {e}")))?;
+                let glob = Glob::new(&gp).map_err(|source| CheckoutError::Pattern {
+                    pattern: pat.clone(),
+                    source,
+                })?;
                 builder.add(glob);
             }
         }
-        Some(
-            builder
-                .build()
-                .map_err(|e| CheckoutError::Other(format!("pattern set build failed: {e}")))?,
-        )
+        Some(builder.build().map_err(CheckoutError::PatternSet)?)
     };
 
     // The shell tests grep the `filepathfilter:` trace lines.
@@ -337,10 +365,7 @@ fn run_to_conflict(
     let blob_oid = match resolve_index_blob(repo.cwd(), &ref_str) {
         Some(oid) => oid,
         None => {
-            return Err(CheckoutError::Other(format!(
-                "Could not checkout (are you not in the middle of a merge?): \
-                 Git can't resolve ref: {ref_str:?}"
-            )));
+            return Err(CheckoutError::NotInMerge(ref_str));
         }
     };
 
@@ -353,13 +378,13 @@ fn run_to_conflict(
     let store = crate::open_store_with_alternates(repo)?;
     if !store.contains_with_size(pointer.oid, pointer.size) {
         let fetcher = LfsFetcher::from_repo(repo, &store)?;
-        fetcher.fetch(&pointer).map_err(|e| {
-            CheckoutError::Other(format!(
-                "Error checking out {} to {:?}: {e}",
-                pointer.oid,
-                to_path.display(),
-            ))
-        })?;
+        fetcher
+            .fetch(&pointer)
+            .map_err(|source| CheckoutError::Fetch {
+                oid: pointer.oid,
+                to: to_path.clone(),
+                source,
+            })?;
     }
 
     // Remove first so a read-only file is replaced, and a symlink or
@@ -450,15 +475,18 @@ fn resolve_index_blob(cwd: &Path, ref_str: &str) -> Option<String> {
 
 /// Read a blob's content with `git cat-file -p`.
 fn read_blob(cwd: &Path, oid: &str) -> Result<Vec<u8>, CheckoutError> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "-p", oid])
-        .output()?;
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args(["cat-file", "-p", oid]);
+    let failed = |source| CheckoutError::ReadBlob {
+        oid: oid.to_owned(),
+        source,
+    };
+    let out = command
+        .output()
+        .map_err(|e| failed(git_lfs_git::CommandError::spawn(&command, e)))?;
     if !out.status.success() {
-        return Err(CheckoutError::Other(format!(
-            "Could not read blob {oid}: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
+        return Err(failed(git_lfs_git::CommandError::from_output(
+            &command, &out,
         )));
     }
     Ok(out.stdout)

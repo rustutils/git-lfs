@@ -22,8 +22,6 @@ pub enum LsFilesError {
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("could not enumerate refs: {0}")]
-    EnumerateRefs(String),
     #[error("could not serialize JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -263,17 +261,8 @@ fn file_present(cwd: &Path, p: &PointerEntry) -> bool {
 /// Every ref, as revisions: the full ref name, or the object it points at
 /// if the name isn't UTF-8.
 fn enumerate_refs(cwd: &Path) -> Result<Vec<String>, LsFilesError> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["for-each-ref", "--format=%(refname)"])
-        .output()?;
-    if !out.status.success() {
-        return Err(LsFilesError::EnumerateRefs(
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ));
-    }
-    Ok(crate::ref_args::lines(&out.stdout)
+    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &[])?;
+    Ok(crate::ref_args::lines(&out)
         .iter()
         .map(|r| crate::ref_args::rev(cwd, r))
         .collect())

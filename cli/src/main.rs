@@ -338,13 +338,26 @@ fn read_stdin_lines() -> io::Result<Vec<std::ffi::OsString>> {
         .collect())
 }
 
+/// A command that handled several items, some of which failed. Each
+/// failure was printed already.
+#[derive(Debug, thiserror::Error)]
+enum SomeFailed {
+    #[error("one or more objects failed to upload")]
+    Upload,
+    #[error("pre-push: one or more objects failed to upload")]
+    PrePush,
+    #[error("one or more locks failed")]
+    Lock,
+    #[error("one or more unlocks failed")]
+    Unlock,
+}
+
 /// Open the repository containing `cwd`, once for the command.
 ///
 /// Warns about the `.lfsconfig` keys that were left out, in upstream's
-/// wording, and about a `.lfsconfig` that can't be read.
-/// Errors are reported and the command goes on, as upstream's do: if Git
-/// can't be run, as outside a repository, and a config Git can't read is
-/// left out.
+/// wording. Errors are reported and the command goes on, as upstream's
+/// do: if Git can't be run, it's as outside a repository, and a config Git
+/// can't read is left out.
 pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
     let repo = match git_lfs_git::Repo::open(cwd) {
         Ok(repo) => repo,
@@ -657,7 +670,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(2);
             }
             if !outcome.report.failed.is_empty() {
-                return Err("one or more objects failed to upload".into());
+                return Err(Box::new(SomeFailed::Upload));
             }
         }
         Command::PostCheckout(PostCheckoutArgs { args }) => {
@@ -683,7 +696,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(2);
             }
             if !outcome.report.failed.is_empty() {
-                return Err("pre-push: one or more objects failed to upload".into());
+                return Err(Box::new(SomeFailed::PrePush));
             }
         }
         Command::Track(TrackArgs {
@@ -1045,7 +1058,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
             let ok = lock::lock(repo, &paths, &opts)?;
             if !ok {
-                return Err("one or more locks failed".into());
+                return Err(Box::new(SomeFailed::Lock));
             }
         }
         Command::Locks(LocksArgs {
@@ -1096,7 +1109,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
             let ok = lock::unlock(repo, &paths, &opts)?;
             if !ok {
-                return Err("one or more unlocks failed".into());
+                return Err(Box::new(SomeFailed::Unlock));
             }
         }
         Command::LsFiles(LsFilesArgs {

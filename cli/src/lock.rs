@@ -27,14 +27,20 @@ pub enum LockCommandError {
     Usage(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    #[error("{0}")]
-    Build(String),
+    /// Neither or both of `--id` and paths were given. Upstream's wording,
+    /// which the shell tests grep for.
+    #[error("Exactly one of --id or a set of paths must be provided")]
+    IdOrPaths,
+    #[error(transparent)]
+    Path(#[from] LockPathError),
     #[error(transparent)]
     Setup(#[from] crate::fetcher::SetupError),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    #[error("lock api: {0}")]
-    Api(String),
+    /// A lock request failed. The message is the server's, where there
+    /// is one.
+    #[error("lock api: {}", lock_client_error_reason(.0))]
+    Api(#[source] LockClientError),
     #[error("could not serialize JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -95,8 +101,7 @@ pub fn lock(
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
     let root = crate::work_tree(repo)?;
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
-        .map_err(|e| LockCommandError::Build(e.to_string()))?;
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
 
     let mut success = true;
     let mut locks: Vec<Lock> = Vec::new();
@@ -188,9 +193,7 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
     // check.
     if opts.local {
         let path_filter = match opts.path.as_deref() {
-            Some(raw) => {
-                Some(resolve_lock_path(repo.cwd(), &root, raw).map_err(LockCommandError::Build)?)
-            }
+            Some(raw) => Some(resolve_lock_path(repo.cwd(), &root, raw)?),
             None => None,
         };
         let cached = lock_cache::read(repo);
@@ -213,11 +216,9 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
         return Ok(());
     }
 
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
-        .map_err(|e| LockCommandError::Build(e.to_string()))?;
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
     let kind = if opts.verify { "verifiable" } else { "remote" };
-    let saved = lock_cache::search_path(repo, refspec.as_deref(), kind)
-        .map_err(|e| LockCommandError::Build(e.to_string()))?;
+    let saved = lock_cache::search_path(repo, refspec.as_deref(), kind)?;
 
     if opts.cached {
         let bytes = std::fs::read(&saved).map_err(|e| {
@@ -245,8 +246,8 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
 
     if opts.verify {
-        let resp = verify_all(&client, opts.limit, refspec.clone())
-            .map_err(|e| LockCommandError::Api(lock_client_error_reason(&e)))?;
+        let resp =
+            verify_all(&client, opts.limit, refspec.clone()).map_err(LockCommandError::Api)?;
         let resp = VerifyJsonOutput {
             ours: resp.ours,
             theirs: resp.theirs,
@@ -265,9 +266,7 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
     // The server stores paths relative to the root, so `./data/x.bin`
     // must be resolved like `lock` does to match anything.
     let path_filter = match opts.path.as_deref() {
-        Some(raw) => {
-            Some(resolve_lock_path(repo.cwd(), &root, raw).map_err(LockCommandError::Build)?)
-        }
+        Some(raw) => Some(resolve_lock_path(repo.cwd(), &root, raw)?),
         None => None,
     };
 
@@ -278,9 +277,7 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
     filter.refspec = refspec.clone();
     let mut all_locks: Vec<Lock> = Vec::new();
     loop {
-        let page = client
-            .list_locks(&filter)
-            .map_err(|e| LockCommandError::Api(lock_client_error_reason(&e)))?;
+        let page = client.list_locks(&filter).map_err(LockCommandError::Api)?;
         all_locks.extend(page.locks);
         // Check the limit before the cursor, so a server that ignores the
         // limit and returns too many locks on the last page is still cut
@@ -374,17 +371,13 @@ pub fn unlock(
     let has_path = !paths.is_empty();
     let has_id = opts.id.is_some();
     if has_path == has_id {
-        // Upstream's wording, which the shell tests grep for.
-        return Err(LockCommandError::Build(
-            "Exactly one of --id or a set of paths must be provided".into(),
-        ));
+        return Err(LockCommandError::IdOrPaths);
     }
 
     let runtime = Arc::new(build_runtime()?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
     let root = crate::work_tree(repo)?;
-    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())
-        .map_err(|e| LockCommandError::Build(e.to_string()))?;
+    let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(repo.config());
     let mut success = true;
     let mut report: Vec<UnlockJsonEntry> = Vec::new();
@@ -442,7 +435,7 @@ pub fn unlock(
                             id: None,
                             path: Some(raw.clone()),
                             unlocked: false,
-                            reason: Some(e),
+                            reason: Some(e.to_string()),
                         });
                     }
                     continue;
@@ -601,8 +594,21 @@ fn lock_client_error_reason(e: &LockClientError) -> String {
                 message.clone()
             }
         }
-        LockClientError::Ssh(s) => s.clone(),
+        e @ (LockClientError::Ssh(_) | LockClientError::MissingLock { .. }) => e.to_string(),
     }
+}
+
+/// Why a path can't be locked.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum LockPathError {
+    #[error("path is outside the repository: {0}")]
+    Outside(String),
+    #[error("cannot lock the repository root: {0}")]
+    Root(String),
+    /// `t-lock.sh` greps for this message.
+    #[error("cannot lock directory: {0}")]
+    Directory(String),
 }
 
 /// Whether `git status --porcelain` prints anything for `path`.
@@ -631,7 +637,7 @@ fn has_uncommitted_changes(root: &Path, path: &str) -> bool {
 /// resolved, so it matches the repository root Git reports even when it
 /// goes through a symlink like macOS's `/var`. Directories, the root, and
 /// paths outside the repository are rejected.
-fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String, String> {
+fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String, LockPathError> {
     let file_path = Path::new(file);
     let abs = if file_path.is_absolute() {
         canonicalize_lenient(file_path)
@@ -643,15 +649,15 @@ fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String,
 
     let rel = cleaned
         .strip_prefix(&root_cleaned)
-        .map_err(|_| format!("path is outside the repository: {file}"))?;
+        .map_err(|_| LockPathError::Outside(file.to_owned()))?;
     let s = rel.to_string_lossy().replace('\\', "/");
     if s.is_empty() || s == "." {
-        return Err(format!("cannot lock the repository root: {file}"));
+        return Err(LockPathError::Root(file.to_owned()));
     }
 
     // `t-lock.sh` greps for this message.
     if cleaned.is_dir() {
-        return Err(format!("cannot lock directory: {file}"));
+        return Err(LockPathError::Directory(file.to_owned()));
     }
 
     Ok(s)
@@ -767,7 +773,7 @@ mod tests {
         let tmp = init_repo();
         std::fs::create_dir(tmp.path().join("data")).unwrap();
         let err = resolve_lock_path(tmp.path(), tmp.path(), "data").unwrap_err();
-        assert!(err.contains("directory"), "{err}");
+        assert!(matches!(err, LockPathError::Directory(_)), "{err}");
     }
 
     #[test]
@@ -778,7 +784,7 @@ mod tests {
         let outside = tmp_other.path().join("x.bin");
         let err = resolve_lock_path(tmp_repo.path(), tmp_repo.path(), outside.to_str().unwrap())
             .unwrap_err();
-        assert!(err.contains("outside"), "{err}");
+        assert!(matches!(err, LockPathError::Outside(_)), "{err}");
     }
 
     #[test]

@@ -293,3 +293,36 @@ fn locks_with_a_ref_that_leaves_the_cache_directory() {
             .is_file()
     );
 }
+
+/// Listing locks on a server that's down says why below upstream's line,
+/// with the hint for a refused connection.
+#[test]
+fn locks_on_a_server_that_is_down_says_why() {
+    let t = Test::new();
+    let repo = t.init("locks-server-down");
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let url = format!("http://127.0.0.1:{port}/repo.git");
+    repo.git(["remote", "add", "origin", &url]).ok();
+
+    let run = repo.lfs_command().args(["locks"]).run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines[0],
+        format!("lock api: can't connect to 127.0.0.1:{port}"),
+        "{run}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("  -> Connection refused")),
+        "{run}"
+    );
+    run.has("hint: check that the LFS server is running at that address");
+}
