@@ -243,6 +243,11 @@ fn credentials_with_usehttppath_with_correct_password() {
 #[test]
 fn credentials_send_wwwauth_by_default() {
     let t = Test::new();
+    // Git before 2.41 doesn't send `wwwauth[]` to the helper for its own
+    // push, as upstream's test notes.
+    if t.git_version() < (2, 41) {
+        return;
+    }
     let name = "t-credentials-wwwauth-required";
     t.write_creds(&format!("127.0.0.1--{name}"), &format!(":path:{name}"));
     let repo = branch_with_file(&t, name, name, "new-branch", ("b.dat", "b"));
@@ -257,6 +262,11 @@ fn credentials_send_wwwauth_by_default() {
 #[test]
 fn credentials_sends_wwwauth_and_fails_with_finicky_helper() {
     let t = Test::new();
+    // Git before 2.41 doesn't send `wwwauth[]` to the helper for its own
+    // push, as upstream's test notes.
+    if t.git_version() < (2, 41) {
+        return;
+    }
     let name = "t-credentials-wwwauth-forbidden-finicky";
     t.write_creds(&format!("127.0.0.1--{name}"), &format!(":path:{name}"));
     let repo = branch_with_file(&t, name, name, "new-branch", ("b.dat", "b"));

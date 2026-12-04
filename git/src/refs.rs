@@ -205,25 +205,40 @@ pub struct WorktreeEntry {
 
 /// The main worktree and every linked worktree.
 ///
-/// Runs `git worktree list --porcelain -z`. A bare main repository is left
-/// out.
+/// Runs `git worktree list --porcelain -z`. Git before 2.36 has no `-z`,
+/// so there it runs without, as upstream does, and a worktree path with a
+/// newline in it can't be read. A bare main repository is left out.
 pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["worktree", "list", "--porcelain", "-z"])
-        .output()?;
-    if !out.status.success() {
-        return Err(Error::from_output(&out));
+    let list = |nul: bool| {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C")
+            .arg(cwd)
+            .args(["worktree", "list", "--porcelain"]);
+        if nul {
+            cmd.arg("-z");
+        }
+        cmd.output()
+    };
+    let out = list(true)?;
+    if out.status.success() {
+        return Ok(parse_worktree_list(&out.stdout, 0));
     }
-    Ok(parse_worktree_list(&out.stdout))
+    // A usage error, as for an unknown option.
+    if out.status.code() == Some(129) {
+        let out = list(false)?;
+        if out.status.success() {
+            return Ok(parse_worktree_list(&out.stdout, b'\n'));
+        }
+    }
+    Err(Error::from_output(&out))
 }
 
-fn parse_worktree_list(bytes: &[u8]) -> Vec<WorktreeEntry> {
+/// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL
+/// with `-z`, newline without. An empty line ends an entry.
+fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
     let mut entries = Vec::new();
     let mut current: Option<WorktreeEntry> = None;
-    // With `-z`, every line ends in NUL and an empty line ends an entry.
-    for record in bytes.split(|&b| b == 0) {
+    for record in bytes.split(|&b| b == end) {
         let Ok(line) = std::str::from_utf8(record) else {
             continue;
         };
@@ -277,6 +292,40 @@ fn classify_ref(full: &str) -> RefKind {
 mod tests {
     use super::*;
     use crate::tests::commit_helper;
+
+    #[test]
+    fn worktree_list_parses_with_and_without_nul() {
+        let lines = [
+            "worktree /repo",
+            "HEAD 1111111111111111111111111111111111111111",
+            "branch refs/heads/main",
+            "",
+            "worktree /linked",
+            "HEAD 2222222222222222222222222222222222222222",
+            "detached",
+            "prunable gitdir file points to non-existent location",
+            "",
+        ];
+        let nul: Vec<u8> = lines
+            .iter()
+            .flat_map(|l| [l.as_bytes(), b"\0"].concat())
+            .collect();
+        let newline = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+        for entries in [
+            parse_worktree_list(&nul, 0),
+            parse_worktree_list(newline.as_bytes(), b'\n'),
+        ] {
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].dir, std::path::Path::new("/repo"));
+            assert_eq!(
+                entries[0].head.as_deref(),
+                Some("1111111111111111111111111111111111111111")
+            );
+            assert!(!entries[0].prunable);
+            assert_eq!(entries[1].dir, std::path::Path::new("/linked"));
+            assert!(entries[1].prunable);
+        }
+    }
 
     #[test]
     fn refspec_falls_back_to_current_branch() {

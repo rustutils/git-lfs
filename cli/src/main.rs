@@ -96,6 +96,15 @@ const USAGE_ERROR: u8 = 127;
 const ERROR: u8 = 2;
 
 fn main() -> ExitCode {
+    // Git before 2.40 sets this for the processes it starts while recursing
+    // into submodules. Passed back to Git, it adds `--super-prefix` to every
+    // command, which most commands refuse. Upstream drops it too.
+    //
+    // SAFETY: Nothing else runs yet, so no other thread reads the
+    // environment.
+    unsafe {
+        std::env::remove_var("GIT_INTERNAL_SUPER_PREFIX");
+    }
     trace_log::install();
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the

@@ -29,6 +29,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::Config;
 use bstr::ByteSlice;
@@ -485,7 +486,13 @@ pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<Patter
     let mut listing = PatternListing::default();
     let mut macros = MacroState::default();
 
-    // The global file comes first, as in upstream's listing.
+    // The system file comes first, then the global one, so that each can use
+    // the macros the ones before it define, as in upstream.
+    if let Some((path, bytes)) = read_system_attributes(repo_root)
+        && patterns_parse(&bytes, &path)
+    {
+        scan_attr_lines(&bytes, &path, &mut listing, &mut macros, true);
+    }
     if let Some((path, bytes)) = read_global_attributes(config)
         && patterns_parse(&bytes, &path)
     {
@@ -524,6 +531,33 @@ pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<Patter
         scan_attr_lines(&bytes, &rel, &mut listing, &mut macros, is_root);
     }
     Ok(listing)
+}
+
+/// Read the system attributes file, returning its path and contents.
+///
+/// Git 2.42 and later report the path with `git var GIT_ATTR_SYSTEM`. Older
+/// Git has no such variable, and then the path is `$PREFIX/etc/gitattributes`,
+/// with `/` for an unset `PREFIX`, as in upstream.
+fn read_system_attributes(repo_root: &Path) -> Option<(String, Vec<u8>)> {
+    let var = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["var", "GIT_ATTR_SYSTEM"])
+        .output()
+        .ok();
+    let path = match var {
+        Some(out) if out.status.success() => {
+            let path = String::from_utf8_lossy(&out.stdout);
+            PathBuf::from(path.lines().next()?)
+        }
+        _ => std::env::var_os("PREFIX")
+            .filter(|p| !p.is_empty())
+            .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+            .join("etc")
+            .join("gitattributes"),
+    };
+    let bytes = fs::read(&path).ok()?;
+    Some((path.to_string_lossy().into_owned(), bytes))
 }
 
 /// Read the user's global attributes file, returning its display path and

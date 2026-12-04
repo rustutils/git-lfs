@@ -600,33 +600,21 @@ fn checkout_sparse_with_partial_clone_and_sparse_index() {
     partial.assert_local_object(&oid("b"), 1);
     partial.refute_local_object(&oid("c"));
 
-    // With Git 2.42 or later, checkout uses git ls-files, and skips files
-    // outside the sparse cone. Before that, it checks out everything.
-    let ls_files = t.git_version() >= (2, 42);
+    // Checkout lists files with git ls-files, and skips files outside the
+    // sparse cone. Upstream does that with Git 2.42 or later only, and
+    // checks out everything before that. We do it with every Git version.
     let skipped = r#"Skipped checkout for "out-dir/c.dat""#;
     let c = partial.path().join("out-dir/c.dat");
-    let run = partial.lfs(["checkout"]).ok();
-    if ls_files {
-        run.lacks(skipped);
-        assert!(!c.exists());
-    } else {
-        run.has(skipped);
-        assert_eq!(partial.read("out-dir/c.dat"), pointer(&oid("c"), 1));
-    }
+    partial.lfs(["checkout"]).ok().lacks(skipped);
+    assert!(!c.exists());
 
     // Fetch everything, including objects outside the cone.
     partial.lfs(["fetch", "origin", "main"]).ok();
     partial.assert_local_object(&oid("c"), 1);
 
     let progress = "Checking out LFS objects: 100% (3/3), 3 B";
-    let run = partial.lfs(["checkout"]).ok();
-    if ls_files {
-        run.lacks(progress);
-        assert!(!c.exists());
-    } else {
-        run.has(progress);
-        assert_eq!(partial.read("out-dir/c.dat"), "c");
-    }
+    partial.lfs(["checkout"]).ok().lacks(progress);
+    assert!(!c.exists());
 }
 
 /// The repository `name` with `*.dat` tracked, the case-inverting

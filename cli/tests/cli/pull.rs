@@ -552,18 +552,12 @@ fn pull_bare_repository() {
     assert!(!bare.path().join("lfs").exists());
     bare.refute_local_object(&oid("a"));
 
-    // With Git 2.42 or later, pull lists files with git ls-files, and a
-    // bare repository has no index, so nothing is fetched. Before that, it
-    // uses git ls-tree.
-    let ls_files = t.git_version() >= (2, 42);
-    let run = bare.lfs(["pull"]).ok();
-    if ls_files {
-        run.lacks("Downloading LFS objects");
-        bare.refute_local_object(&oid("a"));
-    } else {
-        run.has("Downloading LFS objects");
-        bare.assert_local_object(&oid("a"), 1);
-    }
+    // Pull lists files with git ls-files, and a bare repository has no
+    // index, so nothing is fetched. Upstream does that with Git 2.42 or
+    // later only, and uses git ls-tree before that. We do it with every Git
+    // version.
+    bare.lfs(["pull"]).ok().lacks("Downloading LFS objects");
+    bare.refute_local_object(&oid("a"));
     let assert_not_checked_out = || {
         assert!(!bare.path().join("a.dat").exists());
         assert!(!bare.path().join(&internal).join("a.dat").exists());
@@ -589,10 +583,8 @@ fn pull_bare_repository() {
         ])
         .ok();
     }
-    if ls_files {
-        let attributes = bare.git(["show", "HEAD:.gitattributes"]).ok().stdout();
-        bare.write("info/attributes", attributes);
-    }
+    let attributes = bare.git(["show", "HEAD:.gitattributes"]).ok().stdout();
+    bare.write("info/attributes", attributes);
 
     bare.lfs(["pull"]).ok().has("Downloading LFS objects");
     bare.assert_local_object(&oid("a"), 1);
@@ -639,18 +631,12 @@ fn pull_with_partial_clone_and_sparse_checkout_and_index() {
     partial.assert_local_object(&oid("b"), 1);
     partial.refute_local_object(&oid("c"));
 
-    // With Git 2.42 or later, pull uses git ls-files, and skips files
-    // outside the sparse cone. Before that, it pulls everything.
-    let run = partial.lfs(["pull"]).ok();
-    if t.git_version() >= (2, 42) {
-        run.lacks("Downloading LFS objects");
-        assert!(!partial.path().join("out-dir").exists());
-        partial.refute_local_object(&oid("c"));
-    } else {
-        run.has("Downloading LFS objects");
-        assert_eq!(partial.read("out-dir/c.dat"), "c");
-        partial.assert_local_object(&oid("c"), 1);
-    }
+    // Pull lists files with git ls-files, and skips files outside the
+    // sparse cone. Upstream does that with Git 2.42 or later only, and
+    // pulls everything before that. We do it with every Git version.
+    partial.lfs(["pull"]).ok().lacks("Downloading LFS objects");
+    assert!(!partial.path().join("out-dir").exists());
+    partial.refute_local_object(&oid("c"));
 }
 
 #[test]

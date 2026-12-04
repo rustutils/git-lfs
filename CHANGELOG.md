@@ -15,6 +15,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   failed together, such as when a server restarted, no longer all retry at
   the same moments. A `Retry-After` delay from the server is kept as it is.
 
+### Fixed
+
+- `git lfs prune`, and `git lfs migrate export`, which prunes afterwards,
+  work with Git before 2.36, which has no `git worktree list -z`.
+- Git LFS works in submodules that Git before 2.40 recurses into with
+  `submodule.recurse`. Git commands it ran failed with `doesn't support
+  --super-prefix`.
+- `git lfs track` lists the patterns in the system attributes file, as
+  upstream does.
+
 ### Security
 
 - Updated dependencies with security advisories: rustls, rustls-webpki,
