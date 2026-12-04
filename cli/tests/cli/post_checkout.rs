@@ -227,3 +227,29 @@ fn hooks_not_run_by_git_exit_1() {
     }
     repo.lfs(["post-commit", "extra"]).ok();
 }
+
+/// Not in t-post-checkout: like upstream, a branch checkout only checks
+/// the files that differ between the two commits. A lockable file made
+/// writable by hand, which is the same on both, stays writable.
+#[test]
+fn post_checkout_only_checks_changed_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    let repo = t.remote_and_clone("post-checkout-changed-only");
+    repo.lfs(["track", "--lockable", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.git(["add", ".gitattributes", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a.dat"]).ok();
+    repo.git(["checkout", "-b", "other"]).ok();
+    repo.write("b.dat", "b\n");
+    repo.git(["add", "b.dat"]).ok();
+    repo.git(["commit", "-m", "add b.dat"]).ok();
+    repo.git(["checkout", "main"]).ok();
+
+    let a = repo.path().join("a.dat");
+    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
+    repo.git(["checkout", "other"]).ok();
+
+    repo.assert_writeable("a.dat");
+    repo.refute_writeable("b.dat");
+}

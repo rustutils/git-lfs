@@ -92,6 +92,9 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **The post-commit hook makes the lockable files of a first commit
+  read-only.** Upstream's hook compares the commit with its parent, and
+  a commit without one leaves them writable.
 - **A relative `GIT_LFS_PROGRESS` path is reported, and the filters carry
   on without the progress log.** Upstream's `git lfs smudge` then writes
   nothing and exits 0, which leaves the file empty.
@@ -162,9 +165,6 @@ come from reading the code.
 
 ## Deferred improvements
 
-- **Faster hooks.** The post-checkout, post-commit, and post-merge hooks
-  walk the whole index to set lockable files read-only. Upstream only looks
-  at changed paths.
 - **Crash logs.** `git lfs logs` reads and manages logs, but no command
   writes one when it fails.
 - **Retries.** No jitter in the backoff, and every HTTP error except decode

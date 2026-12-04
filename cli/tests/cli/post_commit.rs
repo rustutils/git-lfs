@@ -95,3 +95,27 @@ fn post_commit_does_not_enter_submodules() {
     repo.refute_writeable("pcfile1.dat");
     repo.assert_writeable("submodule/foo.dat");
 }
+
+/// Not in t-post-commit: like upstream, the hook only checks the files the
+/// commit changed. A lockable file made writable by hand, which the commit
+/// doesn't touch, stays writable.
+#[test]
+fn post_commit_only_checks_changed_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    let repo = t.remote_and_clone("post-commit-changed-only");
+    track_lockable(&repo);
+    repo.write("a.dat", "a\n");
+    repo.git(["add", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a.dat"]).ok();
+    repo.refute_writeable("a.dat");
+
+    let a = repo.path().join("a.dat");
+    std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o644)).unwrap();
+    repo.write("b.dat", "b\n");
+    repo.git(["add", "b.dat"]).ok();
+    repo.git(["commit", "-m", "add b.dat"]).ok();
+
+    repo.assert_writeable("a.dat");
+    repo.refute_writeable("b.dat");
+}

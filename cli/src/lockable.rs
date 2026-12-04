@@ -116,14 +116,25 @@ pub fn enforce_readonly_if_lockable(cwd: &Path, attrs: &AttrSet, path: &str) -> 
 
 /// Set the mode of every lockable file in the index.
 ///
-/// The post-checkout, post-commit, and post-merge hooks call this. The
-/// locks are only looked up if some file is lockable.
+/// The post-merge hook calls this, and the other hooks when they can't
+/// tell what changed. The locks are only looked up if some file is
+/// lockable.
 pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
+    enforce_paths(repo, ls_files(repo.cwd())?)
+}
+
+/// Set the mode of the lockable files among `files`, paths relative to
+/// the work tree's root.
+///
+/// The locks are only looked up if some file is lockable.
+pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<String>) -> io::Result<()> {
+    if !lockable_readonly_enabled(repo.config()) {
+        return Ok(());
+    }
     let attrs = AttrSet::from_workdir(repo.cwd())?;
-    let files = ls_files(repo.cwd())?;
     if !files.iter().any(|f| attrs.is_lockable(f)) {
         return Ok(());
     }
@@ -141,6 +152,33 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
         return false;
     }
     config.bool("lfs.setlockablereadonly", true)
+}
+
+/// The paths that differ between the commits `from` and `to`, or that
+/// `from` changed from its parent without `to`, like upstream's
+/// `GetFilesChanged`.
+///
+/// Unlike upstream, a root commit lists all of its files.
+pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec<String>> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(cwd).args([
+        "diff-tree",
+        "--no-commit-id",
+        "--name-only",
+        "-r",
+        "-z",
+        "--root",
+        from,
+    ]);
+    cmd.args(to);
+    let out = cmd.arg("--").output()?;
+    if !out.status.success() {
+        return Err(io::Error::other(format!(
+            "git diff-tree failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    Ok(split_paths(&out.stdout))
 }
 
 /// List the paths in the index.
@@ -176,12 +214,16 @@ fn ls_files_inner(cwd: &Path, extra: &[&str]) -> io::Result<Vec<String>> {
     if !out.status.success() {
         return Ok(Vec::new());
     }
-    Ok(out
-        .stdout
+    Ok(split_paths(&out.stdout))
+}
+
+/// The paths in NUL-separated Git output.
+fn split_paths(output: &[u8]) -> Vec<String> {
+    output
         .split(|&b| b == 0)
         .filter(|c| !c.is_empty())
         .map(|b| String::from_utf8_lossy(b).into_owned())
-        .collect())
+        .collect()
 }
 
 #[cfg(unix)]

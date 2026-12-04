@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
+- The post-commit hook, and the post-checkout hook after a branch checkout,
+  only check the files that changed when they make lockable files
+  read-only, like upstream. Before, they checked every file in the
+  repository, which was slow in a large one. A lockable file you made
+  writable yourself now stays so until a commit or checkout changes it.
 - `git lfs migrate` keeps each file larger than 1 MiB in a temporary file
   under `.git/lfs/tmp` while it rewrites history, rather than in memory.
   Before, it held every file a commit added in memory at once, so a commit

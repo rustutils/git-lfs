@@ -5,8 +5,9 @@
 //! the lock, so nobody edits a file without locking it first. A checkout,
 //! commit, or merge can add such files or change which files are lockable.
 //!
-//! Each hook walks every file in the index. Upstream's `post-checkout` and
-//! `post-commit` only check the paths that changed.
+//! As in upstream, `post-commit` and a branch checkout only check the
+//! paths that changed. Git doesn't tell `post-merge` what changed, so it
+//! checks every file in the index, as does a checkout of files.
 
 use crate::lockable;
 
@@ -25,17 +26,22 @@ pub enum HookError {
 /// The flag is 1 for a branch checkout and 0 for a file checkout. Only the
 /// argument count is checked.
 pub fn post_checkout(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookError> {
-    if args.len() != 3 {
+    let [prev, post, flag] = args else {
         return Err(HookError::NotRunByGit("post-checkout"));
+    };
+    // A clone's checkout has no previous commit, all zeros.
+    if flag == "1" && !prev.bytes().all(|b| b == b'0') {
+        fix_changed(repo, "post-checkout", prev, Some(post));
+    } else {
+        fix_write_flags(repo, "post-checkout");
     }
-    fix_write_flags(repo, "post-checkout");
     Ok(())
 }
 
 /// Run `post-commit`. Git passes no arguments, and any are ignored, as in
 /// upstream.
 pub fn post_commit(repo: &git_lfs_git::Repo) {
-    fix_write_flags(repo, "post-commit");
+    fix_changed(repo, "post-commit", "HEAD", None);
 }
 
 /// Run `post-merge <squash-flag>`.
@@ -56,6 +62,26 @@ pub fn post_merge(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookE
 /// ran the hook.
 fn fix_write_flags(repo: &git_lfs_git::Repo, hook: &str) {
     if let Err(e) = lockable::enforce_workdir(repo) {
+        eprintln!("Warning: {hook} locked file check failed: {e}");
+    }
+}
+
+/// Set the mode of the lockable files that changed between `from` and
+/// `to`, as [`lockable::changed_files`] finds them, for the hook named
+/// `hook`. If that fails, every lockable file is checked, as upstream's
+/// post-checkout does.
+fn fix_changed(repo: &git_lfs_git::Repo, hook: &str, from: &str, to: Option<&str>) {
+    if !lockable::lockable_readonly_enabled(repo.config()) {
+        return;
+    }
+    let files = match lockable::changed_files(repo.cwd(), from, to) {
+        Ok(files) => files,
+        Err(e) => {
+            eprintln!("Warning: {hook} rev diff failed: {e}\nFalling back on full scan.");
+            return fix_write_flags(repo, hook);
+        }
+    };
+    if let Err(e) = lockable::enforce_paths(repo, files) {
         eprintln!("Warning: {hook} locked file check failed: {e}");
     }
 }
