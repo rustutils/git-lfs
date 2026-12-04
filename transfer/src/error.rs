@@ -38,9 +38,9 @@ pub enum TransferError {
     },
 
     /// There's no HTTP client for the request's URL, as when a client
-    /// certificate set for it can't be read. Holds the reason.
-    #[error("{0}")]
-    HttpClient(String),
+    /// certificate set for it can't be read.
+    #[error(transparent)]
+    HttpClient(Box<dyn std::error::Error + Send + Sync>),
 
     /// HTTP transport failure, such as a reset connection or a TLS error.
     #[error(transparent)]
@@ -58,12 +58,8 @@ pub enum TransferError {
     #[error("can't read the object to upload")]
     ReadUpload(#[source] FileError),
 
-    /// Local I/O failure, or a pipe to a subprocess that broke.
-    #[error("local io error: {0}")]
-    Io(std::io::Error),
-
     /// The pure SSH connection couldn't be set up, or broke.
-    #[error("{0}")]
+    #[error(transparent)]
     Ssh(#[from] ConnectionError),
 
     /// A pure SSH command was answered with an error status.
@@ -80,8 +76,8 @@ pub enum TransferError {
 
     /// The server's reply was missing something or couldn't be parsed,
     /// such as an upload without an upload action.
-    #[error("{0}")]
-    InvalidResponse(String),
+    #[error(transparent)]
+    InvalidResponse(#[from] InvalidResponse),
 
     /// A request to an action URL failed in a way other than its status
     /// or its transport.
@@ -175,8 +171,8 @@ pub enum TransferError {
     /// A custom transfer adapter failed, or couldn't be talked to.
     ///
     /// Not retried, as in upstream.
-    #[error("{0}")]
-    Custom(String),
+    #[error(transparent)]
+    Custom(#[from] crate::custom::CustomError),
 
     /// `lfs.transfer.httpDownloadEncoding` has a value other than `gzip`
     /// or `zstd`. Displays with upstream's wording.
@@ -211,6 +207,35 @@ fn format_action_status(status: u16, url: &str) -> String {
     } else {
         format!("LFS: {prefix} {url}")
     }
+}
+
+/// What a server's reply was missing, or had wrong.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidResponse {
+    /// An upload has no upload action.
+    #[error("No upload action for object: {oid}")]
+    NoUploadAction { oid: String },
+    /// A tus.io server didn't say how much it has. Upstream's wording.
+    #[error(
+        "missing Upload-Offset header from tus.io HEAD response at {href:?}, contact server admin"
+    )]
+    NoUploadOffset { href: String },
+    /// A tus.io server's offset isn't a number. Upstream's wording.
+    #[error(
+        "invalid Upload-Offset value {value:?} in response from tus.io HEAD at {href:?}, contact server admin"
+    )]
+    InvalidUploadOffset { value: String, href: String },
+    /// A line of a pure SSH batch reply isn't `<oid> <size> <action>`.
+    #[error("malformed batch line: {0:?}")]
+    BatchLine(String),
+    /// A pure SSH `get-object` sent another size than it announced.
+    #[error("get-object {oid}: expected {expected} bytes, got {got}")]
+    SizeMismatch {
+        oid: String,
+        expected: u64,
+        got: u64,
+    },
 }
 
 impl From<reqwest::Error> for TransferError {
@@ -343,7 +368,6 @@ impl TransferError {
             TransferError::ActionStatus { status, .. } => {
                 matches!(status, 408 | 429 | 500..=599)
             }
-            TransferError::Io(e) => !is_permanent(e.kind()),
             TransferError::Ssh(ConnectionError::Io(e)) => !is_permanent(e.kind()),
             TransferError::Ssh(_) => false,
             TransferError::SshStatus {
@@ -468,8 +492,8 @@ mod tests {
     #[test]
     fn errors_that_would_happen_again_are_not_retried() {
         for err in [
-            TransferError::Ssh(ConnectionError::Protocol("bad packet".into())),
-            TransferError::InvalidResponse("missing upload action".into()),
+            TransferError::Ssh(ConnectionError::PoolFull),
+            TransferError::InvalidResponse(InvalidResponse::NoUploadAction { oid: "a".into() }),
         ] {
             assert!(!err.is_retryable(), "{err:?}");
         }

@@ -28,7 +28,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinHandle;
 
-use crate::error::TransferError;
+use crate::error::{FileAction, FileError, TransferError};
 use crate::event::Event;
 
 /// A custom transfer adapter, from the `lfs.customtransfer.<name>.*`
@@ -133,11 +133,9 @@ impl Workers {
             action,
         };
         let path = self.transfer(&request, events).await?;
-        let path = path.ok_or_else(|| {
-            custom_error(format!(
-                "custom adapter {:?} sent no path for {oid}",
-                self.adapter.name
-            ))
+        let path = path.ok_or_else(|| CustomError::NoPath {
+            name: self.adapter.name.clone(),
+            oid: oid.to_owned(),
         })?;
         let expected = Oid::from_hex(oid)?;
         // The store hashes the file, so a bad download isn't kept.
@@ -145,20 +143,21 @@ impl Workers {
             let inserted = match std::fs::File::open(&path) {
                 Ok(mut file) => match store.insert_verified(expected, &mut file) {
                     Ok(_) => Ok(()),
-                    // Upstream's wording, which the shell tests match.
-                    Err(StoreError::HashMismatch { expected, actual }) => Err(format!(
-                        "file {path:?} has an invalid hash {actual}, expected {expected}"
-                    )),
-                    Err(e) => Err(e.to_string()),
+                    Err(StoreError::HashMismatch { expected, actual }) => Err(CheckError::Hash {
+                        path: path.clone(),
+                        actual,
+                        expected,
+                    }),
+                    Err(e) => Err(CheckError::Store(e)),
                 },
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(CheckError::Open(FileError::new(FileAction::Open, &path, e))),
             };
             let _ = std::fs::remove_file(&path);
             inserted
         })
         .await
         .map_err(TransferError::Task)?;
-        result.map_err(|e| custom_error(format!("downloaded file failed checks: {e}")))
+        result.map_err(|source| CustomError::FailedChecks { source }.into())
     }
 
     /// Upload `oid` from `store`.
@@ -233,10 +232,12 @@ impl Workers {
         };
         if let Some(err) = reply.error {
             worker.abort().await;
-            return Err(custom_error(format!(
-                "error initializing custom adapter {:?} worker {id}: {err}",
-                self.adapter.name
-            )));
+            return Err(CustomError::Init {
+                name: self.adapter.name.clone(),
+                worker: id,
+                error: err,
+            }
+            .into());
         }
         transfer_trace(format_args!(
             "xfer: started custom adapter process {:?} for worker {id} OK",
@@ -279,11 +280,9 @@ impl Worker {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .map_err(|e| {
-                custom_error(format!(
-                    "failed to start custom transfer command {:?} remote: {e}",
-                    adapter.path
-                ))
+            .map_err(|source| CustomError::Start {
+                path: adapter.path.clone(),
+                source,
             })?;
         let stdin = child.stdin.take();
         let stdout = BufReader::new(child.stdout.take().expect("piped"));
@@ -313,21 +312,18 @@ impl Worker {
     }
 
     async fn send(&mut self, message: &impl Serialize) -> Result<(), TransferError> {
-        let mut line = serde_json::to_string(message).map_err(|e| custom_error(e.to_string()))?;
+        let mut line = serde_json::to_string(message).map_err(CustomError::Encode)?;
         transfer_trace(format_args!(
             "xfer: Custom adapter worker {} sending message: {line}",
             self.id
         ));
         line.push('\n');
-        let stdin = self
-            .stdin
-            .as_mut()
-            .ok_or_else(|| custom_error("custom adapter stdin is closed".into()))?;
+        let stdin = self.stdin.as_mut().ok_or(CustomError::StdinClosed)?;
         stdin
             .write_all(line.as_bytes())
             .await
-            .map_err(TransferError::Io)?;
-        stdin.flush().await.map_err(TransferError::Io)?;
+            .map_err(CustomError::Io)?;
+        stdin.flush().await.map_err(CustomError::Io)?;
         Ok(())
     }
 
@@ -337,17 +333,17 @@ impl Worker {
             .stdout
             .read_line(&mut line)
             .await
-            .map_err(TransferError::Io)?
+            .map_err(CustomError::Io)?
             == 0
         {
-            return Err(TransferError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+            return Err(CustomError::Closed.into());
         }
         transfer_trace(format_args!(
             "xfer: Custom adapter worker {} received response: {}",
             self.id,
             line.trim()
         ));
-        serde_json::from_str(&line).map_err(|e| custom_error(e.to_string()))
+        serde_json::from_str(&line).map_err(|e| CustomError::Decode(e).into())
     }
 
     async fn exchange(&mut self, message: &impl Serialize) -> Result<Response, TransferError> {
@@ -367,10 +363,11 @@ impl Worker {
         loop {
             let reply = self.receive().await?;
             if reply.oid != request.oid && matches!(reply.event.as_str(), "progress" | "complete") {
-                return Err(custom_error(format!(
-                    "unexpected OID {:?} in response, expecting {:?}",
-                    reply.oid, request.oid
-                )));
+                return Err(CustomError::UnexpectedOid {
+                    got: reply.oid,
+                    expected: request.oid.to_owned(),
+                }
+                .into());
             }
             match reply.event.as_str() {
                 "progress" => {
@@ -383,17 +380,20 @@ impl Worker {
                 }
                 "complete" => {
                     return Ok(match reply.error {
-                        Some(err) => Err(custom_error(format!(
-                            "error transferring {:?}: {err}",
-                            request.oid
-                        ))),
+                        Some(error) => Err(CustomError::Transfer {
+                            oid: request.oid.to_owned(),
+                            error,
+                        }
+                        .into()),
                         None => Ok(reply.path.filter(|p| !p.as_os_str().is_empty())),
                     });
                 }
                 other => {
-                    return Err(custom_error(format!(
-                        "invalid message {other:?} from custom adapter {name:?}"
-                    )));
+                    return Err(CustomError::InvalidMessage {
+                        event: other.to_owned(),
+                        name: name.to_owned(),
+                    }
+                    .into());
                 }
             }
         }
@@ -472,26 +472,101 @@ struct Response {
     #[serde(default, rename = "bytesSoFar")]
     bytes_so_far: u64,
     #[serde(default)]
-    error: Option<ResponseError>,
+    error: Option<AdapterError>,
 }
 
-#[derive(Deserialize)]
-struct ResponseError {
+/// An error a custom adapter reported.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AdapterError {
+    /// The adapter's error code.
     #[serde(default)]
-    code: i64,
+    pub code: i64,
+    /// The adapter's message.
     #[serde(default)]
-    message: String,
+    pub message: String,
 }
 
-impl std::fmt::Display for ResponseError {
+impl std::fmt::Display for AdapterError {
     /// Upstream's `ObjectError` format.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "[{}] {}", self.code, self.message)
     }
 }
 
-fn custom_error(message: String) -> TransferError {
-    TransferError::Custom(message)
+/// Why a custom transfer adapter failed. The headlines are upstream's.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CustomError {
+    /// The adapter's program couldn't be started.
+    #[error("failed to start custom transfer command {path:?} remote")]
+    Start {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The adapter answered `init` with an error.
+    #[error("error initializing custom adapter {name:?} worker {worker}: {error}")]
+    Init {
+        name: String,
+        worker: usize,
+        error: AdapterError,
+    },
+    /// The adapter reported an error for an object.
+    #[error("error transferring {oid:?}: {error}")]
+    Transfer { oid: String, error: AdapterError },
+    /// The adapter answered about another object.
+    #[error("unexpected OID {got:?} in response, expecting {expected:?}")]
+    UnexpectedOid { got: String, expected: String },
+    /// The adapter sent an event that isn't part of the protocol.
+    #[error("invalid message {event:?} from custom adapter {name:?}")]
+    InvalidMessage { event: String, name: String },
+    /// The adapter finished a download without saying where the file is.
+    #[error("custom adapter {name:?} sent no path for {oid}")]
+    NoPath { name: String, oid: String },
+    /// The file the adapter downloaded can't be stored.
+    #[error("downloaded file failed checks")]
+    FailedChecks {
+        #[source]
+        source: CheckError,
+    },
+    /// A message to the adapter couldn't be encoded.
+    #[error("can't encode a message for the custom adapter")]
+    Encode(#[source] serde_json::Error),
+    /// A message from the adapter isn't valid JSON.
+    #[error("the custom adapter sent a message that isn't valid JSON")]
+    Decode(#[source] serde_json::Error),
+    /// The adapter's input was closed already.
+    #[error("custom adapter stdin is closed")]
+    StdinClosed,
+    /// The adapter closed its output.
+    #[error("the custom adapter closed its output")]
+    Closed,
+    /// Reading from or writing to the adapter failed.
+    #[error("can't talk to the custom adapter")]
+    Io(#[source] std::io::Error),
+    /// Another failure while running the adapter.
+    #[error(transparent)]
+    Other(Box<TransferError>),
+}
+
+/// Why a file a custom adapter downloaded can't be stored.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CheckError {
+    /// The file doesn't hash to the object's OID. Upstream's wording,
+    /// which the shell tests match.
+    #[error("file {path:?} has an invalid hash {actual}, expected {expected}")]
+    Hash {
+        path: PathBuf,
+        actual: Oid,
+        expected: Oid,
+    },
+    /// The file can't be opened.
+    #[error(transparent)]
+    Open(FileError),
+    /// The store failed.
+    #[error(transparent)]
+    Store(StoreError),
 }
 
 /// Make a failure to talk to the process a [`TransferError::Custom`], so
@@ -499,7 +574,7 @@ fn custom_error(message: String) -> TransferError {
 fn into_custom(e: TransferError) -> TransferError {
     match e {
         TransferError::Custom(_) => e,
-        other => TransferError::Custom(other.to_string()),
+        other => CustomError::Other(Box::new(other)).into(),
     }
 }
 

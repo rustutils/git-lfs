@@ -12,7 +12,7 @@ use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::error::{FileAction, FileError, SshCommand, TransferError};
+use crate::error::{FileAction, FileError, InvalidResponse, SshCommand, TransferError};
 use crate::event::Event;
 use crate::sshtransfer::connection::ProtoStream;
 use crate::sshtransfer::pool::Pool;
@@ -49,7 +49,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
         let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
         conn.stream()
             .send_command_with_lines("batch", &arg_refs, &line_refs)
-            .map_err(TransferError::Io)?;
+            .map_err(|e| TransferError::Ssh(e.into()))?;
         let (status, resp_args, oid_lines) = conn
             .stream()
             .read_status_with_lines()
@@ -105,18 +105,18 @@ fn parse_oid_lines(
     let mut out: Vec<ObjectResult> = Vec::new();
     for line in lines {
         let mut parts = line.splitn(4, ' ');
-        let oid = parts.next().ok_or_else(|| {
-            TransferError::InvalidResponse(format!("malformed batch line: {line:?}"))
-        })?;
-        let size_str = parts.next().ok_or_else(|| {
-            TransferError::InvalidResponse(format!("malformed batch line: {line:?}"))
-        })?;
-        let size: u64 = size_str.parse().map_err(|_| {
-            TransferError::InvalidResponse(format!("invalid size in batch line: {line:?}"))
-        })?;
-        let action = parts.next().ok_or_else(|| {
-            TransferError::InvalidResponse(format!("missing action in batch line: {line:?}"))
-        })?;
+        let oid = parts
+            .next()
+            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
+        let size_str = parts
+            .next()
+            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
+        let size: u64 = size_str
+            .parse()
+            .map_err(|_| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
+        let action = parts
+            .next()
+            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
         let rest = parts.next().unwrap_or("");
 
         let needs_new = out.last().is_none_or(|o| o.oid != oid);
@@ -188,7 +188,7 @@ pub async fn download(
         let cmd = format!("get-object {oid_owned}");
         conn.stream()
             .send_command(&cmd, &arg_refs)
-            .map_err(TransferError::Io)?;
+            .map_err(|e| TransferError::Ssh(e.into()))?;
         let (status, resp_args) = conn
             .stream()
             .read_status_until_delim()
@@ -267,9 +267,12 @@ fn receive_object<R: Read, W: Write>(
         .copy_data_until_flush(file.as_file_mut())
         .map_err(TransferError::Ssh)?;
     if written != advertised_size {
-        return Err(TransferError::InvalidResponse(format!(
-            "get-object {oid}: expected {advertised_size} bytes, got {written}",
-        )));
+        return Err(InvalidResponse::SizeMismatch {
+            oid: oid.to_owned(),
+            expected: advertised_size,
+            got: written,
+        }
+        .into());
     }
     file.as_file_mut()
         .seek(SeekFrom::Start(0))
@@ -305,7 +308,9 @@ pub async fn upload(
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| TransferError::InvalidResponse("missing upload action".into()))?;
+        .ok_or_else(|| InvalidResponse::NoUploadAction {
+            oid: oid.to_owned(),
+        })?;
     // Like upstream, always send `verify-object`, even without a verify
     // action. Upstream always uses the upload action's `id` and `token`.
     let verify_action_owned = actions
@@ -324,12 +329,14 @@ pub async fn upload(
         let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
 
-        let mut file = std::fs::File::open(&object_path).map_err(TransferError::Io)?;
+        let mut file = std::fs::File::open(&object_path).map_err(|e| {
+            TransferError::ReadUpload(FileError::new(FileAction::Open, &object_path, e))
+        })?;
         let put_arg_refs: Vec<&str> = put_args.iter().map(String::as_str).collect();
         let cmd = format!("put-object {oid_owned}");
         conn.stream()
             .send_command_with_data(&cmd, &put_arg_refs, &mut file)
-            .map_err(TransferError::Io)?;
+            .map_err(|e| TransferError::Ssh(e.into()))?;
         let (status, _args, lines) = conn
             .stream()
             .read_status_with_lines()
@@ -348,7 +355,7 @@ pub async fn upload(
         let verify_cmd = format!("verify-object {oid_owned}");
         conn.stream()
             .send_command(&verify_cmd, &verify_arg_refs)
-            .map_err(TransferError::Io)?;
+            .map_err(|e| TransferError::Ssh(e.into()))?;
         let (vstatus, _vargs, vlines) = conn
             .stream()
             .read_status_with_lines()

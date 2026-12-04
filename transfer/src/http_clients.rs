@@ -18,7 +18,8 @@ use crate::TransferError;
 pub struct HttpClients(Source);
 
 /// Gives the client for a URL, or the reason there is none.
-type Pick = dyn Fn(&str) -> Result<reqwest::Client, String> + Send + Sync;
+type Pick =
+    dyn Fn(&str) -> Result<reqwest::Client, Box<dyn std::error::Error + Send + Sync>> + Send + Sync;
 
 #[derive(Clone)]
 enum Source {
@@ -39,7 +40,10 @@ impl HttpClients {
     /// that can't be read, fails the request with
     /// [`TransferError::HttpClient`].
     pub fn per_url(
-        pick: impl Fn(&str) -> Result<reqwest::Client, String> + Send + Sync + 'static,
+        pick: impl Fn(&str) -> Result<reqwest::Client, Box<dyn std::error::Error + Send + Sync>>
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         Self(Source::PerUrl(Arc::new(pick)))
     }

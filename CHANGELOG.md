@@ -22,7 +22,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   untrusted certificate, with hints for a refused connection, an unknown
   host, a private CA, and a 403. An object that fails to transfer, and a
   download the smudge filter couldn't do, get the same trace below their
-  line, so a failed download names the file it couldn't write.
+  line, so a failed download names the file it couldn't write. So do
+  failures of pure SSH transfers and custom transfer adapters.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

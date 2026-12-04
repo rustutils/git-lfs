@@ -26,7 +26,7 @@ use crate::action_auth::{ActionAuth, RequestAuth};
 use crate::basic::{
     HttpJob, auth_for, check_status, dump_verbose_response, extra_for, from_api, verify,
 };
-use crate::error::{FileAction, FileError, TransferError};
+use crate::error::{FileAction, FileError, InvalidResponse, TransferError};
 use crate::event::Event;
 
 /// The protocol version sent in `Tus-Resumable`.
@@ -46,7 +46,9 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     } = *job;
     let extra_headers = job.config.extra_headers.as_ref();
     let action = actions.upload.as_ref().ok_or_else(|| {
-        TransferError::InvalidResponse(format!("No upload action for object: {oid}"))
+        TransferError::from(InvalidResponse::NoUploadAction {
+            oid: oid.to_owned(),
+        })
     })?;
     let href = &action.href;
     let http = &clients.for_url(href)?;
@@ -77,14 +79,13 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned)
         .ok_or_else(|| {
-            TransferError::InvalidResponse(format!(
-                "missing Upload-Offset header from tus.io HEAD response at {href:?}, contact server admin"
-            ))
+            TransferError::from(InvalidResponse::NoUploadOffset { href: href.clone() })
         })?;
     let offset: u64 = header.trim().parse().map_err(|_| {
-        TransferError::InvalidResponse(format!(
-            "invalid Upload-Offset value {header:?} in response from tus.io HEAD at {href:?}, contact server admin"
-        ))
+        TransferError::from(InvalidResponse::InvalidUploadOffset {
+            value: header.clone(),
+            href: href.clone(),
+        })
     })?;
     if offset >= size {
         trace(format_args!(

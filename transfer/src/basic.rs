@@ -26,7 +26,7 @@ use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use crate::action_auth::{ActionAuth, RequestAuth};
 use crate::config::{HeaderSource, TransferConfig};
-use crate::error::{FileAction, FileError, TransferError};
+use crate::error::{FileAction, FileError, InvalidResponse, TransferError};
 use crate::event::Event;
 use crate::http_clients::HttpClients;
 
@@ -494,7 +494,9 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| TransferError::InvalidResponse("missing upload action".into()))?;
+        .ok_or_else(|| InvalidResponse::NoUploadAction {
+            oid: oid.to_owned(),
+        })?;
 
     let oid_parsed = Oid::from_hex(oid)?;
     let path = store.object_path(oid_parsed);

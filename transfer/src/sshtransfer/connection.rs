@@ -69,24 +69,62 @@ impl Metadata {
 #[non_exhaustive]
 pub enum ConnectionError {
     /// Failed to spawn or talk to the ssh subprocess.
-    #[error("io error talking to ssh: {0}")]
+    #[error("can't talk to ssh")]
     Io(#[from] io::Error),
     /// The server sent something the protocol doesn't allow, or the
     /// handshake failed.
-    #[error("ssh protocol error: {0}")]
-    Protocol(String),
-    /// SSH subprocess exited non-zero with the given stderr.
-    #[error("ssh subprocess failed: {0}")]
-    Failed(String),
+    #[error("the server broke the Git LFS SSH protocol")]
+    Protocol(#[from] ProtocolError),
+    /// Every connection in the pool is in use.
+    #[error("all SSH connections are in use")]
+    PoolFull,
+    /// The task setting up the connection panicked or was cancelled.
+    #[error("the SSH connection task failed")]
+    Task(#[source] std::sync::Arc<tokio::task::JoinError>),
     /// The connection couldn't be set up, with what ssh printed, as
     /// upstream reports it.
     #[error("{cause}\nFailed to connect to remote SSH server: {stderr}")]
     Connect {
-        /// What went wrong. Not the error's `source`, since the message
-        /// already includes it.
+        /// What went wrong. It's in the message too, as upstream has it,
+        /// and its own source continues the trace.
+        #[source]
         cause: Box<ConnectionError>,
         stderr: String,
     },
+}
+
+/// What the server sent that the Git LFS SSH protocol doesn't allow.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProtocolError {
+    /// A packet out of place, such as a delimiter in the data.
+    #[error("unexpected {0}")]
+    Unexpected(&'static str),
+    /// A reply ended without a status line.
+    #[error("no status received")]
+    NoStatus,
+    /// A line that should be `status <code>` isn't.
+    #[error("expected status line, got {0:?}")]
+    NotAStatus(String),
+    /// A status line's code isn't a number.
+    #[error("malformed status code in {0:?}")]
+    MalformedStatus(String),
+    /// The server didn't offer version 1, the only one there is.
+    #[error("remote did not advertise version=1")]
+    NoVersion1,
+    /// The server refused version 1.
+    #[error("version negotiation returned status {status}; {}", match .message {
+        Some(m) => format!("server said: {m:?}"),
+        None => "no error provided".to_owned(),
+    })]
+    VersionRefused {
+        status: u16,
+        /// The server's message.
+        message: Option<String>,
+    },
+    /// `quit` was answered with an error status.
+    #[error("quit returned status {0}")]
+    QuitStatus(u16),
 }
 
 /// An I/O error is copied with its kind and message.
@@ -94,8 +132,9 @@ impl Clone for ConnectionError {
     fn clone(&self) -> Self {
         match self {
             Self::Io(e) => Self::Io(io::Error::new(e.kind(), e.to_string())),
-            Self::Protocol(m) => Self::Protocol(m.clone()),
-            Self::Failed(m) => Self::Failed(m.clone()),
+            Self::Protocol(e) => Self::Protocol(e.clone()),
+            Self::PoolFull => Self::PoolFull,
+            Self::Task(e) => Self::Task(e.clone()),
             Self::Connect { cause, stderr } => Self::Connect {
                 cause: cause.clone(),
                 stderr: stderr.clone(),
@@ -243,9 +282,7 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_text()? {
                 TextPacket::Flush => return Ok(out),
                 TextPacket::Delim => {
-                    return Err(ConnectionError::Protocol(
-                        "unexpected delim in packet list".into(),
-                    ));
+                    return Err(ProtocolError::Unexpected("delim in packet list").into());
                 }
                 TextPacket::Text(s) => out.push(s),
             }
@@ -263,11 +300,11 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_text()? {
                 TextPacket::Flush => {
                     return status
-                        .ok_or_else(|| ConnectionError::Protocol("no status received".into()))
+                        .ok_or(ConnectionError::Protocol(ProtocolError::NoStatus))
                         .map(|s| (s, args));
                 }
                 TextPacket::Delim => {
-                    return Err(ConnectionError::Protocol("unexpected delim".into()));
+                    return Err(ProtocolError::Unexpected("delim").into());
                 }
                 TextPacket::Text(s) => {
                     if status.is_none() {
@@ -294,13 +331,11 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_text()? {
                 TextPacket::Delim => {
                     return status
-                        .ok_or_else(|| ConnectionError::Protocol("no status received".into()))
+                        .ok_or(ConnectionError::Protocol(ProtocolError::NoStatus))
                         .map(|s| (s, args));
                 }
                 TextPacket::Flush => {
-                    return Err(ConnectionError::Protocol(
-                        "unexpected flush before delim".into(),
-                    ));
+                    return Err(ProtocolError::Unexpected("flush before delim").into());
                 }
                 TextPacket::Text(s) => {
                     if status.is_none() {
@@ -326,9 +361,7 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_packet()? {
                 Packet::Flush => return Ok(total),
                 Packet::Delim => {
-                    return Err(ConnectionError::Protocol(
-                        "unexpected delim mid-data".into(),
-                    ));
+                    return Err(ProtocolError::Unexpected("delim mid-data").into());
                 }
                 Packet::Data(bytes) => {
                     writer.write_all(&bytes)?;
@@ -347,9 +380,7 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_text()? {
                 TextPacket::Flush => return Ok(lines),
                 TextPacket::Delim => {
-                    return Err(ConnectionError::Protocol(
-                        "unexpected delim in text-lines section".into(),
-                    ));
+                    return Err(ProtocolError::Unexpected("delim in text-lines section").into());
                 }
                 TextPacket::Text(s) => lines.push(s),
             }
@@ -373,12 +404,12 @@ impl<R: Read, W: Write> ProtoStream<R, W> {
             match self.reader.read_text()? {
                 TextPacket::Flush => {
                     return status
-                        .ok_or_else(|| ConnectionError::Protocol("no status received".into()))
+                        .ok_or(ConnectionError::Protocol(ProtocolError::NoStatus))
                         .map(|s| (s, args, lines));
                 }
                 TextPacket::Delim => {
                     if seen_delim {
-                        return Err(ConnectionError::Protocol("duplicate delim".into()));
+                        return Err(ProtocolError::Unexpected("second delim").into());
                     }
                     seen_delim = true;
                 }
@@ -529,9 +560,7 @@ impl Connection {
         self.stream.send_command("quit", &[])?;
         let (status, _args) = self.stream.read_status()?;
         if status != 200 {
-            return Err(ConnectionError::Protocol(format!(
-                "quit returned status {status}"
-            )));
+            return Err(ProtocolError::QuitStatus(status).into());
         }
         // Dropping `self` reaps the child, killing it if it is still
         // running.
@@ -580,20 +609,16 @@ impl Connection {
     fn negotiate_version(&mut self) -> Result<(), ConnectionError> {
         let caps = self.stream.read_packet_list()?;
         if !caps.iter().any(|c| c == "version=1") {
-            return Err(ConnectionError::Protocol(
-                "remote did not advertise version=1".into(),
-            ));
+            return Err(ProtocolError::NoVersion1.into());
         }
         self.stream.send_command("version 1", &[])?;
         let (status, args, _lines) = self.stream.read_status_with_lines()?;
         if status != 200 {
-            let detail = args
-                .first()
-                .map(|a| format!("server said: {a:?}"))
-                .unwrap_or_else(|| "no error provided".into());
-            return Err(ConnectionError::Protocol(format!(
-                "version negotiation returned status {status}; {detail}"
-            )));
+            return Err(ProtocolError::VersionRefused {
+                status,
+                message: args.first().cloned(),
+            }
+            .into());
         }
         Ok(())
     }
@@ -602,9 +627,9 @@ impl Connection {
 fn parse_status(line: &str) -> Result<u16, ConnectionError> {
     let rest = line
         .strip_prefix("status ")
-        .ok_or_else(|| ConnectionError::Protocol(format!("expected status line, got {line:?}")))?;
+        .ok_or_else(|| ProtocolError::NotAStatus(line.to_owned()))?;
     rest.parse::<u16>()
-        .map_err(|_| ConnectionError::Protocol(format!("malformed status code in {line:?}")))
+        .map_err(|_| ProtocolError::MalformedStatus(line.to_owned()).into())
 }
 
 /// Build the arguments to the SSH program, following upstream's
@@ -958,8 +983,8 @@ mod tests {
         let canned = b"000fstatus 200\n0000";
         let mut s = stream(canned);
         match s.read_status_until_delim() {
-            Err(ConnectionError::Protocol(msg)) => {
-                assert!(msg.contains("flush"), "got: {msg}");
+            Err(ConnectionError::Protocol(e)) => {
+                assert_eq!(e, ProtocolError::Unexpected("flush before delim"));
             }
             other => panic!("expected Protocol error, got {other:?}"),
         }
@@ -993,8 +1018,8 @@ mod tests {
         let mut s = stream(canned);
         let mut out = Vec::new();
         match s.copy_data_until_flush(&mut out) {
-            Err(ConnectionError::Protocol(msg)) => {
-                assert!(msg.contains("delim"), "got: {msg}");
+            Err(ConnectionError::Protocol(e)) => {
+                assert_eq!(e, ProtocolError::Unexpected("delim mid-data"));
             }
             other => panic!("expected Protocol error, got {other:?}"),
         }
@@ -1165,8 +1190,8 @@ mod tests {
             Operation::Upload,
         );
         match Connection::spawn(&config) {
-            Err(ConnectionError::Protocol(msg)) => {
-                assert!(msg.contains("version=1"), "got: {msg}");
+            Err(ConnectionError::Protocol(e)) => {
+                assert_eq!(e, ProtocolError::NoVersion1);
             }
             Err(other) => panic!("unexpected error: {other:?}"),
             Ok(_) => panic!("expected handshake to fail"),

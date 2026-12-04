@@ -162,7 +162,7 @@ impl Pool {
         }
         let slot_idx = chosen
             .or(fallback_vacant)
-            .ok_or_else(|| ConnectionError::Protocol("all SSH pool slots are in use".into()))?;
+            .ok_or(ConnectionError::PoolFull)?;
 
         let connection = match std::mem::replace(&mut slots[slot_idx], SlotState::InUse) {
             SlotState::Available(conn) => conn,
@@ -431,10 +431,8 @@ mod tests {
         let pool = Pool::new(config, 1).expect("pool spawn");
         let _guard = pool.acquire().expect("first acquire");
         match pool.acquire() {
-            Err(ConnectionError::Protocol(msg)) => {
-                assert!(msg.contains("slots are in use"), "got: {msg}");
-            }
-            Err(other) => panic!("expected Protocol error, got {other:?}"),
+            Err(ConnectionError::PoolFull) => {}
+            Err(other) => panic!("expected PoolFull, got {other:?}"),
             Ok(_) => panic!("expected acquire to fail"),
         }
     }

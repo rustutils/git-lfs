@@ -99,7 +99,7 @@ impl SshBackend {
         let backend = self.clone();
         match tokio::task::spawn_blocking(move || backend.dispatch(op)).await {
             Ok(transport) => transport,
-            Err(e) => Transport::NoFallback(ConnectionError::Failed(e.to_string())),
+            Err(e) => Transport::NoFallback(ConnectionError::Task(std::sync::Arc::new(e))),
         }
     }
 

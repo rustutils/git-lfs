@@ -103,7 +103,8 @@ impl LfsFetcher {
             .as_deref()
             .map(|u| clients.for_url(u))
             .unwrap_or_else(|| Ok(reqwest::Client::default()));
-        let action_clients = HttpClients::per_url(move |url| clients.for_url(url));
+        let action_clients =
+            HttpClients::per_url(move |url| clients.for_url(url).map_err(Into::into));
         let api = build_api_client_with(repo, remote, operation, http);
         let mut transfer_config = transfer_config_for(repo.config(), endpoint_url.as_deref());
         transfer_config.remote = match remote {

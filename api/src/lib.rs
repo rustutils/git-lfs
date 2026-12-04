@@ -85,9 +85,9 @@ pub use batch::{
     Action, Actions, BatchRequest, BatchResponse, ObjectError, ObjectResult, ObjectSpec, Operation,
 };
 pub use client::{Client, HeaderSource};
-pub use error::{ApiError, RedirectError, ResponseError, ServerError, TransportError};
 #[doc(hidden)]
-pub use error::{parse_retry_after, with_causes};
+pub use error::parse_retry_after;
+pub use error::{ApiError, RedirectError, ResponseError, ServerError, TransportError};
 pub use locks::{
     CreateLockError, CreateLockRequest, DeleteLockRequest, ListLocksFilter, LockList,
     VerifyLocksRequest, VerifyLocksResponse,
