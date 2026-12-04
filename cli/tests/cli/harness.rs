@@ -473,6 +473,11 @@ impl Test {
                 "GIT_CEILING_DIRECTORIES",
                 self.root.path().parent().unwrap(),
             );
+        // Under coverage tools like cargo-llvm-cov, instrumented binaries
+        // otherwise write their profiles into the test's working directory.
+        if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+            command.env("LLVM_PROFILE_FILE", profile);
+        }
         Cmd {
             command,
             stdin: Some(Vec::new()),
