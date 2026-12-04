@@ -611,7 +611,12 @@ fn config_lfs_storage() {
         (
             "config-storage-relative",
             "../relative-storage",
-            t.dir().join("config-storage-relative/relative-storage"),
+            // Taken from the git dir, which Git reports with its symlinks
+            // resolved. An absolute setting is used as given.
+            t.dir()
+                .canonicalize()
+                .unwrap()
+                .join("config-storage-relative/relative-storage"),
         ),
     ] {
         let repo = t.init(name);
@@ -627,12 +632,6 @@ fn config_lfs_storage() {
             dir.display()
         );
         assert!(!repo.git_dir().join("lfs/objects").exists());
-        let dir = dir
-            .parent()
-            .unwrap()
-            .canonicalize()
-            .unwrap()
-            .join(dir.file_name().unwrap());
         let run = repo.lfs(["env"]).ok();
         for line in [
             format!("LfsStorageDir={}", dir.display()),

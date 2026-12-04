@@ -624,14 +624,16 @@ fn has_uncommitted_changes(root: &Path, path: &str) -> bool {
 /// Turn `file` into a path relative to the repository root, with `/`
 /// separators, for the locking API.
 ///
-/// Like upstream's `lockPath`, symlinks aren't followed: with
-/// `folder1/folder2` a symlink, `folder1/folder2/a.dat` is sent as typed,
-/// which `t-lock.sh` checks. Directories, the root, and paths outside the
-/// repository are rejected.
+/// Like upstream's `lockPath`, symlinks in a relative path aren't followed:
+/// with `folder1/folder2` a symlink, `folder1/folder2/a.dat` is sent as
+/// typed, which `t-lock.sh` checks. An absolute path has its symlinks
+/// resolved, so it matches the repository root Git reports even when it
+/// goes through a symlink like macOS's `/var`. Directories, the root, and
+/// paths outside the repository are rejected.
 fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String, String> {
     let file_path = Path::new(file);
     let abs = if file_path.is_absolute() {
-        file_path.to_path_buf()
+        canonicalize_lenient(file_path)
     } else {
         cwd.join(file_path)
     };
@@ -652,6 +654,23 @@ fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String,
     }
 
     Ok(s)
+}
+
+/// Resolve the symlinks in `path`. When it doesn't exist, as when unlocking
+/// a deleted file, resolve its parent and keep the file name. Upstream
+/// errors there instead.
+fn canonicalize_lenient(path: &Path) -> PathBuf {
+    if let Ok(p) = path.canonicalize() {
+        return p;
+    }
+    let cleaned = lexical_clean(path);
+    match (cleaned.parent(), cleaned.file_name()) {
+        (Some(parent), Some(name)) => parent
+            .canonicalize()
+            .map(|p| p.join(name))
+            .unwrap_or(cleaned.clone()),
+        _ => cleaned,
+    }
 }
 
 /// Remove `.` and `..` components without touching the filesystem.
@@ -726,8 +745,10 @@ mod tests {
     fn resolve_lock_path_absolute() {
         let tmp = init_repo();
         std::fs::write(tmp.path().join("a.bin"), b"x").unwrap();
+        // Git reports the root with its symlinks resolved.
+        let root = tmp.path().canonicalize().unwrap();
         let abs = tmp.path().join("a.bin");
-        let path = resolve_lock_path(tmp.path(), tmp.path(), abs.to_str().unwrap()).unwrap();
+        let path = resolve_lock_path(&root, &root, abs.to_str().unwrap()).unwrap();
         assert_eq!(path, "a.bin");
     }
 
