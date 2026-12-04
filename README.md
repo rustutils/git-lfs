@@ -78,7 +78,7 @@ package is called `git-lfs-rs`, and installs the `git-lfs` command.
 archives with the binary and the man pages. The Linux binaries are static, so
 they run on any distribution. To install the latest into `~/.local`:
 
-    curl -fsSL https://github.com/rustutils/git-lfs/releases/latest/download/git-lfs-x86_64-linux.tar.zst \
+    curl -fsSL https://gitlab.com/rustutils/git-lfs/-/releases/permalink/latest/downloads/git-lfs-x86_64-linux.tar.zst \
       | tar --zstd -x --strip-components=1 -C ~/.local
 
 **Cargo** (any platform with a Rust toolchain):
