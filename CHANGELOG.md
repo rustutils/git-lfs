@@ -8,6 +8,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `GIT_TRACE` set to an absolute path writes the trace to that file, and set
+  to a number of 3 or more, to that file descriptor, like upstream and Git.
+  Before, the trace always went to stderr.
+
 ### Changed
 
 - Commands start fewer Git processes again, because the repository's

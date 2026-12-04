@@ -96,6 +96,7 @@ mod submodule;
 mod submodule_lfsconfig;
 mod submodule_recurse;
 mod tempfile;
+mod trace;
 mod track;
 mod track_attrs;
 mod track_wildcards;
