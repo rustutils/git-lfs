@@ -152,7 +152,10 @@ fn ref_updates(
             .arg("--");
         let out = command
             .output()
-            .map_err(|e| git_lfs_git::Error::spawn(&command, e))?;
+            .map_err(|e| git_lfs_git::Error::LookUpRef {
+                name: name.to_string_lossy().into_owned(),
+                source: git_lfs_git::CommandError::spawn(&command, e),
+            })?;
         let full = String::from_utf8_lossy(&out.stdout);
         let full = full.lines().next().unwrap_or_default();
         let remote_ref = match full.strip_prefix("refs/heads/") {

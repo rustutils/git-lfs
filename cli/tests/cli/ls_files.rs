@@ -677,10 +677,10 @@ fn ls_files_invalid_pattern() {
     }
 }
 
-/// A ref Git can't resolve fails with the Git command that was run and what
-/// Git said, each on its own line.
+/// A ref Git can't resolve fails with what was being done, then the Git
+/// command that was run, then what Git said, each on its own line.
 #[test]
-fn ls_files_unknown_ref_names_the_git_command() {
+fn ls_files_unknown_ref_says_what_failed() {
     let t = Test::new();
     let repo = t.init("ls-files-unknown-ref");
     repo.write("a.txt", "a\n");
@@ -689,12 +689,13 @@ fn ls_files_unknown_ref_names_the_git_command() {
     assert_eq!(run.code(), Some(2), "{run}");
     let stderr = run.stderr();
     let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines[0], r#"can't read the tree of "nope""#, "{run}");
     assert_eq!(
-        lines[0], "running git ls-tree --full-tree -r -z nope",
+        lines[1], "  -> running git ls-tree --full-tree -r -z nope",
         "{run}"
     );
     assert!(
-        lines[1].starts_with("  -> exited with code 128: fatal: "),
+        lines[2].starts_with("  -> exited with code 128: fatal: "),
         "{run}"
     );
 }

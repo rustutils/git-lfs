@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::Error;
+use crate::{CommandError, Error};
 
 /// One changed path from [`diff_index`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -48,6 +48,18 @@ impl DiffEntry {
 /// update-index -q --refresh`, so a file whose timestamps or permissions
 /// changed but whose content didn't isn't reported.
 pub fn diff_index(cwd: &Path, refname: &str, cached: bool) -> Result<Vec<DiffEntry>, Error> {
+    diff_index_command(cwd, refname, cached).map_err(|source| Error::DiffIndex {
+        reference: refname.to_owned(),
+        source,
+    })
+}
+
+/// [`diff_index`], with the error from the `git` command it runs.
+fn diff_index_command(
+    cwd: &Path,
+    refname: &str,
+    cached: bool,
+) -> Result<Vec<DiffEntry>, CommandError> {
     if !cached {
         // Best effort: if the index can't be written, such as while
         // another Git command holds its lock, diff-index still works.
@@ -64,7 +76,7 @@ pub fn diff_index(cwd: &Path, refname: &str, cached: bool) -> Result<Vec<DiffEnt
     }
     command.arg(refname);
     let out = crate::error::checked_output(&mut command)?;
-    parse(&out.stdout).map_err(|what| Error::unexpected(&command, what))
+    parse(&out.stdout).map_err(|what| CommandError::unexpected(&command, what))
 }
 
 /// One record of `git diff-index -z` output, before its names are

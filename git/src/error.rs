@@ -1,4 +1,9 @@
 //! Errors from running `git`.
+//!
+//! An [`Error`] says what a function of this crate was doing, such as
+//! reading a tree. Its source is the [`CommandError`] for the `git`
+//! command that failed, which names the command, and that one's source is
+//! the [`CommandFailure`], which says why.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -6,19 +11,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// An error from running `git`.
-#[derive(Debug, thiserror::Error)]
+/// What failed, with the `git` command that failed as its source.
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    /// A `git` command failed. The message names the command, and the
-    /// source says why.
-    #[error("running {command}")]
-    Command {
-        /// The command, as `git` and its arguments, without `-C <dir>`.
-        command: GitCommand,
-        #[source]
-        source: CommandFailure,
-    },
     /// The directory isn't in a Git repository. Holds git's message.
     #[error("{0}")]
     NotARepository(String),
@@ -26,6 +22,194 @@ pub enum Error {
     /// directory is inside the Git directory. Holds git's message.
     #[error("{0}")]
     NoWorkTree(String),
+    /// Finding the repository's directories failed.
+    #[error("can't find the repository")]
+    FindRepository {
+        #[source]
+        source: CommandError,
+    },
+    /// Reading the Git config failed.
+    #[error("can't read the Git config")]
+    ReadConfig {
+        #[source]
+        source: CommandError,
+    },
+    /// Reading `.lfsconfig` failed.
+    #[error("can't read .lfsconfig")]
+    ReadLfsConfig {
+        #[source]
+        source: CommandError,
+    },
+    /// Reading a key from the Git config failed.
+    #[error("can't read {key} from the Git config")]
+    GetConfig {
+        key: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Setting a key in the Git config failed.
+    #[error("can't set {key} in the Git config")]
+    SetConfig {
+        key: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Removing a key from the Git config failed.
+    #[error("can't unset {key} in the Git config")]
+    UnsetConfig {
+        key: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Finding the branch `HEAD` points at failed.
+    #[error("can't find the current branch")]
+    CurrentBranch {
+        #[source]
+        source: CommandError,
+    },
+    /// Looking up a ref, such as `HEAD`, failed.
+    #[error("can't look up {name:?}")]
+    LookUpRef {
+        name: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Listing the remotes failed.
+    #[error("can't list the remotes")]
+    ListRemotes {
+        #[source]
+        source: CommandError,
+    },
+    /// Listing the refs failed.
+    #[error("can't list the refs")]
+    ListRefs {
+        #[source]
+        source: CommandError,
+    },
+    /// Listing the worktrees failed.
+    #[error("can't list the worktrees")]
+    ListWorktrees {
+        #[source]
+        source: CommandError,
+    },
+    /// Listing the objects the given refs reach failed.
+    #[error("can't list the objects in {}", list(refs))]
+    ListObjects {
+        refs: Vec<String>,
+        #[source]
+        source: CommandError,
+    },
+    /// Reading objects from the object database failed.
+    #[error("can't read objects from the repository")]
+    ReadObjects {
+        #[source]
+        source: CommandError,
+    },
+    /// Reading one object failed.
+    #[error("can't read object {name:?}")]
+    ReadObject {
+        name: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Reading the tree of a ref or commit failed.
+    #[error("can't read the tree of {reference:?}")]
+    ReadTree {
+        reference: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Finding the pointers in a ref's recent history failed.
+    #[error("can't scan the history of {reference:?}")]
+    ScanHistory {
+        reference: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Finding the pointers in the index failed.
+    #[error("can't scan the index")]
+    ScanIndex {
+        #[source]
+        source: CommandError,
+    },
+    /// Finding the pointers in the stash failed.
+    #[error("can't scan the stash")]
+    ScanStash {
+        #[source]
+        source: CommandError,
+    },
+    /// Comparing the index with a tree failed.
+    #[error("can't compare the index with {reference:?}")]
+    DiffIndex {
+        reference: String,
+        #[source]
+        source: CommandError,
+    },
+    /// Finding the ID of the empty tree failed.
+    #[error("can't find the ID of the empty tree")]
+    EmptyTree {
+        #[source]
+        source: CommandError,
+    },
+}
+
+/// Refs for a message: quoted, comma-separated, and cut short.
+fn list(refs: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let mut text = refs
+        .iter()
+        .take(SHOWN)
+        .map(|r| format!("{r:?}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    if refs.len() > SHOWN {
+        text.push_str(&format!(" and {} more", refs.len() - SHOWN));
+    }
+    text
+}
+
+impl Error {
+    /// The failed command underneath, if there is one.
+    pub fn command_error(&self) -> Option<&CommandError> {
+        use Error::*;
+        match self {
+            NotARepository(_) | NoWorkTree(_) => None,
+            FindRepository { source }
+            | ReadConfig { source }
+            | ReadLfsConfig { source }
+            | GetConfig { source, .. }
+            | SetConfig { source, .. }
+            | UnsetConfig { source, .. }
+            | CurrentBranch { source }
+            | LookUpRef { source, .. }
+            | ListRemotes { source }
+            | ListRefs { source }
+            | ListWorktrees { source }
+            | ListObjects { source, .. }
+            | ReadObjects { source }
+            | ReadObject { source, .. }
+            | ReadTree { source, .. }
+            | ScanHistory { source, .. }
+            | ScanIndex { source }
+            | ScanStash { source }
+            | DiffIndex { source, .. }
+            | EmptyTree { source } => Some(source),
+        }
+    }
+
+    /// Why the command underneath failed, if there is one.
+    pub fn failure(&self) -> Option<&CommandFailure> {
+        self.command_error().map(CommandError::failure)
+    }
+}
+
+/// A `git` command that failed: the command, and why as its source.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("running {command}")]
+pub struct CommandError {
+    command: GitCommand,
+    #[source]
+    failure: CommandFailure,
 }
 
 /// Why a `git` command failed.
@@ -113,29 +297,35 @@ impl fmt::Display for GitCommand {
     }
 }
 
-impl Error {
+impl CommandError {
     /// The error for `command` failing with `failure`.
-    pub fn command(command: &Command, failure: CommandFailure) -> Self {
-        Self::Command {
+    pub fn new(command: &Command, failure: CommandFailure) -> Self {
+        Self {
             command: GitCommand::of(command),
-            source: failure,
+            failure,
         }
+    }
+
+    /// The error for the command `command` describes failing with
+    /// `failure`, when the [`Command`] is gone.
+    pub fn of(command: GitCommand, failure: CommandFailure) -> Self {
+        Self { command, failure }
     }
 
     /// The error for `command` failing to start.
     pub fn spawn(command: &Command, source: io::Error) -> Self {
-        Self::command(command, CommandFailure::Spawn(source))
+        Self::new(command, CommandFailure::Spawn(source))
     }
 
     /// The error for reading from or writing to `command` failing.
     pub fn io(command: &Command, source: io::Error) -> Self {
-        Self::command(command, CommandFailure::Io(source))
+        Self::new(command, CommandFailure::Io(source))
     }
 
     /// The error for `command` exiting with `code`, having written
     /// `stderr`.
     pub fn exited(command: &Command, code: Option<i32>, stderr: impl AsRef<str>) -> Self {
-        Self::command(
+        Self::new(
             command,
             CommandFailure::Exited {
                 code,
@@ -155,29 +345,17 @@ impl Error {
 
     /// The error for `command` printing something that couldn't be parsed.
     pub fn unexpected(command: &Command, what: impl Into<String>) -> Self {
-        Self::command(command, CommandFailure::UnexpectedOutput(what.into()))
+        Self::new(command, CommandFailure::UnexpectedOutput(what.into()))
     }
 
-    /// Why the command failed, if this is a failed command.
-    pub fn failure(&self) -> Option<&CommandFailure> {
-        match self {
-            Self::Command { source, .. } => Some(source),
-            _ => None,
-        }
+    /// The command, as text.
+    pub fn command(&self) -> &GitCommand {
+        &self.command
     }
-}
 
-/// An I/O error is copied with its kind and message.
-impl Clone for Error {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Command { command, source } => Self::Command {
-                command: command.clone(),
-                source: source.clone(),
-            },
-            Self::NotARepository(m) => Self::NotARepository(m.clone()),
-            Self::NoWorkTree(m) => Self::NoWorkTree(m.clone()),
-        }
+    /// Why it failed.
+    pub fn failure(&self) -> &CommandFailure {
+        &self.failure
     }
 }
 
@@ -253,15 +431,17 @@ impl FileError {
 }
 
 /// Run `command` and return its output, which may be a failure.
-pub(crate) fn output(command: &mut Command) -> Result<Output, Error> {
-    command.output().map_err(|e| Error::spawn(command, e))
+pub(crate) fn output(command: &mut Command) -> Result<Output, CommandError> {
+    command
+        .output()
+        .map_err(|e| CommandError::spawn(command, e))
 }
 
 /// Run `command` and return its output if it succeeded.
-pub(crate) fn checked_output(command: &mut Command) -> Result<Output, Error> {
+pub(crate) fn checked_output(command: &mut Command) -> Result<Output, CommandError> {
     let out = output(command)?;
     if !out.status.success() {
-        return Err(Error::from_output(command, &out));
+        return Err(CommandError::from_output(command, &out));
     }
     Ok(out)
 }
@@ -301,13 +481,19 @@ mod tests {
     fn exit_messages() {
         let mut cmd = Command::new("git");
         cmd.args(["rev-parse", "nope"]);
-        let err = Error::exited(&cmd, Some(128), "fatal: bad revision 'nope'\n");
+        let err = CommandError::exited(&cmd, Some(128), "fatal: bad revision 'nope'\n");
         assert_eq!(err.to_string(), "running git rev-parse nope");
         assert_eq!(
-            err.failure().unwrap().to_string(),
+            err.failure().to_string(),
             "exited with code 128: fatal: bad revision 'nope'"
         );
-        let err = Error::exited(&cmd, None, "");
-        assert_eq!(err.failure().unwrap().to_string(), "killed by a signal");
+        let err = CommandError::exited(&cmd, None, "");
+        assert_eq!(err.failure().to_string(), "killed by a signal");
+    }
+
+    #[test]
+    fn many_refs_are_cut_short() {
+        let refs: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).into();
+        assert_eq!(list(&refs), r#""a", "b", "c" and 2 more"#);
     }
 }

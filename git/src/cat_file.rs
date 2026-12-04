@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use crate::child_stderr::Drain;
-use crate::{CommandFailure, Error, GitCommand};
+use crate::{CommandError, CommandFailure, Error, GitCommand};
 
 /// An object header, from [`CatFileBatchCheck::check`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,19 +69,19 @@ struct Process {
 
 impl Process {
     /// Start `git cat-file <option>` in `cwd`.
-    fn spawn(cwd: &Path, option: &'static str) -> Result<Self, Error> {
+    fn spawn(cwd: &Path, option: &'static str) -> Result<Self, CommandError> {
         let mut command = Command::new("git");
         command.arg("-C").arg(cwd).args(["cat-file", option]);
         Self::start(command)
     }
 
-    fn start(mut command: Command) -> Result<Self, Error> {
+    fn start(mut command: Command) -> Result<Self, CommandError> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| Error::spawn(&command, e))?;
+            .map_err(|e| CommandError::spawn(&command, e))?;
         Ok(Self {
             command: GitCommand::of(&command),
             stdin: child.stdin.take(),
@@ -92,21 +92,18 @@ impl Process {
     }
 
     /// The error for this process failing with `source`.
-    fn error(&self, source: CommandFailure) -> Error {
-        Error::Command {
-            command: self.command.clone(),
-            source,
-        }
+    fn error(&self, source: CommandFailure) -> CommandError {
+        CommandError::of(self.command.clone(), source)
     }
 
     /// The error for reading from or writing to it failing.
-    fn io(&self, e: io::Error) -> Error {
+    fn io(&self, e: io::Error) -> CommandError {
         self.error(CommandFailure::Io(e))
     }
 
     /// Ask for the object named `oid`, and read the header line of the
     /// reply.
-    fn request(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
+    fn request(&mut self, oid: &str) -> Result<CatFileHeader, CommandError> {
         let Some(stdin) = self.stdin.as_mut() else {
             return Err(self.io(io::Error::new(
                 io::ErrorKind::BrokenPipe,
@@ -127,13 +124,13 @@ impl Process {
     }
 
     /// Read exactly `buf.len()` bytes of the reply.
-    fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+    fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), CommandError> {
         self.stdout.read_exact(buf).map_err(|e| self.io(e))
     }
 
     /// The error for a process that exited before it replied, with what it
     /// wrote to stderr.
-    fn exited(&mut self) -> Error {
+    fn exited(&mut self) -> CommandError {
         drop(self.stdin.take());
         let code = self.child.wait().ok().and_then(|status| status.code());
         let stderr = self.stderr.finish();
@@ -152,13 +149,19 @@ impl Drop for Process {
 impl CatFileBatchCheck {
     /// Start `git cat-file --batch-check` in `cwd`.
     pub fn spawn(cwd: &Path) -> Result<Self, Error> {
-        let process = Process::spawn(cwd, "--batch-check")?;
-        Ok(Self { process })
+        Process::spawn(cwd, "--batch-check")
+            .map(|process| Self { process })
+            .map_err(|source| Error::ReadObjects { source })
     }
 
     /// Read the header of the object named `oid`.
     pub fn check(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
-        self.process.request(oid)
+        self.process
+            .request(oid)
+            .map_err(|source| Error::ReadObject {
+                name: oid.to_owned(),
+                source,
+            })
     }
 }
 
@@ -170,8 +173,9 @@ pub struct CatFileBatch {
 impl CatFileBatch {
     /// Start `git cat-file --batch` in `cwd`.
     pub fn spawn(cwd: &Path) -> Result<Self, Error> {
-        let process = Process::spawn(cwd, "--batch")?;
-        Ok(Self { process })
+        Process::spawn(cwd, "--batch")
+            .map(|process| Self { process })
+            .map_err(|source| Error::ReadObjects { source })
     }
 
     /// Read the object named `oid` if it's smaller than `limit` bytes.
@@ -180,6 +184,19 @@ impl CatFileBatch {
     /// skipped without being held in memory, which is what a search for
     /// pointers wants.
     pub fn read_below(&mut self, oid: &str, limit: u64) -> Result<Option<BlobContent>, Error> {
+        self.read_below_command(oid, limit)
+            .map_err(|source| Error::ReadObject {
+                name: oid.to_owned(),
+                source,
+            })
+    }
+
+    /// [`Self::read_below`], with the error from the `git` command it runs.
+    fn read_below_command(
+        &mut self,
+        oid: &str,
+        limit: u64,
+    ) -> Result<Option<BlobContent>, CommandError> {
         let header = self.process.request(oid)?;
         match header {
             CatFileHeader::Missing { .. } => Ok(None),
@@ -213,6 +230,14 @@ impl CatFileBatch {
 
     /// Read the object named `oid`, or `None` if it's missing.
     pub fn read(&mut self, oid: &str) -> Result<Option<BlobContent>, Error> {
+        self.read_command(oid).map_err(|source| Error::ReadObject {
+            name: oid.to_owned(),
+            source,
+        })
+    }
+
+    /// [`Self::read`], with the error from the `git` command it runs.
+    fn read_command(&mut self, oid: &str) -> Result<Option<BlobContent>, CommandError> {
         let header = self.process.request(oid)?;
         match header {
             CatFileHeader::Missing { .. } => Ok(None),
@@ -448,7 +473,7 @@ mod tests {
         let mut process = Process::start(command).unwrap();
         let error = process.request("HEAD").unwrap_err();
         assert_eq!(error.to_string(), "running git cat-file --batch");
-        let failure = error.failure().unwrap().to_string();
+        let failure = error.failure().to_string();
         assert!(
             failure.starts_with("exited with code 128: fatal: not a git repository"),
             "{failure}"

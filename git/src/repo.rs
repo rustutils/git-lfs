@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use crate::{Config, Error};
+use crate::{CommandError, Config, Error};
 
 /// A directory, the repository it's in, and that repository's config.
 ///
@@ -46,7 +46,7 @@ impl Repo {
     pub fn open(cwd: &Path) -> Result<Self, Error> {
         let layout = match read_layout(cwd) {
             // Git couldn't be run at all.
-            Err(e @ Error::Command { .. }) => return Err(e),
+            Err(e @ Error::FindRepository { .. }) => return Err(e),
             layout => layout,
         };
         let (work_tree, bare) = match &layout {
@@ -191,7 +191,8 @@ fn read_layout(cwd: &Path) -> Result<Layout, Error> {
         "--is-bare-repository",
         "--show-toplevel",
     ]);
-    let out = crate::error::output(&mut command)?;
+    let out =
+        crate::error::output(&mut command).map_err(|source| Error::FindRepository { source })?;
     let stderr = || String::from_utf8_lossy(&out.stderr).trim().to_owned();
     let mut lines = out
         .stdout
@@ -223,6 +224,11 @@ fn read_layout(cwd: &Path) -> Result<Layout, Error> {
 
 /// The short name of the branch `HEAD` points at, if it points at one.
 fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
+    read_current_branch_command(cwd).map_err(|source| Error::CurrentBranch { source })
+}
+
+/// [`read_current_branch`], with the error from the `git` command it runs.
+fn read_current_branch_command(cwd: &Path) -> Result<Option<String>, CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -236,12 +242,17 @@ fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
         }
         // 1 is a detached `HEAD`.
         Some(1) => Ok(None),
-        _ => Err(Error::from_output(&command, &out)),
+        _ => Err(CommandError::from_output(&command, &out)),
     }
 }
 
 /// The output of `git remote`.
 fn read_remotes(cwd: &Path) -> Result<Vec<String>, Error> {
+    read_remotes_command(cwd).map_err(|source| Error::ListRemotes { source })
+}
+
+/// [`read_remotes`], with the error from the `git` command it runs.
+fn read_remotes_command(cwd: &Path) -> Result<Vec<String>, CommandError> {
     Ok(crate::run_git(cwd, &["remote"])?
         .lines()
         .filter(|l| !l.is_empty())
@@ -424,8 +435,9 @@ mod tests {
         );
         // Asking again gives the remembered error.
         let err = repo.current_branch().unwrap_err();
+        assert_eq!(err.to_string(), "can't find the current branch");
         assert_eq!(
-            err.to_string(),
+            err.command_error().unwrap().to_string(),
             "running git symbolic-ref --quiet --short HEAD"
         );
         let failure = err.failure().unwrap().to_string();

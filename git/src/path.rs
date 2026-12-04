@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{Error, run_git};
+use crate::{CommandError, Error, run_git};
 
 /// Expand a leading `~` or `~/` in a path setting to `$HOME`, as Git does.
 ///
@@ -33,6 +33,11 @@ pub fn expand_tilde(path: &str) -> PathBuf {
 /// The path is absolute if `cwd` is. [`Repo::common_dir`](crate::Repo::common_dir)
 /// is the same, looked up once.
 pub(crate) fn git_common_dir(cwd: &Path) -> Result<PathBuf, Error> {
+    git_common_dir_command(cwd).map_err(|source| Error::FindRepository { source })
+}
+
+/// [`git_common_dir`], with the error from the `git` command it runs.
+fn git_common_dir_command(cwd: &Path) -> Result<PathBuf, CommandError> {
     let raw = run_git(cwd, &["rev-parse", "--git-common-dir"])?;
     let p = PathBuf::from(&raw);
     // `--git-common-dir` can print a path relative to `cwd`, such as
@@ -76,6 +81,11 @@ pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
 /// It stands in for `HEAD` before the first commit. Git knows it without
 /// it being in the object database.
 pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
+    empty_tree_command(cwd).map_err(|source| Error::EmptyTree { source })
+}
+
+/// [`empty_tree`], with the error from the `git` command it runs.
+fn empty_tree_command(cwd: &Path) -> Result<String, CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -84,7 +94,7 @@ pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
         .stdin(std::process::Stdio::null());
     let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::from_output(&command, &out));
+        return Err(CommandError::from_output(&command, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }

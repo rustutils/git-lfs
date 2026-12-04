@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::Error;
+use crate::{CommandError, Error};
 
 /// One object printed by `git rev-list --objects`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,21 @@ pub fn rev_list_with_args(
     exclude: &[&str],
     extra_cmdline_args: &[&str],
 ) -> Result<Vec<RevListEntry>, Error> {
+    rev_list_with_args_command(cwd, include, exclude, extra_cmdline_args).map_err(|source| {
+        Error::ListObjects {
+            refs: include.iter().map(|r| (*r).to_owned()).collect(),
+            source,
+        }
+    })
+}
+
+/// [`rev_list_with_args`], with the error from the `git` command it runs.
+fn rev_list_with_args_command(
+    cwd: &Path,
+    include: &[&str],
+    exclude: &[&str],
+    extra_cmdline_args: &[&str],
+) -> Result<Vec<RevListEntry>, CommandError> {
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd);
     command.args(["rev-list", "--objects", "--do-walk"]);
@@ -59,8 +74,8 @@ pub fn rev_list_with_args(
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .map_err(|e| Error::spawn(&command, e))?;
-    let io = |e| Error::io(&command, e);
+        .map_err(|e| CommandError::spawn(&command, e))?;
+    let io = |e| CommandError::io(&command, e);
 
     {
         let mut stdin = child.stdin.take().expect("piped");
@@ -86,7 +101,7 @@ pub fn rev_list_with_args(
     let status = child.wait().map_err(io)?;
     if !status.success() {
         // Its stderr went to the user's terminal.
-        return Err(Error::exited(&command, status.code(), ""));
+        return Err(CommandError::exited(&command, status.code(), ""));
     }
     Ok(entries)
 }

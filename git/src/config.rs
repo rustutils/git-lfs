@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use crate::Error;
+use crate::{CommandError, Error};
 
 /// Which config file `git config` operates on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,14 @@ impl ConfigScope {
 /// matches upstream, which doesn't tell an unset key from an unreadable
 /// scope either.
 pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, Error> {
+    get_command(cwd, scope, key).map_err(|source| Error::GetConfig {
+        key: key.to_owned(),
+        source,
+    })
+}
+
+/// [`get`], with the error from the `git` command it runs.
+fn get_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -57,7 +65,7 @@ pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, 
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset key, 128 and 129 an unreadable scope.
         Some(1) | Some(128) | Some(129) => Ok(None),
-        _ => Err(Error::from_output(&command, &out)),
+        _ => Err(CommandError::from_output(&command, &out)),
     }
 }
 
@@ -87,6 +95,14 @@ pub fn env_bool(name: &str, default: bool) -> bool {
 /// Set `key = value` in the given scope, in place of every value the key
 /// has there.
 pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), Error> {
+    set_command(cwd, scope, key, value).map_err(|source| Error::SetConfig {
+        key: key.to_owned(),
+        source,
+    })
+}
+
+/// [`set`], with the error from the `git` command it runs.
+fn set_command(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -96,7 +112,7 @@ pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(),
     if out.status.success() {
         Ok(())
     } else {
-        Err(Error::from_output(&command, &out))
+        Err(CommandError::from_output(&command, &out))
     }
 }
 
@@ -104,6 +120,14 @@ pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(),
 ///
 /// Returns `Ok(())` if the key wasn't set.
 pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
+    unset_command(cwd, scope, key).map_err(|source| Error::UnsetConfig {
+        key: key.to_owned(),
+        source,
+    })
+}
+
+/// [`unset`], with the error from the `git` command it runs.
+fn unset_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -114,7 +138,7 @@ pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
         Some(0) => Ok(()),
         // `git config --unset-all` exits 5 when the key isn't set.
         Some(5) => Ok(()),
-        _ => Err(Error::from_output(&command, &out)),
+        _ => Err(CommandError::from_output(&command, &out)),
     }
 }
 
@@ -229,15 +253,13 @@ impl Config {
             .arg("-C")
             .arg(cwd)
             .args(["config", "--includes", "--list", "--null"]);
-        let out = crate::error::output(&mut command)?;
-        if !out.status.success() {
-            return Err(Error::from_output(&command, &out));
-        }
+        let out = crate::error::checked_output(&mut command)
+            .map_err(|source| Error::ReadConfig { source })?;
         let git = parse_list_entries(&out.stdout);
         let root = work_tree.unwrap_or(cwd);
         let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, root, bare) {
             Ok(entries) => (entries.unwrap_or_default(), None),
-            Err(e) => (ConfigList::new(), Some(e)),
+            Err(source) => (ConfigList::new(), Some(Error::ReadLfsConfig { source })),
         };
         Ok(Self {
             lfsconfig_error,
@@ -401,7 +423,7 @@ fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
 /// index, then `HEAD`, or only `HEAD` in a bare repository. The first one
 /// found wins. t-config 2 covers the index case, staging the file with
 /// `git read-tree` without writing it to the working tree.
-fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigList>, Error> {
+fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigList>, CommandError> {
     if !bare && root.join(".lfsconfig").is_file() {
         return read_lfsconfig_file(root).map(Some);
     }
@@ -412,7 +434,7 @@ fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigLi
 }
 
 /// Read `.lfsconfig` from the working tree at `root`.
-fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
+fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, CommandError> {
     let mut command = Command::new("git");
     command.arg("-C").arg(root).args([
         "config",
@@ -423,7 +445,7 @@ fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
     ]);
     let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::from_output(&command, &out));
+        return Err(CommandError::from_output(&command, &out));
     }
     Ok(parse_list_entries(&out.stdout))
 }
@@ -433,7 +455,7 @@ fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
 ///
 /// Returns `None` whenever `git config` fails, which includes a missing
 /// blob or ref.
-fn read_lfsconfig_blob(cwd: &Path, revision: &str) -> Result<Option<ConfigList>, Error> {
+fn read_lfsconfig_blob(cwd: &Path, revision: &str) -> Result<Option<ConfigList>, CommandError> {
     let blob_arg = format!("--blob={revision}");
     let mut command = Command::new("git");
     command

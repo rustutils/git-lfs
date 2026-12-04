@@ -223,13 +223,23 @@ fn scoped_get(
         .args(["--get", key]);
     let out = command
         .output()
-        .map_err(|e| git_lfs_git::Error::spawn(&command, e))?;
+        .map_err(|e| get_config(key, git_lfs_git::CommandError::spawn(&command, e)))?;
     match out.status.code() {
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset or invalid key, 2 a key without a section, and
         // 128 or 129 an unreadable scope.
         Some(1) | Some(2) | Some(128) | Some(129) => Ok(None),
-        _ => Err(git_lfs_git::Error::from_output(&command, &out)),
+        _ => Err(get_config(
+            key,
+            git_lfs_git::CommandError::from_output(&command, &out),
+        )),
+    }
+}
+
+fn get_config(key: &str, source: git_lfs_git::CommandError) -> git_lfs_git::Error {
+    git_lfs_git::Error::GetConfig {
+        key: key.to_owned(),
+        source,
     }
 }
 

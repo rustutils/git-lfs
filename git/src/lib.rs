@@ -16,9 +16,9 @@
 //! directory inside the repository as their first argument and run `git`
 //! there.
 //!
-//! Functions that run `git` return [`Error`] when it can't be started or
-//! exits with an error. The error names the command and says why it
-//! failed.
+//! Functions that run `git` return an [`Error`] saying what failed, such
+//! as reading a tree. Its source is a [`CommandError`] naming the `git`
+//! command, and that one's source says why it failed.
 
 use std::path::Path;
 use std::process::Command;
@@ -45,7 +45,7 @@ mod wildmatch;
 
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
-pub use error::{CommandFailure, Error, FileAction, FileError, GitCommand};
+pub use error::{CommandError, CommandFailure, Error, FileAction, FileError, GitCommand};
 pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
 pub use path::{expand_tilde, lfs_alternate_dirs};
 pub use repo::Repo;
@@ -67,13 +67,13 @@ pub(crate) fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {
 }
 
 /// Run `git -C <cwd> <args>` and return its trimmed stdout on success.
-pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
+pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, CommandError> {
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd).args(args);
     let out = error::checked_output(&mut command)?;
     String::from_utf8(out.stdout)
         .map(|s| s.trim().to_owned())
-        .map_err(|_| Error::unexpected(&command, "output that isn't UTF-8"))
+        .map_err(|_| CommandError::unexpected(&command, "output that isn't UTF-8"))
 }
 
 #[cfg(test)]

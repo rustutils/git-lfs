@@ -74,6 +74,9 @@ the hints are in `cli/src/error.rs`. For that to read well:
 - **Each layer says one thing.** The outer layers say what failed ("can't
   open object <oid>"). A file error says what was being done to which path
   ("opening file at <path>"). The `io::Error` says why.
+- **The headline is the intent.** How it was done, such as the Git command
+  that was run, is a layer below ("can't read the tree of "main"", then
+  "running git ls-tree ...").
 - **A message leaves out its source.** The wrapped error is a `#[source]`
   field, not `{0}` in the message. `#[error(transparent)]` is fine for a
   pure pass-through.

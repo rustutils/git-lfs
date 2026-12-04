@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::Repo;
-use crate::{Config, Error};
+use crate::{CommandError, Config, Error};
 
 /// The ref to send with download requests: the branch that the current
 /// one merges from.
@@ -69,6 +69,14 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
 ///
 /// Errors when git can't tell, as outside a repository.
 pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
+    head_exists_command(cwd).map_err(|source| Error::LookUpRef {
+        name: "HEAD".to_owned(),
+        source,
+    })
+}
+
+/// [`head_exists`], with the error from the `git` command it runs.
+fn head_exists_command(cwd: &Path) -> Result<bool, CommandError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -78,7 +86,7 @@ pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(Error::from_output(&command, &out)),
+        _ => Err(CommandError::from_output(&command, &out)),
     }
 }
 
@@ -130,6 +138,17 @@ pub fn recent_branches(
     include_remote_branches: bool,
     only_remote: Option<&str>,
 ) -> Result<Vec<RecentRef>, Error> {
+    recent_branches_command(cwd, since, include_remote_branches, only_remote)
+        .map_err(|source| Error::ListRefs { source })
+}
+
+/// [`recent_branches`], with the error from the `git` command it runs.
+fn recent_branches_command(
+    cwd: &Path,
+    since: SystemTime,
+    include_remote_branches: bool,
+    only_remote: Option<&str>,
+) -> Result<Vec<RecentRef>, CommandError> {
     let since_unix: i64 = since
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -202,6 +221,11 @@ pub struct WorktreeEntry {
 /// so there it runs without, as upstream does, and a worktree path with a
 /// newline in it can't be read. A bare main repository is left out.
 pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
+    worktrees_command(cwd).map_err(|source| Error::ListWorktrees { source })
+}
+
+/// [`worktrees`], with the error from the `git` command it runs.
+fn worktrees_command(cwd: &Path) -> Result<Vec<WorktreeEntry>, CommandError> {
     let list = |nul: bool| {
         let mut command = Command::new("git");
         command
@@ -223,9 +247,9 @@ pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
         if out.status.success() {
             return Ok(parse_worktree_list(&out.stdout, b'\n'));
         }
-        return Err(Error::from_output(&command, &out));
+        return Err(CommandError::from_output(&command, &out));
     }
-    Err(Error::from_output(&command, &out))
+    Err(CommandError::from_output(&command, &out))
 }
 
 /// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL
