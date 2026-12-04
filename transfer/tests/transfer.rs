@@ -1125,3 +1125,55 @@ async fn object_the_batch_didnt_ask_for_is_not_uploaded() {
         .count();
     assert_eq!(puts, 0, "uploaded an object that wasn't requested");
 }
+
+/// When a later retry round's batch request fails, the objects that were
+/// already transferred are still in the report.
+#[tokio::test]
+async fn failed_retry_round_keeps_what_succeeded() {
+    const DEF_OID: &str = "cb8379ac2098aa165029e3938a51da0bcecfc008fd6795f401178647f96c5b34";
+    let server = MockServer::start().await;
+    let href = |oid: &str| format!("{}/storage/{oid}", server.uri());
+
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(FlakyResponder::new(vec![
+            ResponseTemplate::new(200).set_body_json(json!({
+                "transfer": "basic",
+                "objects": [
+                    { "oid": ABC_OID, "size": 3,
+                      "actions": { "download": { "href": href(ABC_OID) } } },
+                    { "oid": DEF_OID, "size": 3,
+                      "actions": { "download": { "href": href(DEF_OID) } } },
+                ]
+            })),
+            ResponseTemplate::new(422),
+        ]))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/storage/{ABC_OID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(ABC_BYTES))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/storage/{DEF_OID}")))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+
+    let (_tmp, store, transfer) = make_transfer(&server);
+    let err = transfer
+        .download(
+            vec![ObjectSpec::new(ABC_OID, 3), ObjectSpec::new(DEF_OID, 3)],
+            None,
+            None,
+        )
+        .await
+        .unwrap_err();
+
+    let git_lfs_transfer::TransferError::Partial { report, .. } = err else {
+        panic!("not partial: {err:?}");
+    };
+    assert_eq!(report.succeeded, vec![ABC_OID.to_owned()]);
+    assert!(store.contains(Oid::from_hex(ABC_OID).unwrap()));
+}
