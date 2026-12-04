@@ -247,7 +247,8 @@ mod tests {
     use super::*;
 
     // One EC key, unencrypted and encrypted with the passphrase `pass`,
-    // written by `openssl ec -aes128` and `openssl ec -des3`.
+    // written by `openssl ec` with `-aes128`, `-aes192`, `-aes256`, `-des3`
+    // and `-des`.
     const PLAIN: &str = "-----BEGIN EC PRIVATE KEY-----
 MHcCAQEEILpxYZQpL627enr112TWXerBb7pzwHFVxw4IYRdgjU1QoAoGCCqGSM49
 AwEHoUQDQgAEi60YvGRh9py9spytSXD0ysTXwP0UwJ+WT2BTRvfFGK9ZtTOQoGCf
@@ -261,6 +262,33 @@ DEK-Info: AES-128-CBC,5D429F2CB50593423FE445A37D4A46CF
 y884mNEnM2ZB8Vq/2Mux+94oPLD31G8c/aOH5WTdPGjE5jCqJo3nRV9N+IiKgc7x
 yS8nB70QRNG0YMjggr7fLcqT9fyYgdmNw4QF8bIKflBNfFCFYFjxCSZSWQXwJc+s
 qXZM3mU70uuLPRQldwv5rnFfrep6Bm9wGmKn79M5oYA=
+-----END EC PRIVATE KEY-----
+";
+    const AES192: &str = "-----BEGIN EC PRIVATE KEY-----
+Proc-Type: 4,ENCRYPTED
+DEK-Info: AES-192-CBC,88B7B3553C586EDDED75FE77B2AA243F
+
+/+LOHK8S4vaRnzV0A0FPROb+qLa5kG1Lh1lTHb+uW8DgrHp47va+FFaGC2AfJ0F1
+Q+/+uUBg/rIJqugPbohyhW8nS82wiYNSAfo/QaWFjSOLdGJrS0F7pD0bGLHDtcSZ
+sXbqoTy5oA/4XyCAWQGJe+I51TbwdBB2hukcqmuBtVI=
+-----END EC PRIVATE KEY-----
+";
+    const AES256: &str = "-----BEGIN EC PRIVATE KEY-----
+Proc-Type: 4,ENCRYPTED
+DEK-Info: AES-256-CBC,8EECD6F939CE8127CDB776E491B03198
+
+2givnnhy/+5aCxChx0EVlvPiu/wX+f/anjPOPX6RSaO5J+/POOSax+Vpm28Oc4b3
+aJlNySWSZKf97LOvN9yGtMrfUxdic6Edv80JgLHVn/tXKauzdA5vIPMO/VshJXZi
+k3WRggMTwhzRDZmPadY7rwjQpZRp7oa3QZfNPevFglU=
+-----END EC PRIVATE KEY-----
+";
+    const DES: &str = "-----BEGIN EC PRIVATE KEY-----
+Proc-Type: 4,ENCRYPTED
+DEK-Info: DES-CBC,151E18FC485E6857
+
+McgOUy+SsmWSP99rtxro86LblRjuUesE5r+Qkk+X8rphQ5mo1YfWu79DtO7UQstZ
+Gv5KhS7/+9XkupCvCJURD2HuixyjjCZMzA7Rxz7IQZtMUtYYvgQlqcnMlprbdSup
+VA3YZ7U8GSCRDOPdx3069E20Ocms0eYVUKy9wXtdfa0=
 -----END EC PRIVATE KEY-----
 ";
     const DES3: &str = "-----BEGIN EC PRIVATE KEY-----
@@ -288,10 +316,10 @@ vTTRWtLK1rHw9/Wi0XA93shkHwdzkh4AiUonBdFQkjo=
     }
 
     #[test]
-    fn decrypts_aes_and_triple_des_keys() {
-        for pem in [AES, DES3] {
+    fn decrypts_aes_and_des_keys() {
+        for pem in [AES, AES192, AES256, DES3, DES] {
             let key = encrypted(pem).decrypt(b"pass").unwrap();
-            assert_eq!(key, plain());
+            assert_eq!(key, plain(), "{pem}");
         }
     }
 

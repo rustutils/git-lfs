@@ -718,4 +718,51 @@ VACeLouojjJoT1D5Bxu++bEd5OChRANCAAR9Q8PTTPDk8kmpi7CmbhXa2xGp1xOd
     fn cert_issued_by_another_ca_is_rejected() {
         assert!(handshake(CERT, LEAF, LEAF_KEY).is_err());
     }
+
+    /// The `Cookie` header the jar sends to `url`, or "" for none.
+    fn cookies_for(jar: &Jar, url: &str) -> String {
+        use reqwest::cookie::CookieStore as _;
+        jar.cookies(&url::Url::parse(url).unwrap())
+            .map(|v| v.to_str().unwrap().to_owned())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn netscape_cookie_file_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cookies.txt");
+        let lines = [
+            "# Netscape HTTP Cookie File",
+            "",
+            "example.com\tFALSE\t/\tFALSE\t0\tplain\t1",
+            // HttpOnly only matters to browsers.
+            "#HttpOnly_example.com\tFALSE\t/\tFALSE\t0\thttponly\t2",
+            // Sent only over HTTPS.
+            "example.com\tFALSE\t/\tTRUE\t0\tsecure\t3",
+            // Sent only under its path. The line ends in CRLF.
+            ".example.com\tTRUE\t/repo\tFALSE\t0\tscoped\t4\r",
+            // Malformed: too few fields, and no name.
+            "example.com\tFALSE\t/\tFALSE\t0\tshort",
+            "example.com\tFALSE\t/\tFALSE\t0\t\tnoname",
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap();
+        let jar = load_netscape_cookies(&path).unwrap();
+
+        let mut http = cookies_for(&jar, "http://example.com/");
+        let mut https = cookies_for(&jar, "https://example.com/");
+        let mut repo = cookies_for(&jar, "http://example.com/repo/info/lfs");
+        for header in [&mut http, &mut https, &mut repo] {
+            let mut pairs: Vec<&str> = header.split("; ").collect();
+            pairs.sort_unstable();
+            *header = pairs.join("; ");
+        }
+        assert_eq!(http, "httponly=2; plain=1");
+        assert_eq!(https, "httponly=2; plain=1; secure=3");
+        assert_eq!(repo, "httponly=2; plain=1; scoped=4");
+    }
+
+    #[test]
+    fn missing_cookie_file_gives_no_jar() {
+        assert!(load_netscape_cookies(Path::new("/nonexistent/cookies.txt")).is_none());
+    }
 }
