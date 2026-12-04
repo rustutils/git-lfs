@@ -437,6 +437,18 @@ pub fn forbidden_matches(cwd: &Path, pattern: &str) -> Vec<String> {
         .collect()
 }
 
+/// A pattern argument as [`track`] writes it to `.gitattributes`: without
+/// a leading `./`, and escaped. With `literal_filename`, glob characters
+/// are escaped too.
+pub fn normalize_pattern(pattern: &str, literal_filename: bool) -> String {
+    let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
+    if literal_filename {
+        escape_glob_characters(trimmed)
+    } else {
+        escape_attr_pattern(trimmed)
+    }
+}
+
 /// Add a line for each pattern to `cwd/.gitattributes`.
 ///
 /// The file is only written if a line changed and this isn't a dry run.
@@ -451,12 +463,7 @@ pub fn track(
     let eol = detect_eol(config, &attrs);
     let mut out = Vec::with_capacity(patterns.len());
     for pattern in patterns {
-        let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
-        let normalized = if opts.literal_filename {
-            escape_glob_characters(trimmed)
-        } else {
-            escape_attr_pattern(trimmed)
-        };
+        let normalized = normalize_pattern(pattern, opts.literal_filename);
         let result = attrs.track(&normalized, opts.lockable);
         out.push(TrackedPattern {
             // The escaped form. The caller unescapes it for display,

@@ -89,8 +89,6 @@ come from reading the code.
 - `git lfs migrate import` doesn't print upstream's progress lines, such as
   `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
   It prints the old ref values and a summary instead.
-- `git lfs track` doesn't print `Tracking "<pattern>"` for a pattern it
-  then refuses as forbidden. Upstream prints it first.
 
 ## Deliberate differences from upstream
 

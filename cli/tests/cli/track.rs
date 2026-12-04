@@ -696,17 +696,21 @@ fn track_escapes_backslash_and_hash() {
 }
 
 /// A pattern that matches a forbidden file is left out with a message, and
-/// the other patterns are tracked.
+/// the other patterns are tracked. Like upstream, every pattern gets its
+/// `Tracking` line before the refusal.
 #[test]
 fn track_with_a_forbidden_pattern_tracks_the_others() {
     let t = Test::new();
     let repo = attributes_committed(&t, "track-forbidden-and-others");
     let run = repo.lfs(["track", ".gitattributes", "*.zzz"]).ok();
-    run.has(
-        "Pattern '.gitattributes' matches forbidden file '.gitattributes'. \
-         If you would like to track .gitattributes, modify '.gitattributes' manually.",
-    )
-    .has(r#"Tracking "*.zzz""#);
+    assert_eq!(
+        run.stdout(),
+        "Tracking \".gitattributes\"\n\
+         Tracking \"*.zzz\"\n\
+         Pattern '.gitattributes' matches forbidden file '.gitattributes'. \
+         If you would like to track .gitattributes, modify '.gitattributes' manually.\n",
+        "{run}"
+    );
     assert_eq!(
         repo.read(".gitattributes"),
         "*.zzz filter=lfs diff=lfs merge=lfs -text\n"

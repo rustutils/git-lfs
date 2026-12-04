@@ -79,24 +79,6 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         return list(args.repo, args.json, args.no_excluded);
     }
 
-    // A pattern that matches a forbidden file is left out, as in
-    // upstream, and the others are tracked. t-track.sh greps stdout for
-    // the message.
-    let mut allowed: Vec<String> = Vec::new();
-    for pat in args.patterns {
-        let forbidden = track::forbidden_matches(args.repo.cwd(), pat);
-        for file in &forbidden {
-            println!(
-                "Pattern '{pat}' matches forbidden file '{file}'. If you would like \
-                 to track {file}, modify '.gitattributes' manually."
-            );
-        }
-        if forbidden.is_empty() {
-            allowed.push(pat.clone());
-        }
-    }
-    let any_forbidden = allowed.len() < args.patterns.len();
-
     let lockable = if args.lockable {
         LockableMode::Yes
     } else if args.not_lockable {
@@ -128,9 +110,9 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     let mut already_supported: Vec<String> = Vec::new();
     let mut to_track: Vec<String> = Vec::new();
     if args.no_modify_attrs {
-        to_track.extend(allowed.iter().cloned());
+        to_track.extend(args.patterns.iter().cloned());
     } else {
-        for pat in &allowed {
+        for pat in args.patterns {
             let full = join_repo_relative(&cwd_prefix, pat);
             let already = known_full.iter().any(|(p, lockable_flag)| {
                 *p == full
@@ -145,6 +127,27 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
             }
         }
     }
+
+    // A new pattern that matches a forbidden file is left out, as in
+    // upstream, and the others are tracked. The refusal comes after the
+    // `Tracking` lines. t-track.sh greps stdout for it.
+    let mut refusals: Vec<String> = Vec::new();
+    let mut refused: Vec<String> = Vec::new();
+    to_track.retain(|pat| {
+        let forbidden = track::forbidden_matches(args.repo.cwd(), pat);
+        for file in &forbidden {
+            refusals.push(format!(
+                "Pattern '{pat}' matches forbidden file '{file}'. If you would like \
+                 to track {file}, modify '.gitattributes' manually."
+            ));
+        }
+        if forbidden.is_empty() {
+            true
+        } else {
+            refused.push(pat.clone());
+            false
+        }
+    });
 
     let opts = TrackOptions {
         lockable,
@@ -169,9 +172,14 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     // Report in argument order. `outcome.patterns` holds the arguments
     // that weren't already supported, in order.
     let mut tracked_iter = outcome.patterns.iter();
-    for pat in &allowed {
+    for pat in args.patterns {
         if already_supported.iter().any(|p| p == pat) {
             println!("{} already supported", go_quote(pat));
+            continue;
+        }
+        if refused.iter().any(|p| p == pat) {
+            let display = unescape_attr_pattern(&track::normalize_pattern(pat, args.filename));
+            println!("Tracking {}", go_quote(&display));
             continue;
         }
         let Some(p) = tracked_iter.next() else {
@@ -186,6 +194,10 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
                 println!("{} already supported", go_quote(&display));
             }
         }
+    }
+
+    for refusal in &refusals {
+        println!("{refusal}");
     }
 
     // Files in the index that an added or changed pattern matches get a
@@ -258,7 +270,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     // Like upstream, it's only an error if the forbidden patterns left
     // nothing new to track.
     let added = |p: &track::TrackedPattern| matches!(p.result, TrackResult::Added);
-    if any_forbidden && !outcome.patterns.iter().any(added) {
+    if !refused.is_empty() && !outcome.patterns.iter().any(added) {
         return Ok(1);
     }
     Ok(0)

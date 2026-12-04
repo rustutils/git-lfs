@@ -16,6 +16,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs track` prints `Tracking "<pattern>"` for a pattern it then
+  refuses because it matches a file such as `.gitattributes`, and prints the
+  refusal after the `Tracking` lines, like upstream. A pattern that's already
+  tracked is reported as such, without a refusal.
 - When a batch request fails partway through `git lfs push` or a `git push`,
   the progress line counts the objects uploaded before it, like upstream.
   Before, it showed none.
