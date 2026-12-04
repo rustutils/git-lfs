@@ -455,3 +455,16 @@ fn fsck_checks_staged_files() {
         "objects: openError: c.dat ({c}) could not be checked"
     ));
 }
+
+/// A submodule is skipped, by the object check and the pointer check, as
+/// in upstream.
+#[test]
+fn fsck_with_a_submodule() {
+    let t = Test::new();
+    let repo = two_files(&t, "fsck-submodule");
+    repo.add_submodule("sub");
+    repo.commit_all("add sub");
+
+    assert_output(&repo.lfs(["fsck"]).ok(), "Git LFS fsck OK");
+    assert_output(&repo.lfs(["fsck", "--pointers"]).ok(), "Git LFS fsck OK");
+}

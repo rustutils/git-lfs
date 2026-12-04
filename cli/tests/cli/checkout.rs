@@ -823,3 +823,55 @@ fn checkout_refreshes_the_index_for_a_name_with_a_newline() {
     assert_eq!(repo.read(name), CONTENTS);
     repo.git(["diff-files", "--quiet"]).ok();
 }
+
+/// A file with local changes isn't overwritten, small or too large to be
+/// a pointer, as in upstream.
+#[test]
+fn checkout_keeps_modified_files() {
+    let t = Test::new();
+    let repo = setup(&t);
+    let small = "changed\n";
+    let large = "x".repeat(2048);
+    repo.write("file1.dat", small);
+    repo.write("file2.dat", &large);
+
+    repo.lfs(["checkout"]).ok();
+
+    assert_eq!(repo.read("file1.dat"), small);
+    assert_eq!(repo.read("file2.dat"), large);
+    assert_files(&repo, &["file3.dat"]);
+}
+
+/// A stored object that doesn't match the pointer of a file with an
+/// extension isn't written to the working tree, as in upstream.
+#[test]
+fn checkout_pointer_extension_with_a_corrupt_object() {
+    let t = Test::new();
+    let (repo, _log) = extension_setup(&t, "checkout-extension-corrupt");
+    std::fs::write(repo.local_object_path(&oid("ABC")), "XYZ").unwrap();
+    remove(&repo.path().join("dir1/abc.dat"));
+
+    let run = repo.git(["checkout", "--", "dir1/abc.dat"]);
+    assert_ne!(run.code(), Some(0), "{run}");
+    let written = std::fs::read(repo.path().join("dir1/abc.dat")).unwrap_or_default();
+    assert!(!written.starts_with(b"xyz"), "{written:?}");
+}
+
+/// A pointer that names an extension that isn't configured fails to
+/// smudge, with upstream's message.
+#[test]
+fn checkout_pointer_extension_not_configured() {
+    let t = Test::new();
+    let (repo, _log) = extension_setup(&t, "checkout-extension-unconfigured");
+    repo.git(["config", "--remove-section", "lfs.extension.caseinverter"])
+        .ok();
+    let pointer = repo.git(["cat-file", "-p", "HEAD:dir1/abc.dat"]).ok();
+
+    let run = repo
+        .lfs_command()
+        .args(["smudge", "dir1/abc.dat"])
+        .stdin(pointer.stdout_bytes().to_vec())
+        .run();
+    assert_ne!(run.code(), Some(0), "{run}");
+    run.has("extension 'caseinverter' is not configured");
+}

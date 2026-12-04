@@ -37,6 +37,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs fsck` reports the missing object of a file that's staged but
   not committed. It used to store the object again by cleaning the file,
   when its timestamps looked racy, and then report everything as fine.
+- A pointer naming an extension that isn't configured fails with
+  upstream's message, `extension 'name' is not configured`.
 
 ### Security
 

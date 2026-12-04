@@ -730,6 +730,25 @@ impl Repo<'_> {
         run.stdout().trim().to_owned()
     }
 
+    /// Add a new repository with one commit as the submodule `path`, and
+    /// stage it.
+    pub fn add_submodule(&self, path: &str) {
+        let name = format!("{}-{path}", self.dir.file_name().unwrap().to_string_lossy());
+        let sub = self.test.init(&name);
+        sub.write("s.txt", "in the submodule\n");
+        sub.commit_all("submodule");
+        let url = format!("../{name}");
+        self.git([
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &url,
+            path,
+        ])
+        .ok();
+    }
+
     /// The object ID `rev` names.
     pub fn rev_parse(&self, rev: &str) -> String {
         let run = self.git(["rev-parse", "--verify", rev]).ok();

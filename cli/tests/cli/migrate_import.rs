@@ -1667,3 +1667,37 @@ fn migrate_import_moves_a_branch_that_is_not_utf8() {
     import(&repo, &["--include=*.txt"]).ok();
     assert_eq!(repo.not_utf8_branch(), repo.rev_parse("HEAD"));
 }
+
+/// `--everything` keeps a merge's parents and a submodule, and converts the
+/// files on both sides of the merge, as in upstream.
+#[test]
+fn migrate_import_keeps_merges_and_submodules() {
+    let t = Test::new();
+    let repo = t.init("import-merge-submodule");
+    repo.write("a.txt", "a\n");
+    repo.add_submodule("sub");
+    repo.commit_all("a");
+    let gitlink = repo.rev_parse("HEAD:sub");
+    repo.git(["checkout", "-b", "side"]).ok();
+    repo.write("b.txt", "b\n");
+    repo.commit_all("b");
+    repo.git(["checkout", "-"]).ok();
+    repo.write("c.txt", "c\n");
+    repo.commit_all("c");
+    repo.git(["merge", "--no-ff", "side", "-m", "merge"]).ok();
+
+    import(&repo, &["--everything", "--include=*.txt"]).ok();
+
+    let parents = repo.git(["rev-list", "--parents", "-n1", "HEAD"]).ok();
+    assert_eq!(parents.stdout().split_whitespace().count(), 3, "{parents}");
+    for (rev, path, contents) in [
+        ("HEAD", "a.txt", "a\n"),
+        ("HEAD^2", "b.txt", "b\n"),
+        ("HEAD^1", "c.txt", "c\n"),
+        ("HEAD", "b.txt", "b\n"),
+    ] {
+        repo.assert_pointer(rev, path, &oid(contents), contents.len());
+    }
+    assert_eq!(repo.rev_parse("HEAD:sub"), gitlink);
+    assert_eq!(repo.rev_parse("HEAD~2:sub"), gitlink);
+}

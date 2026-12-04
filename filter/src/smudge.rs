@@ -47,7 +47,7 @@ pub enum SmudgeError {
         source: FetchError,
     },
     /// The pointer names an extension that isn't in the configured list.
-    #[error("extension {name:?} is not configured")]
+    #[error("extension '{name}' is not configured")]
     ExtensionNotConfigured { name: String },
     /// An extension has an empty command.
     #[error("extension {name:?} has no smudge command configured")]

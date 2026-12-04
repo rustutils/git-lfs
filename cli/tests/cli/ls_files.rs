@@ -647,3 +647,17 @@ fn ls_files_all_with_a_branch_that_is_not_utf8() {
     repo.branch_not_utf8("b.dat", "b\n");
     repo.lfs(["ls-files", "--all"]).ok().has("b.dat");
 }
+
+/// A submodule is skipped, and the files around it are listed, as in
+/// upstream.
+#[test]
+fn ls_files_with_a_submodule() {
+    let t = Test::new();
+    let repo = tracked(&t, "repo-submodule");
+    repo.write("a.dat", "a\n");
+    repo.add_submodule("sub");
+    repo.commit_all("add a.dat and sub");
+
+    let run = repo.lfs(["ls-files", "--all"]).ok();
+    assert_eq!(run.stdout(), format!("{} * a.dat\n", &oid("a\n")[..10]));
+}
