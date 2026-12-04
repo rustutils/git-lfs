@@ -187,19 +187,22 @@ test-windows:
     - rustup toolchain install
     - rustup show
     # Git for Windows puts its sh on PATH for the commands it starts, which
-    # run GIT_SSH_COMMAND through it, so the tests get it too. Its bin has
-    # only sh, bash and git. usr\bin would shadow the MSVC linker with a
-    # Unix link.exe. git may be a shim elsewhere, so look above it and in
-    # the usual place.
+    # run GIT_SSH_COMMAND through it, so the tests get it too. git may be a
+    # MinGit without bin\, so search the whole install. The directory is
+    # appended, so a Unix link.exe in usr\bin can't shadow the MSVC linker.
     - |
-      $git = (Get-Command git).Source
-      $dirs = @()
-      for ($d = Split-Path $git; $d; $d = Split-Path $d) { $dirs += $d }
-      $dirs += Join-Path $env:ProgramFiles "Git"
-      $gitdir = $dirs | Where-Object { Test-Path (Join-Path $_ "bin\sh.exe") } | Select-Object -First 1
-      if (-not $gitdir) { throw "no bin\sh.exe above $git or in Program Files" }
-      Write-Output "git is $git, sh is in $gitdir\bin"
-      $env:Path += ";$gitdir\bin"
+      $root = Split-Path (Split-Path (Get-Command git).Source)
+      $sh = Get-ChildItem $root -Recurse -Filter sh.exe -ErrorAction SilentlyContinue |
+        Sort-Object { $_.FullName.Length } | Select-Object -First 1
+      if (-not $sh) {
+        Get-ChildItem $root -Directory | ForEach-Object { $_.FullName }
+        Get-ChildItem $root -Recurse -Filter *.exe -ErrorAction SilentlyContinue |
+          Where-Object { $_.Name -match '^(sh|bash|busybox|dash)' } | ForEach-Object { $_.FullName }
+        Write-Output "no sh.exe under $root"
+        exit 1
+      }
+      Write-Output "sh is $($sh.FullName)"
+      $env:Path += ";$($sh.DirectoryName)"
     - git --version
     - sh -c 'echo sh works'
   script:
