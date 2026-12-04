@@ -727,3 +727,17 @@ fn migrate_info_everything_with_a_branch_that_is_not_utf8() {
     repo.branch_not_utf8("b.bin", "b\n");
     run_info(&repo, &["--everything"], true).ok().has("*.bin");
 }
+
+/// On a detached HEAD, `info` reports on HEAD's history, as in upstream. A
+/// branch that HEAD doesn't reach is left out.
+#[test]
+fn migrate_info_detached_head() {
+    let t = Test::new();
+    let repo = t.init("info-detached");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    repo.write("b.bin", "b\n");
+    repo.commit_all("b");
+    repo.git(["checkout", "-q", "--detach", "HEAD~1"]).ok();
+    run_info(&repo, &[], true).ok().has("*.txt").lacks("*.bin");
+}

@@ -72,3 +72,21 @@ fn fetch_include_first_matching_file() {
 fn fetch_include_second_matching_file() {
     assert_include_fetches("big/b");
 }
+
+/// An invalid pattern in `-I` or `-X` fails `fetch` and `pull`, so a typo
+/// isn't taken as a pattern that matches nothing. Upstream matches nothing
+/// and exits 0.
+#[test]
+fn fetch_and_pull_invalid_pattern() {
+    let t = Test::new();
+    let repo = t.init("fetch-invalid-pattern");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    for command in ["fetch", "pull"] {
+        for flag in ["-I", "-X"] {
+            let run = repo.lfs([command, flag, "[abc"]);
+            assert_eq!(run.code(), Some(2), "{run}");
+            run.has("invalid pattern \"[abc\"");
+        }
+    }
+}

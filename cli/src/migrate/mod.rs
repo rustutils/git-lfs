@@ -86,10 +86,30 @@ impl RefSelection {
     }
 }
 
+impl RefSelection {
+    /// Fail if no ref was named and HEAD is detached.
+    ///
+    /// Import and export rewrite branches. Upstream rewrites the commits
+    /// from a detached HEAD but moves no ref, so nothing visibly changes.
+    pub(super) fn require_branch(&self, repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
+        if self.everything
+            || !self.branches.is_empty()
+            || !git_lfs_git::refs::head_exists(repo.cwd())?
+            || repo.current_branch()?.is_some()
+        {
+            return Ok(());
+        }
+        Err(MigrateError::Other(
+            "HEAD is detached: name a branch to migrate, or use --everything".into(),
+        ))
+    }
+}
+
 /// Resolve the refs to include and exclude in the walk.
 ///
 /// A `^name` argument is an exclude. With no arguments this is the
-/// current branch, or nothing on an unborn or detached HEAD.
+/// current branch, `HEAD` when it's detached, or nothing on an unborn
+/// branch.
 fn resolve_refs(
     repo: &git_lfs_git::Repo,
     sel: &RefSelection,
@@ -110,7 +130,7 @@ fn resolve_refs(
             return Ok((Vec::new(), Vec::new()));
         }
         let Some(head) = repo.current_branch()? else {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((vec!["HEAD".into()], Vec::new()));
         };
         return Ok((vec![head.into()], Vec::new()));
     }

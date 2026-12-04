@@ -606,3 +606,24 @@ fn migrate_export_everything_with_a_branch_that_is_not_utf8() {
     let after = repo.not_utf8_branch();
     assert_eq!(repo.blob(&after, "b.txt").as_deref(), Some("b\n"));
 }
+
+/// On a detached HEAD with no branch named, `export` refuses and moves
+/// nothing, as `import` does.
+#[test]
+fn migrate_export_detached_head() {
+    let t = Test::new();
+    let repo = t.init("export-detached");
+    repo.git(["lfs", "track", "*.bin"]).ok();
+    repo.write("a.bin", "a\n");
+    repo.commit_all("a");
+    repo.git(["checkout", "-q", "--detach"]).ok();
+    let head = repo.rev_parse("HEAD");
+    let run = export(&repo, &["--include=*.bin"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("HEAD is detached: name a branch to migrate, or use --everything");
+    assert_eq!(repo.rev_parse("HEAD"), head);
+    assert_eq!(repo.rev_parse("main"), head);
+
+    export(&repo, &["--include=*.bin", "--everything"]).ok();
+    assert_ne!(repo.rev_parse("main"), head);
+}

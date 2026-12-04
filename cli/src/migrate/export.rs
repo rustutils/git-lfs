@@ -60,6 +60,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 
     ensure_working_copy_clean(repo.cwd(), opts.yes)?;
 
+    opts.refs.require_branch(repo)?;
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(

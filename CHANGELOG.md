@@ -39,6 +39,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   when its timestamps looked racy, and then report everything as fine.
 - A pointer naming an extension that isn't configured fails with
   upstream's message, `extension 'name' is not configured`.
+- `git lfs migrate info` on a detached HEAD reports on HEAD's history, as
+  upstream does. It printed nothing. `import` and `export` refuse a detached
+  HEAD, unless a branch is named or `--everything` is given, and now say
+  so. They failed with "no resolvable refs to migrate".
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches
   the repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

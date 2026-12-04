@@ -473,3 +473,21 @@ fn status_before_the_first_commit_in_a_sha256_repository() {
     repo.lfs(["status"]).ok().has("a.dat (LFS: ");
     repo.lfs(["ls-files"]).ok().has("a.dat");
 }
+
+/// On a detached HEAD, `status` names the commit as `git status` does.
+/// Upstream prints "On branch HEAD".
+#[test]
+fn status_detached_head() {
+    let t = Test::new();
+    let repo = t.init("status-detached");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    repo.git(["checkout", "-q", "--detach"]).ok();
+    let short = repo.git(["rev-parse", "--short", "HEAD"]).ok().stdout();
+    let run = repo.lfs(["status"]).ok();
+    assert_eq!(
+        run.stdout().lines().next(),
+        Some(format!("HEAD detached at {}", short.trim()).as_str()),
+        "{run}"
+    );
+}

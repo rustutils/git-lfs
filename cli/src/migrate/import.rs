@@ -187,6 +187,7 @@ fn selected_refs(
     repo: &git_lfs_git::Repo,
     opts: &ImportOptions,
 ) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
+    opts.refs.require_branch(repo)?;
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
     if include_refs.is_empty() {
         return Err(MigrateError::Other(

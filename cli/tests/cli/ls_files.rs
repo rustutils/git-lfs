@@ -661,3 +661,18 @@ fn ls_files_with_a_submodule() {
     let run = repo.lfs(["ls-files", "--all"]).ok();
     assert_eq!(run.stdout(), format!("{} * a.dat\n", &oid("a\n")[..10]));
 }
+
+/// An invalid pattern in `-I` or `-X` fails, so a typo isn't taken as a
+/// pattern that matches nothing. Upstream matches nothing and exits 0.
+#[test]
+fn ls_files_invalid_pattern() {
+    let t = Test::new();
+    let repo = t.init("ls-files-invalid-pattern");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    for flag in ["-I", "-X"] {
+        let run = repo.lfs(["ls-files", flag, "[abc"]);
+        assert_eq!(run.code(), Some(2), "{run}");
+        run.has("invalid pattern \"[abc\"");
+    }
+}

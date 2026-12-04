@@ -171,6 +171,18 @@ come from reading the code.
 - **`git lfs prune` stops when it can't read an index**, of the main
   worktree or a linked one. Upstream carries on as if nothing were staged
   and deletes the objects of staged files.
+- **`git lfs migrate import` and `export` refuse a detached HEAD** unless
+  a branch is named or `--everything` is given. Upstream rewrites HEAD's
+  history but leaves HEAD on the old commits, and moves every local branch
+  whose tip it rewrote. `git lfs migrate info` reports on HEAD in both.
+- **`git lfs status` on a detached HEAD prints `HEAD detached at <commit>`**,
+  as `git status` does. Upstream prints `On branch HEAD`.
+- **An invalid pattern fails `fetch`, `pull`, `checkout` and `ls-files`**,
+  such as `[abc` in `-I`, `-X` or a `checkout` argument, so a typo isn't
+  taken as a pattern that matches nothing. Upstream matches nothing and
+  exits 0.
+- **`git lfs checkout` with a path outside the repository fails**, such as
+  `../x`, for the same reason. Upstream matches nothing and exits 0.
 
 ## Deferred improvements
 

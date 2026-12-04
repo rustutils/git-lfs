@@ -873,3 +873,32 @@ fn checkout_pointer_extension_not_configured() {
     assert_ne!(run.code(), Some(0), "{run}");
     run.has("extension 'caseinverter' is not configured");
 }
+
+/// An invalid pattern fails, so a typo isn't taken as a pattern that
+/// matches nothing. Upstream matches nothing and exits 0.
+#[test]
+fn checkout_invalid_pattern() {
+    let t = Test::new();
+    let repo = t.init("checkout-invalid-pattern");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    let run = repo.lfs(["checkout", "[abc"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("invalid pattern \"[abc\"");
+}
+
+/// A path outside the repository fails, from the root or a subdirectory,
+/// rather than matching nothing. Upstream exits 0.
+#[test]
+fn checkout_path_outside_the_repository() {
+    let t = Test::new();
+    let repo = t.init("checkout-outside");
+    repo.write("sub/a.txt", "a\n");
+    repo.commit_all("a");
+    let run = repo.lfs(["checkout", "../x"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("path is outside the repository: ../x");
+    let run = repo.at("sub").lfs(["checkout", "../../x"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("path is outside the repository: ../../x");
+}

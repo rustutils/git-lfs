@@ -1693,3 +1693,24 @@ fn migrate_import_keeps_merges_and_submodules() {
     assert_eq!(repo.rev_parse("HEAD:sub"), gitlink);
     assert_eq!(repo.rev_parse("HEAD~2:sub"), gitlink);
 }
+
+/// On a detached HEAD with no branch named, `import` refuses and moves
+/// nothing. Upstream rewrites HEAD's history but leaves HEAD on the old
+/// commits, and moves every branch whose tip it rewrote.
+#[test]
+fn migrate_import_detached_head() {
+    let t = Test::new();
+    let repo = t.init("import-detached");
+    repo.write("a.bin", "a\n");
+    repo.commit_all("a");
+    repo.git(["checkout", "-q", "--detach"]).ok();
+    let head = repo.rev_parse("HEAD");
+    let run = import(&repo, &["--include=*.bin"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("HEAD is detached: name a branch to migrate, or use --everything");
+    assert_eq!(repo.rev_parse("HEAD"), head);
+    assert_eq!(repo.rev_parse("main"), head);
+
+    import(&repo, &["--include=*.bin", "main"]).ok();
+    assert_ne!(repo.rev_parse("main"), head);
+}
