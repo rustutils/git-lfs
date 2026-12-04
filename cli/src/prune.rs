@@ -45,6 +45,8 @@ use crate::push::remote_tracking_refs;
 #[derive(Debug, thiserror::Error)]
 pub enum PruneError {
     #[error(transparent)]
+    Fetcher(#[from] crate::fetcher::FetcherError),
+    #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Push(#[from] crate::push::PushCommandError),

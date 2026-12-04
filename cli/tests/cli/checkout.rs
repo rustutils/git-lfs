@@ -939,3 +939,36 @@ fn checkout_path_outside_the_repository() {
     assert_eq!(run.code(), Some(2), "{run}");
     run.has("path is outside the repository: ../../x");
 }
+
+/// `--to` that can't write its file says which path failed, and why.
+#[test]
+fn checkout_to_a_path_that_cannot_be_written_says_why() {
+    let t = Test::new();
+    let name = "checkout-to-unwritable";
+    t.remote_with_file(name, "file1.dat");
+    let repo = t.clone(name, &format!("{name}_checkout"));
+    repo.git(["checkout", "-b", "first"]).ok();
+    repo.write("file1.dat", "abc123\n");
+    repo.git(["commit", "-am", "first"]).ok();
+    repo.git(["checkout", "-b", "second", "main"]).ok();
+    repo.write("file1.dat", "def456\n");
+    repo.git(["commit", "-am", "second"]).ok();
+    repo.git(["merge", "first"]).fails();
+    // A file where `--to` needs a directory.
+    repo.write("blocker", "x\n");
+
+    let run = repo
+        .lfs_command()
+        .args([
+            "checkout",
+            "--to",
+            "blocker/ours.txt",
+            "--ours",
+            "file1.dat",
+        ])
+        .run();
+    assert_ne!(run.code(), Some(0), "{run}");
+    let blocker = repo.path().join("blocker");
+    run.has("can't check out")
+        .has(&format!("  -> creating directory {}", blocker.display()));
+}

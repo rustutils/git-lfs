@@ -178,6 +178,16 @@ impl FileError {
         }
     }
 
+    /// What was being done.
+    pub fn action(&self) -> &FileAction {
+        &self.action
+    }
+
+    /// The operating system's error.
+    pub fn io_error(&self) -> &io::Error {
+        &self.source
+    }
+
     fn describe(&self) -> String {
         let path = self.path.display();
         match &self.action {

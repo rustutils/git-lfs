@@ -141,7 +141,7 @@ impl SmudgeFetcher {
                 remote.as_deref(),
                 Operation::Download,
             )
-            .map_err(|e| -> FetchError { e.to_string().into() })?;
+            .map_err(|e| -> FetchError { Box::new(e) })?;
             self.fetchers.insert(remote.clone(), fetcher);
         }
         Ok(&self.fetchers[&remote])

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_object_to};
+use git_lfs_git::CommandError;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
@@ -142,15 +143,12 @@ pub fn checkout_entry(
         return Ok(Outcome::NotLocal);
     }
 
-    // Removing first means a read-only file can be replaced.
-    match std::fs::remove_file(&dst) {
+    match write_object(store, pointer, &dst, rel, rel, smudge_extensions, repo_root) {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(file_error(FileAction::Remove, e)),
-    }
-    let mut out = match std::fs::File::create(&dst) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+        Err(CheckoutError::File { source, .. })
+            if matches!(source.action(), FileAction::Create)
+                && source.io_error().kind() == std::io::ErrorKind::PermissionDenied =>
+        {
             // A read-only directory. t-pull.sh checks for these messages
             // and that the command goes on.
             println!("could not check out {rel_str:?}");
@@ -158,27 +156,53 @@ pub fn checkout_entry(
             println!("permission denied");
             return Ok(Outcome::Skipped);
         }
-        Err(e) => return Err(file_error(FileAction::Create, e)),
-    };
-    // Extensions run from the repository root, even when the command
-    // runs in a subdirectory.
-    smudge_object_to(
-        store,
-        pointer,
-        &mut out,
-        rel,
-        smudge_extensions,
-        Some(repo_root),
-    )
-    .map_err(|source| CheckoutError::Smudge {
-        path: rel.to_owned(),
-        source,
-    })?;
-    drop(out);
+        Err(e) => return Err(e),
+    }
     if let Some(perms) = preserved_perms {
         let _ = std::fs::set_permissions(&dst, perms);
     }
     Ok(Outcome::Written)
+}
+
+/// Replace the file at `dst` with the content of `pointer`'s object, which
+/// must be in the store.
+///
+/// Whatever is at `dst` is removed first, so a read-only file is replaced,
+/// and a symlink or hard link is replaced rather than written through.
+/// Errors name the file as `name`. Extensions get `path`, from the
+/// repository root, as `%f`, and run from `repo_root`, wherever the
+/// command runs.
+pub fn write_object(
+    store: &Store,
+    pointer: &Pointer,
+    dst: &Path,
+    name: &Path,
+    path: &Path,
+    smudge_extensions: &[ExtensionCommands],
+    repo_root: &Path,
+) -> Result<(), CheckoutError> {
+    let file_error = |action, e| CheckoutError::File {
+        path: name.to_owned(),
+        source: FileError::new(action, dst, e),
+    };
+    match std::fs::remove_file(dst) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(file_error(FileAction::Remove, e)),
+    }
+    let mut out = std::fs::File::create(dst).map_err(|e| file_error(FileAction::Create, e))?;
+    smudge_object_to(
+        store,
+        pointer,
+        &mut out,
+        path,
+        smudge_extensions,
+        Some(repo_root),
+    )
+    .map_err(|source| CheckoutError::Smudge {
+        path: name.to_owned(),
+        source,
+    })
 }
 
 /// Check that each existing component of `rel_parent` is a real
@@ -206,25 +230,30 @@ fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static
 
 /// Have Git take the new stat data of `paths`, relative to `repo_root`,
 /// so the rewritten files don't show as modified.
-pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> std::io::Result<()> {
+pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandError> {
     if paths.is_empty() {
         return Ok(());
     }
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(repo_root)
         .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let mut child = command
+        .spawn()
+        .map_err(|e| CommandError::spawn(&command, e))?;
     if let Some(mut stdin) = child.stdin.take() {
         for path in paths {
-            stdin.write_all(path.as_os_str().as_encoded_bytes())?;
-            stdin.write_all(b"\0")?;
+            stdin
+                .write_all(path.as_os_str().as_encoded_bytes())
+                .and_then(|()| stdin.write_all(b"\0"))
+                .map_err(|e| CommandError::io(&command, e))?;
         }
     }
     // It fails when a path is still modified, which isn't an error here.
-    let _ = child.wait()?;
+    child.wait().map_err(|e| CommandError::io(&command, e))?;
     Ok(())
 }

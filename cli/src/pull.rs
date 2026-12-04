@@ -28,6 +28,9 @@ pub enum PullCommandError {
     FetchFailures(String),
     #[error(transparent)]
     Checkout(#[from] crate::checkout_file::CheckoutError),
+    /// Git couldn't take the new stat data of the files written.
+    #[error("can't update the index")]
+    RefreshIndex(#[from] git_lfs_git::CommandError),
 }
 
 /// Run `git lfs pull` with the given arguments and include and exclude

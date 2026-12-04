@@ -24,6 +24,8 @@ use crate::{LfsFetcher, ref_args};
 #[derive(Debug, thiserror::Error)]
 pub enum PushCommandError {
     #[error(transparent)]
+    Fetcher(#[from] crate::fetcher::FetcherError),
+    #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),

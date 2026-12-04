@@ -35,6 +35,18 @@ use git_lfs_transfer::sshtransfer::pool::{Pool, PoolConfig};
 use git_lfs_transfer::{CustomAdapter, HttpClients, Report, Transfer, TransferConfig};
 use tokio::runtime::Runtime;
 
+/// Why an [`LfsFetcher`] couldn't be built.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FetcherError {
+    /// The runtime for transfers couldn't start.
+    #[error("can't start the transfer runtime")]
+    Runtime(#[source] std::io::Error),
+    /// The ref to send with requests couldn't be read.
+    #[error(transparent)]
+    Ref(#[from] git_lfs_git::Error),
+}
+
 /// Owns the tokio runtime and the configured [`Transfer`].
 ///
 /// Commands build one per run. The filter-process loop calls
@@ -77,7 +89,7 @@ impl LfsFetcher {
     ///
     /// Only fails if the runtime can't be built. An endpoint error is
     /// returned later, by the first method that needs the endpoint.
-    pub fn from_repo(repo: &git_lfs_git::Repo, store: &Store) -> std::io::Result<Self> {
+    pub fn from_repo(repo: &git_lfs_git::Repo, store: &Store) -> Result<Self, FetcherError> {
         Self::from_repo_with_remote(repo, store, None, Operation::Download)
     }
 
@@ -90,10 +102,11 @@ impl LfsFetcher {
         store: &Store,
         remote: Option<&str>,
         operation: Operation,
-    ) -> std::io::Result<Self> {
+    ) -> Result<Self, FetcherError> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
-            .build()?;
+            .build()
+            .map_err(FetcherError::Runtime)?;
         let endpoint_info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation);
         let endpoint_url = endpoint_info.as_ref().ok().map(|i| i.url.clone());
         // The API client takes its `http.*` settings from the endpoint URL.
@@ -183,8 +196,7 @@ impl LfsFetcher {
         let refspec = match operation {
             Operation::Upload => git_lfs_git::refs::push_refspec(repo, remote),
             Operation::Download => git_lfs_git::refs::current_refspec(repo),
-        }
-        .map_err(std::io::Error::other)?
+        }?
         .map(Ref::new);
         Ok(Self {
             runtime,

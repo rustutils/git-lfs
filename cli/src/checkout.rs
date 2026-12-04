@@ -15,20 +15,25 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use git_lfs_filter::smudge_object_to;
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
 use globset::{Glob, GlobSetBuilder};
 
-use crate::checkout_file::{NotLocal, Outcome, checkout_entry, filter_installed, refresh_index};
+use crate::checkout_file::{
+    NotLocal, Outcome, checkout_entry, filter_installed, refresh_index, write_object,
+};
+use crate::error::{FileAction, FileError};
 use crate::fetcher::LfsFetcher;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
     #[error(transparent)]
-    Git(#[from] git_lfs_git::Error),
+    Fetcher(#[from] crate::fetcher::FetcherError),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Git(#[from] git_lfs_git::Error),
+    /// Git couldn't take the new stat data of the files written.
+    #[error("can't update the index")]
+    RefreshIndex(#[from] git_lfs_git::CommandError),
     /// A path argument is outside the repository.
     #[error("path is outside the repository: {0}")]
     OutsideRepo(String),
@@ -355,7 +360,10 @@ fn run_to_conflict(
     if let Some(parent) = to_path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).map_err(|e| crate::checkout_file::CheckoutError::File {
+            path: to_path.clone(),
+            source: FileError::new(FileAction::CreateDir, parent, e),
+        })?;
     }
 
     // `:<stage>:<path>` takes a path from the repository root.
@@ -387,29 +395,16 @@ fn run_to_conflict(
             })?;
     }
 
-    // Remove first so a read-only file is replaced, and a symlink or
-    // hard link is replaced instead of written through.
-    match std::fs::remove_file(&to_path) {
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
-    }
-    let mut out = std::fs::File::create(&to_path)?;
-    // Extensions run from the repository root and get the repo-relative
-    // path as `%f`, wherever checkout was run from.
     let smudge_extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
-    smudge_object_to(
+    write_object(
         &store,
         &pointer,
-        &mut out,
+        &to_path,
+        &to_path,
         Path::new(&lookup_path),
         &smudge_extensions,
-        Some(&repo_root_for_path),
-    )
-    .map_err(|source| crate::checkout_file::CheckoutError::Smudge {
-        path: to_path.clone(),
-        source,
-    })?;
+        &repo_root_for_path,
+    )?;
     Ok(())
 }
 

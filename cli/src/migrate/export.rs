@@ -223,7 +223,7 @@ fn download_missing(
 
     let fetcher =
         crate::fetcher::LfsFetcher::from_repo_with_remote(repo, store, remote, Operation::Download)
-            .map_err(MigrateError::Io)?;
+            .map_err(MigrateError::Fetcher)?;
     let report = fetcher
         .download_many(specs)
         .map_err(MigrateError::Download)?;

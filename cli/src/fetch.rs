@@ -30,6 +30,8 @@ use crate::LfsFetcher;
 #[derive(Debug, thiserror::Error)]
 pub enum FetchCommandError {
     #[error(transparent)]
+    Fetcher(#[from] crate::fetcher::FetcherError),
+    #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),

@@ -28,6 +28,8 @@ const DEFAULT_PROGRAM: &str = "git merge-file --stdout --marker-size=%L %A %O %B
 #[derive(Debug, thiserror::Error)]
 pub enum MergeDriverError {
     #[error(transparent)]
+    Fetcher(#[from] crate::fetcher::FetcherError),
+    #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
