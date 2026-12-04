@@ -1,15 +1,15 @@
 # Notes
 
 Known gaps, deferred work, and open questions, for maintainers. What has
-shipped is in `CHANGELOG.md`, and per-suite test results are in
+shipped is in `CHANGELOG.md`, and the last full run of the shell tests is in
 `tests/SCOREBOARD.md`.
 
 ## Path to 1.0
 
 1.0 means full parity with upstream Git LFS:
 
-- All of upstream's shell tests pass. Done, except `t-usage`, which checks
-  upstream's usage line and stays failing on purpose.
+- Every upstream shell test has a passing test in `cli/tests/cli/`. Done,
+  except the PATHEXT test in `t-path`, which only applies on Windows.
 - Complete documentation, `--help` output, and man pages.
 - Binary releases for Linux, macOS, and Windows (done since 0.5).
 - An audit of our own code's style and design.

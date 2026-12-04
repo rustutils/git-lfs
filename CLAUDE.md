@@ -4,15 +4,17 @@ A from-scratch Rust port of [Git LFS](https://github.com/git-lfs/git-lfs). The
 goal is parity with the upstream Go binary at the CLI and protocol level, with
 better help output and a clean split into library crates.
 
-Most of upstream's CLI is implemented. `tests/SCOREBOARD.md` has the test pass
-rates, and `NOTES.md` has the known gaps, open questions, and the path to 1.0.
+Most of upstream's CLI is implemented. `NOTES.md` has the known gaps, open
+questions, and the path to 1.0.
 
 ## Layout
 
 - `docs/`: protocol and format specs vendored from upstream. These are the
   contract we match. Link to them rather than paraphrasing them elsewhere.
-- `tests/`: upstream's shell tests, vendored. They drive the binary through its
-  CLI, so passing them means matching upstream's behavior.
+- `cli/tests/cli/`: the CLI tests, which drive the binary as Git does. They
+  started as ports of upstream's shell tests and are the reference for its
+  behavior.
+- `tests/`: upstream's shell tests, vendored, for an occasional full run.
 - One top-level directory per crate, with short names (`cli/`, `pointer/`,
   ...). Package names use the `git-lfs-` prefix.
 - `NOTES.md`: deferred work and open questions. Code comments that say "see
@@ -73,20 +75,23 @@ new one.
   upstream's Go code (`commands/command_*.go` for the CLI) rather than
   guessing. For protocols, prefer the specs in `docs/`.
 - **Match behavior, not structure.** Write idiomatic Rust, not translated Go.
-- **Keep the CLI compatible.** The shell tests rely on upstream's flags,
-  output, and exit codes. Help text can differ.
-- **Running the shell tests:** `cargo xtask test` runs them all and prints a
-  summary. `cd tests && make ./t-version.sh` runs one suite. Some upstream
-  helpers can't be built here, and NOTES.md lists the tests that need them.
-- **Shell suites ported to Rust** live in `cli/tests/cli/`, one module per
-  suite, and run with `cargo test -p git-lfs --test cli`. Each test keeps its
-  shell test's name and checks the same things, with the setup from
-  `harness.rs`. When porting, check the test fails if the behavior breaks.
+- **Keep the CLI compatible.** The tests rely on upstream's flags, output,
+  and exit codes. Help text can differ.
+- **The CLI tests** in `cli/tests/cli/` are the reference. They run with
+  `cargo test -p git-lfs --test cli`, one module per upstream shell suite,
+  and every upstream shell test has one there with its name, checking the
+  same things, with the setup from `harness.rs`. The exception is a
+  Windows-only test in `t-path`. A behavior change or fix
+  gets a test there, which must fail when the behavior breaks.
   `LFSTEST_GIT_LFS=<path>` runs them against another `git-lfs`, such as
   one built from upstream's checkout, to check the tests themselves.
   The pure SSH tests use our own `git-lfs-transfer` from `tests/cmd`.
   `LFSTEST_GIT_LFS_TRANSFER=<path>` swaps in another, such as scutiger's
   in `tests/scutiger/bin`, to check the tests and our helper against it.
+- **The shell tests** are slow, and CI doesn't run them. Run them now and
+  then, such as before a release: `cargo xtask test` runs them all and
+  prints a summary, and `cd tests && make ./t-version.sh` runs one suite.
+  `tests/SCOREBOARD.md` has the last full run.
 
 ## Writing
 
