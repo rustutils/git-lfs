@@ -8,6 +8,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-04
+
+Large repositories are faster. A clone downloads its LFS objects in batches
+rather than one at a time, `git lfs migrate` keeps large files on disk rather
+than in memory, the hooks that make lockable files read-only only look at what
+a commit or checkout changed, and commands start fewer Git processes.
+
+The rest of the release closes differences from upstream that servers and
+scripts can see: which settings apply to a URL, which ref a push names, and
+the exit code and message of an error.
+
 ### Added
 
 - `GIT_TRACE` set to an absolute path writes the trace to that file, and set
@@ -1225,7 +1236,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.14.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.15.0...HEAD
+[0.15.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.14.0...v0.15.0
 [0.14.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...v0.14.0
 [0.13.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...v0.13.0
 [0.12.1]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.0...v0.12.1
