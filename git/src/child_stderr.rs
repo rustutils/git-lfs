@@ -62,15 +62,6 @@ impl Drain {
     }
 }
 
-/// `what` followed by `stderr`, if the child said anything.
-pub(crate) fn with_stderr(what: &str, stderr: &str) -> String {
-    if stderr.is_empty() {
-        what.to_owned()
-    } else {
-        format!("{what}: {stderr}")
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -126,14 +117,5 @@ pub(crate) mod tests {
             drain.finish()
         });
         assert_eq!(stderr, "said");
-    }
-
-    #[test]
-    fn with_stderr_adds_what_was_said() {
-        assert_eq!(with_stderr("git log failed", ""), "git log failed");
-        assert_eq!(
-            with_stderr("git log failed", "fatal: no"),
-            "git log failed: fatal: no"
-        );
     }
 }

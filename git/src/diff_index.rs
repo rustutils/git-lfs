@@ -57,23 +57,14 @@ pub fn diff_index(cwd: &Path, refname: &str, cached: bool) -> Result<Vec<DiffEnt
             .args(["update-index", "-q", "--refresh"])
             .output();
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).args(["diff-index", "-M", "-z"]);
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args(["diff-index", "-M", "-z"]);
     if cached {
-        cmd.arg("--cached");
+        command.arg("--cached");
     }
-    cmd.arg(refname);
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git diff-index failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
-    }
-    parse(&out.stdout)
+    command.arg(refname);
+    let out = crate::error::checked_output(&mut command)?;
+    parse(&out.stdout).map_err(|what| Error::unexpected(&command, what))
 }
 
 /// One record of `git diff-index -z` output, before its names are
@@ -101,7 +92,7 @@ impl RawEntry<'_> {
 /// Each record is `:<src-mode> <dst-mode> <src-sha> <dst-sha> <status>`,
 /// then a NUL and the path, then for a rename or copy another NUL and the
 /// new path. Each record ends in NUL.
-pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, Error> {
+pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, String> {
     // Drop the final NUL so splitting doesn't yield an empty last token.
     let trimmed = bytes.strip_suffix(b"\0").unwrap_or(bytes);
     if trimmed.is_empty() {
@@ -111,33 +102,33 @@ pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, Error> {
     let mut tokens = trimmed.split(|&b| b == 0);
     let mut entries = Vec::new();
     while let Some(meta) = tokens.next() {
-        let meta_s = std::str::from_utf8(meta)
-            .map_err(|e| Error::UnexpectedOutput(format!("diff-index: non-utf8 metadata: {e}")))?;
-        let body = meta_s.strip_prefix(':').ok_or_else(|| {
-            Error::UnexpectedOutput(format!("diff-index: missing ':' in {meta_s:?}"))
-        })?;
+        let meta_s = std::str::from_utf8(meta).map_err(|e| format!("non-utf8 metadata: {e}"))?;
+        let body = meta_s
+            .strip_prefix(':')
+            .ok_or_else(|| format!("missing ':' in {meta_s:?}"))?;
         let parts: Vec<&str> = body.split_whitespace().collect();
         if parts.len() != 5 {
-            return Err(Error::UnexpectedOutput(format!(
-                "diff-index: expected 5 metadata fields in {meta_s:?}, got {}",
+            return Err(format!(
+                "expected 5 metadata fields in {meta_s:?}, got {}",
                 parts.len()
-            )));
+            ));
         }
         let status_field = parts[4];
-        let status = status_field.chars().next().ok_or_else(|| {
-            Error::UnexpectedOutput(format!("diff-index: empty status in {meta_s:?}"))
-        })?;
+        let status = status_field
+            .chars()
+            .next()
+            .ok_or_else(|| format!("empty status in {meta_s:?}"))?;
         let similarity = status_field.get(1..).and_then(|n| n.parse::<u16>().ok());
 
-        let src_name = tokens.next().ok_or_else(|| {
-            Error::UnexpectedOutput(format!("diff-index: missing src name for {meta_s:?}"))
-        })?;
+        let src_name = tokens
+            .next()
+            .ok_or_else(|| format!("missing src name for {meta_s:?}"))?;
         let dst_name = if matches!(status, 'R' | 'C') {
-            Some(tokens.next().ok_or_else(|| {
-                Error::UnexpectedOutput(format!(
-                    "diff-index: missing dst name for {status} record {meta_s:?}"
-                ))
-            })?)
+            Some(
+                tokens
+                    .next()
+                    .ok_or_else(|| format!("missing dst name for {status} record {meta_s:?}"))?,
+            )
         } else {
             None
         };
@@ -159,7 +150,7 @@ pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, Error> {
 ///
 /// Names are for display, so one that isn't UTF-8 has its other bytes
 /// replaced.
-fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, Error> {
+fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, String> {
     let lossy = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
     Ok(parse_raw(bytes)?
         .into_iter()

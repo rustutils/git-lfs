@@ -17,9 +17,9 @@
 //! there.
 //!
 //! Functions that run `git` return [`Error`] when it can't be started or
-//! exits with an error.
+//! exits with an error. The error names the command and says why it
+//! failed.
 
-use std::io;
 use std::path::Path;
 use std::process::Command;
 
@@ -30,6 +30,7 @@ mod child_stderr;
 pub mod config;
 pub mod diff_index;
 pub mod endpoint;
+mod error;
 pub mod extension;
 pub mod fetch_prune;
 pub mod http_options;
@@ -44,72 +45,10 @@ mod wildmatch;
 
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
+pub use error::{CommandFailure, Error, FileAction, FileError, GitCommand};
 pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
 pub use path::{expand_tilde, lfs_alternate_dirs};
 pub use repo::Repo;
-
-/// An error from running `git`.
-///
-/// Each kind displays as git's own message, after `git: `, except
-/// [`Io`](Self::Io).
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// `git` couldn't be started or talked to, such as when it isn't
-    /// installed.
-    #[error("io error invoking git: {0}")]
-    Io(#[from] io::Error),
-    /// The directory isn't in a Git repository. Holds git's message.
-    #[error("git: {0}")]
-    NotARepository(String),
-    /// The repository has no working tree, as when it's bare or the
-    /// directory is inside the Git directory. Holds git's message.
-    #[error("git: {0}")]
-    NoWorkTree(String),
-    /// `git` exited with an error.
-    #[error("git: {message}")]
-    Exited {
-        /// Its exit code, or `None` if a signal ended it.
-        code: Option<i32>,
-        /// What it wrote to stderr, sometimes after which command it was.
-        message: String,
-    },
-    /// `git` printed something that couldn't be parsed.
-    #[error("git: {0}")]
-    UnexpectedOutput(String),
-}
-
-impl Error {
-    /// The error for a `git` that exited with `code`.
-    pub(crate) fn exited(code: Option<i32>, message: impl Into<String>) -> Self {
-        Self::Exited {
-            code,
-            message: message.into(),
-        }
-    }
-
-    /// The error for a `git` that exited unsuccessfully with `out`, with
-    /// its stderr as the message.
-    pub(crate) fn from_output(out: &std::process::Output) -> Self {
-        Self::exited(
-            out.status.code(),
-            String::from_utf8_lossy(&out.stderr).trim(),
-        )
-    }
-}
-
-/// An I/O error is copied with its kind and message.
-impl Clone for Error {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Io(e) => Self::Io(io::Error::new(e.kind(), e.to_string())),
-            Self::NotARepository(m) => Self::NotARepository(m.clone()),
-            Self::NoWorkTree(m) => Self::NoWorkTree(m.clone()),
-            Self::Exited { code, message } => Self::exited(*code, message.clone()),
-            Self::UnexpectedOutput(m) => Self::UnexpectedOutput(m.clone()),
-        }
-    }
-}
 
 /// A path as Git printed it, which needn't be UTF-8.
 ///
@@ -129,14 +68,12 @@ pub(crate) fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {
 
 /// Run `git -C <cwd> <args>` and return its trimmed stdout on success.
 pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, Error> {
-    let out = Command::new("git").arg("-C").arg(cwd).args(args).output()?;
-    if !out.status.success() {
-        return Err(Error::from_output(&out));
-    }
-    Ok(String::from_utf8(out.stdout)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-        .trim()
-        .to_owned())
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args(args);
+    let out = error::checked_output(&mut command)?;
+    String::from_utf8(out.stdout)
+        .map(|s| s.trim().to_owned())
+        .map_err(|_| Error::unexpected(&command, "output that isn't UTF-8"))
 }
 
 #[cfg(test)]

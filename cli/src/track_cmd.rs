@@ -27,6 +27,9 @@ pub enum TrackCommandError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
+    /// The attributes files couldn't be read.
+    #[error("can't read the attributes files")]
+    Attributes(#[from] git_lfs_git::FileError),
     #[error(transparent)]
     Track(#[from] TrackError),
     #[error(transparent)]

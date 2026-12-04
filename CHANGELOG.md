@@ -16,6 +16,7 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   error, one line each, then a hint where there's something to try. So
   far for the object store, `git lfs fsck`, and the clean and smudge
   filters, which used to print only "Permission denied", without the path.
+  A failed Git command is named, with its exit code and what Git said.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

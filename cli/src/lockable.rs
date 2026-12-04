@@ -134,7 +134,7 @@ pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<String>) -> io::Result
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    let attrs = AttrSet::from_workdir(repo.cwd())?;
+    let attrs = AttrSet::from_workdir(repo.cwd()).map_err(io::Error::other)?;
     if !files.iter().any(|f| attrs.is_lockable(f)) {
         return Ok(());
     }

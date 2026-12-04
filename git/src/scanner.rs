@@ -24,7 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use git_lfs_pointer::{Extension, MAX_POINTER_SIZE, Oid, Pointer};
 
 use crate::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
-use crate::child_stderr::{Drain, with_stderr};
+use crate::child_stderr::Drain;
 use crate::{Error, Repo};
 
 /// One LFS pointer discovered by the scanner.
@@ -199,13 +199,14 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     // restored by `git lfs pull`.
     let filter_by_parent_dir = repo.is_bare() || repo.config().bool("core.sparseCheckout", false);
 
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(scan_cwd)
-        .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"])
-        .output()?;
+        .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"]);
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::from_output(&out));
+        return Err(Error::from_output(&command, &out));
     }
 
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
@@ -281,19 +282,14 @@ pub fn scan_tree_blobs(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Err
 }
 
 fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["ls-tree", "--full-tree", "-r", "-z", reference])
-        .output()?;
+        .args(["ls-tree", "--full-tree", "-r", "-z", reference]);
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git ls-tree failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+        return Err(Error::from_output(&command, &out));
     }
     let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
     let mut blobs = Vec::new();
@@ -304,18 +300,18 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
         let tab = record
             .iter()
             .position(|b| *b == b'\t')
-            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: malformed record {s:?}")))?;
+            .ok_or_else(|| Error::unexpected(&command, format!("malformed record {s:?}")))?;
         let header = std::str::from_utf8(&record[..tab])
-            .map_err(|e| Error::UnexpectedOutput(format!("ls-tree: non-utf8 record: {e}")))?;
+            .map_err(|e| Error::unexpected(&command, format!("non-utf8 record: {e}")))?;
         let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let mode = parts
             .next()
-            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing mode in {s:?}")))?;
+            .ok_or_else(|| Error::unexpected(&command, format!("missing mode in {s:?}")))?;
         let kind = parts.next();
         let oid = parts
             .next()
-            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing oid in {s:?}")))?;
+            .ok_or_else(|| Error::unexpected(&command, format!("missing oid in {s:?}")))?;
         if kind != Some("blob") {
             continue;
         }
@@ -336,19 +332,11 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
 /// List the blobs in the tree of every commit in `range`, each path and
 /// blob pair once.
 fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-list", range])
-        .output()?;
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args(["rev-list", range]);
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git rev-list failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+        return Err(Error::from_output(&command, &out));
     }
     let mut seen: std::collections::HashSet<(PathBuf, String)> = std::collections::HashSet::new();
     let mut all = Vec::new();
@@ -372,19 +360,14 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
 /// stored at several paths gets an entry for each, like upstream's
 /// `ScanTree`.
 pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["ls-tree", "--full-tree", "-r", "-z", reference])
-        .output()?;
+        .args(["ls-tree", "--full-tree", "-r", "-z", reference]);
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git ls-tree failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+        return Err(Error::from_output(&command, &out));
     }
 
     // Records are `<mode> <type> <oid>\t<path>`.
@@ -395,16 +378,16 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         let tab = record
             .iter()
             .position(|b| *b == b'\t')
-            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: malformed record {s:?}")))?;
+            .ok_or_else(|| Error::unexpected(&command, format!("malformed record {s:?}")))?;
         let header = std::str::from_utf8(&record[..tab])
-            .map_err(|e| Error::UnexpectedOutput(format!("ls-tree: non-utf8 record: {e}")))?;
+            .map_err(|e| Error::unexpected(&command, format!("non-utf8 record: {e}")))?;
         let path = &record[tab + 1..];
         let mut parts = header.split_whitespace();
         let _mode = parts.next();
         let kind = parts.next();
         let oid = parts
             .next()
-            .ok_or_else(|| Error::UnexpectedOutput(format!("ls-tree: missing oid in {s:?}")))?;
+            .ok_or_else(|| Error::unexpected(&command, format!("missing oid in {s:?}")))?;
         if kind != Some("blob") {
             continue;
         }
@@ -454,15 +437,15 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
         ];
         args.extend_from_slice(cached_arg);
         args.push(reference);
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(scan_cwd)
-            .args(&args)
-            .output()?;
+        let mut command = Command::new("git");
+        command.arg("-C").arg(scan_cwd).args(&args);
+        let out = crate::error::output(&mut command)?;
         if !out.status.success() {
-            return Err(Error::from_output(&out));
+            return Err(Error::from_output(&command, &out));
         }
-        for entry in crate::diff_index::parse_raw(&out.stdout)? {
+        let entries = crate::diff_index::parse_raw(&out.stdout)
+            .map_err(|what| Error::unexpected(&command, what))?;
+        for entry in entries {
             // Skip symlinks (120000), submodules (160000), deletions,
             // and an all-zero ID, which means the working tree content
             // differs and Git hasn't hashed it.
@@ -489,16 +472,17 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
 /// `lfs/gitscanner_log.go`. Returns an empty list when there is no stash.
 /// The same LFS object can appear more than once.
 pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
-    let has_stash = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "refs/stash"])
-        .output()?;
+        .args(["rev-parse", "--verify", "--quiet", "refs/stash"]);
+    let has_stash = crate::error::output(&mut command)?;
     match has_stash.status.code() {
         Some(0) => {}
         Some(1) => return Ok(Vec::new()),
         _ => {
-            return Err(Error::from_output(&has_stash));
+            return Err(Error::from_output(&command, &has_stash));
         }
     }
     let stash_shas: Vec<String> =
@@ -540,7 +524,7 @@ pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
         let mut command = Command::new("git");
         command.arg("-C").arg(cwd).args(&args);
         // Upstream's `scanStashed` ignores the exit status too.
-        let log = scan_log(command, LogDiffDirection::Additions)?;
+        let log = scan_log(&mut command, LogDiffDirection::Additions)?;
         entries.extend(log.entries);
     }
     Ok(entries)
@@ -556,17 +540,18 @@ struct ScannedLog {
 
 /// Run `command`, a `git log -p` with [`LogScanner`]'s format, and collect
 /// the pointers on the `direction` side of its diffs.
-fn scan_log(mut command: Command, direction: LogDiffDirection) -> Result<ScannedLog, Error> {
+fn scan_log(command: &mut Command, direction: LogDiffDirection) -> Result<ScannedLog, Error> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|e| Error::spawn(command, e))?;
     let mut stderr = Drain::start(&mut child);
     let stdout = child.stdout.take().expect("piped");
     let mut parser = LogScanner::new(direction);
     let mut entries = Vec::new();
     for line in BufReader::new(stdout).lines() {
-        let line = line?;
+        let line = line.map_err(|e| Error::io(command, e))?;
         if let Some(entry) = parser.feed(&line) {
             entries.push(entry);
         }
@@ -574,7 +559,7 @@ fn scan_log(mut command: Command, direction: LogDiffDirection) -> Result<Scanned
     if let Some(entry) = parser.flush() {
         entries.push(entry);
     }
-    let status = child.wait()?;
+    let status = child.wait().map_err(|e| Error::io(command, e))?;
     Ok(ScannedLog {
         entries,
         status,
@@ -613,13 +598,9 @@ pub fn scan_previous_versions(
         &since_arg,
         reference,
     ]);
-    let log = scan_log(command, LogDiffDirection::Deletions)?;
+    let log = scan_log(&mut command, LogDiffDirection::Deletions)?;
     if !log.status.success() {
-        let what = format!("git log failed: exit {:?}", log.status.code());
-        return Err(Error::exited(
-            log.status.code(),
-            with_stderr(&what, &log.stderr),
-        ));
+        return Err(Error::exited(&command, log.status.code(), &log.stderr));
     }
     Ok(log.entries)
 }
@@ -902,8 +883,8 @@ mod tests {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"x");
         let err = scan_tree(repo.path(), "does-not-exist").unwrap_err();
-        match err {
-            Error::Exited { message: msg, .. } => assert!(
+        match err.failure() {
+            Some(crate::CommandFailure::Exited { stderr: msg, .. }) => assert!(
                 msg.contains("does-not-exist") || msg.contains("Not a valid"),
                 "unexpected message: {msg}"
             ),
@@ -1049,8 +1030,9 @@ mod tests {
     #[test]
     fn scan_log_reads_a_lot_of_stderr() {
         use crate::child_stderr::tests::{noisy, within_ten_seconds};
-        let log =
-            within_ten_seconds(|| scan_log(noisy("exit 3"), LogDiffDirection::Additions).unwrap());
+        let log = within_ten_seconds(|| {
+            scan_log(&mut noisy("exit 3"), LogDiffDirection::Additions).unwrap()
+        });
         assert_eq!(log.status.code(), Some(3));
         assert!(log.entries.is_empty());
         assert!(!log.stderr.is_empty());
@@ -1060,13 +1042,14 @@ mod tests {
     fn scan_previous_versions_says_what_git_said() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"a");
-        let error = scan_previous_versions(repo.path(), "no-such-ref", SystemTime::UNIX_EPOCH)
-            .unwrap_err()
-            .to_string();
+        let error =
+            scan_previous_versions(repo.path(), "no-such-ref", SystemTime::UNIX_EPOCH).unwrap_err();
+        assert!(error.to_string().starts_with("running git log "), "{error}");
+        let failure = error.failure().unwrap().to_string();
         assert!(
-            error.contains("git log failed: exit Some(128): fatal: "),
-            "{error}"
+            failure.starts_with("exited with code 128: fatal: "),
+            "{failure}"
         );
-        assert!(error.contains("no-such-ref"), "{error}");
+        assert!(failure.contains("no-such-ref"), "{failure}");
     }
 }

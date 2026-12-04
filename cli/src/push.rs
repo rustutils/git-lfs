@@ -143,13 +143,16 @@ fn ref_updates(
 ) -> Result<Vec<RefUpdate>, git_lfs_git::Error> {
     let mut updates = Vec::with_capacity(refs.len());
     for name in refs {
-        let out = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(repo.cwd())
             .args(["rev-parse", "--symbolic-full-name"])
             .arg(name)
-            .arg("--")
-            .output()?;
+            .arg("--");
+        let out = command
+            .output()
+            .map_err(|e| git_lfs_git::Error::spawn(&command, e))?;
         let full = String::from_utf8_lossy(&out.stdout);
         let full = full.lines().next().unwrap_or_default();
         let remote_ref = match full.strip_prefix("refs/heads/") {

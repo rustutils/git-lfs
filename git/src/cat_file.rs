@@ -11,8 +11,8 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use crate::Error;
-use crate::child_stderr::{Drain, with_stderr};
+use crate::child_stderr::Drain;
+use crate::{CommandFailure, Error, GitCommand};
 
 /// An object header, from [`CatFileBatchCheck::check`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,8 +59,8 @@ pub struct CatFileBatchCheck {
 
 /// A running `git cat-file` with its pipes.
 struct Process {
-    /// `cat-file` and its option, for error messages.
-    name: &'static str,
+    /// The command, for error messages.
+    command: GitCommand,
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     stderr: Drain,
@@ -72,21 +72,18 @@ impl Process {
     fn spawn(cwd: &Path, option: &'static str) -> Result<Self, Error> {
         let mut command = Command::new("git");
         command.arg("-C").arg(cwd).args(["cat-file", option]);
-        let name = match option {
-            "--batch-check" => "cat-file --batch-check",
-            _ => "cat-file --batch",
-        };
-        Self::start(command, name)
+        Self::start(command)
     }
 
-    fn start(mut command: Command, name: &'static str) -> Result<Self, Error> {
+    fn start(mut command: Command) -> Result<Self, Error> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn()
+            .map_err(|e| Error::spawn(&command, e))?;
         Ok(Self {
-            name,
+            command: GitCommand::of(&command),
             stdin: child.stdin.take(),
             stdout: BufReader::new(child.stdout.take().expect("piped")),
             stderr: Drain::start(&mut child),
@@ -94,23 +91,44 @@ impl Process {
         })
     }
 
+    /// The error for this process failing with `source`.
+    fn error(&self, source: CommandFailure) -> Error {
+        Error::Command {
+            command: self.command.clone(),
+            source,
+        }
+    }
+
+    /// The error for reading from or writing to it failing.
+    fn io(&self, e: io::Error) -> Error {
+        self.error(CommandFailure::Io(e))
+    }
+
     /// Ask for the object named `oid`, and read the header line of the
     /// reply.
     fn request(&mut self, oid: &str) -> Result<CatFileHeader, Error> {
-        let stdin = self.stdin.as_mut().ok_or_else(|| {
-            io::Error::new(
+        let Some(stdin) = self.stdin.as_mut() else {
+            return Err(self.io(io::Error::new(
                 io::ErrorKind::BrokenPipe,
-                format!("{} stdin closed", self.name),
-            )
-        })?;
+                "its input was closed",
+            )));
+        };
         // A failed write means it has exited, which the read shows too.
         let _ = writeln!(stdin, "{oid}").and_then(|()| stdin.flush());
         let mut line = String::new();
-        self.stdout.read_line(&mut line)?;
+        if let Err(e) = self.stdout.read_line(&mut line) {
+            return Err(self.io(e));
+        }
         if line.is_empty() {
             return Err(self.exited());
         }
         parse_header(line.trim_end_matches('\n'))
+            .map_err(|what| self.error(CommandFailure::UnexpectedOutput(what)))
+    }
+
+    /// Read exactly `buf.len()` bytes of the reply.
+    fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), Error> {
+        self.stdout.read_exact(buf).map_err(|e| self.io(e))
     }
 
     /// The error for a process that exited before it replied, with what it
@@ -118,8 +136,8 @@ impl Process {
     fn exited(&mut self) -> Error {
         drop(self.stdin.take());
         let code = self.child.wait().ok().and_then(|status| status.code());
-        let what = format!("{} exited unexpectedly", self.name);
-        Error::exited(code, with_stderr(&what, &self.stderr.finish()))
+        let stderr = self.stderr.finish();
+        self.error(CommandFailure::Exited { code, stderr })
     }
 }
 
@@ -163,25 +181,26 @@ impl CatFileBatch {
     /// pointers wants.
     pub fn read_below(&mut self, oid: &str, limit: u64) -> Result<Option<BlobContent>, Error> {
         let header = self.process.request(oid)?;
-        let stdout = &mut self.process.stdout;
         match header {
             CatFileHeader::Missing { .. } => Ok(None),
             CatFileHeader::Found { size, .. } if size >= limit => {
                 // The content and its newline.
+                let stdout = &mut self.process.stdout;
                 let skipped =
-                    std::io::copy(&mut stdout.by_ref().take(size + 1), &mut std::io::sink())?;
+                    std::io::copy(&mut stdout.by_ref().take(size + 1), &mut std::io::sink())
+                        .map_err(|e| self.process.io(e))?;
                 if skipped != size + 1 {
-                    return Err(Error::UnexpectedOutput(
-                        "cat-file --batch: output ended inside an object".into(),
-                    ));
+                    return Err(self.process.error(CommandFailure::UnexpectedOutput(
+                        "output ended inside an object".into(),
+                    )));
                 }
                 Ok(None)
             }
             CatFileHeader::Found { oid, kind, size } => {
                 let mut content = vec![0u8; size as usize];
-                stdout.read_exact(&mut content)?;
+                self.process.read_exact(&mut content)?;
                 let mut nl = [0u8; 1];
-                stdout.read_exact(&mut nl)?;
+                self.process.read_exact(&mut nl)?;
                 Ok(Some(BlobContent {
                     oid,
                     kind,
@@ -195,19 +214,18 @@ impl CatFileBatch {
     /// Read the object named `oid`, or `None` if it's missing.
     pub fn read(&mut self, oid: &str) -> Result<Option<BlobContent>, Error> {
         let header = self.process.request(oid)?;
-        let stdout = &mut self.process.stdout;
         match header {
             CatFileHeader::Missing { .. } => Ok(None),
             CatFileHeader::Found { oid, kind, size } => {
                 let mut content = vec![0u8; size as usize];
-                stdout.read_exact(&mut content)?;
+                self.process.read_exact(&mut content)?;
                 let mut nl = [0u8; 1];
-                stdout.read_exact(&mut nl)?;
+                self.process.read_exact(&mut nl)?;
                 if nl[0] != b'\n' {
-                    return Err(Error::UnexpectedOutput(format!(
-                        "cat-file --batch: expected trailing newline, got byte 0x{:02x}",
+                    return Err(self.process.error(CommandFailure::UnexpectedOutput(format!(
+                        "expected a newline after the object, got byte 0x{:02x}",
                         nl[0]
-                    )));
+                    ))));
                 }
                 Ok(Some(BlobContent {
                     oid,
@@ -223,24 +241,24 @@ impl CatFileBatch {
 /// Parse a `git cat-file` header line, without its newline.
 ///
 /// The line is `<oid> <type> <size>`, or `<oid> missing`.
-fn parse_header(line: &str) -> Result<CatFileHeader, Error> {
+fn parse_header(line: &str) -> Result<CatFileHeader, String> {
     let mut parts = line.splitn(3, ' ');
     let oid = parts
         .next()
-        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: empty header line {line:?}")))?
+        .ok_or_else(|| format!("empty header line {line:?}"))?
         .to_owned();
     let second = parts
         .next()
-        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: malformed header {line:?}")))?;
+        .ok_or_else(|| format!("malformed header {line:?}"))?;
     if second == "missing" {
         return Ok(CatFileHeader::Missing { oid });
     }
     let size_str = parts
         .next()
-        .ok_or_else(|| Error::UnexpectedOutput(format!("cat-file: missing size in {line:?}")))?;
+        .ok_or_else(|| format!("missing size in {line:?}"))?;
     let size = size_str
         .parse::<u64>()
-        .map_err(|e| Error::UnexpectedOutput(format!("cat-file: bad size {size_str:?}: {e}")))?;
+        .map_err(|e| format!("bad size {size_str:?}: {e}"))?;
     Ok(CatFileHeader::Found {
         oid,
         kind: second.to_owned(),
@@ -408,7 +426,7 @@ mod tests {
             repo.path().display()
         );
         let header = within_ten_seconds(move || {
-            let mut process = Process::start(noisy(&cat_file), "cat-file --batch-check").unwrap();
+            let mut process = Process::start(noisy(&cat_file)).unwrap();
             process.request("HEAD:a.txt")
         });
         assert!(
@@ -427,11 +445,13 @@ mod tests {
             .arg(tmp.path())
             .args(["cat-file", "--batch"])
             .env("GIT_CEILING_DIRECTORIES", tmp.path().parent().unwrap());
-        let mut process = Process::start(command, "cat-file --batch").unwrap();
-        let error = process.request("HEAD").unwrap_err().to_string();
+        let mut process = Process::start(command).unwrap();
+        let error = process.request("HEAD").unwrap_err();
+        assert_eq!(error.to_string(), "running git cat-file --batch");
+        let failure = error.failure().unwrap().to_string();
         assert!(
-            error.contains("cat-file --batch exited unexpectedly: fatal: not a git repository"),
-            "{error}"
+            failure.starts_with("exited with code 128: fatal: not a git repository"),
+            "{failure}"
         );
     }
 }

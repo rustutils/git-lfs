@@ -214,22 +214,22 @@ fn scoped_get(
     scope: &InstallScope,
     key: &str,
 ) -> Result<Option<String>, git_lfs_git::Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
         .args(["config", "--includes"])
         .arg(scope.config_arg())
-        .args(["--get", key])
-        .output()?;
+        .args(["--get", key]);
+    let out = command
+        .output()
+        .map_err(|e| git_lfs_git::Error::spawn(&command, e))?;
     match out.status.code() {
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset or invalid key, 2 a key without a section, and
         // 128 or 129 an unreadable scope.
         Some(1) | Some(2) | Some(128) | Some(129) => Ok(None),
-        code => Err(git_lfs_git::Error::Exited {
-            code,
-            message: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        }),
+        _ => Err(git_lfs_git::Error::from_output(&command, &out)),
     }
 }
 

@@ -46,27 +46,29 @@ pub fn rev_list_with_args(
     exclude: &[&str],
     extra_cmdline_args: &[&str],
 ) -> Result<Vec<RevListEntry>, Error> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd);
-    cmd.args(["rev-list", "--objects", "--do-walk"]);
-    cmd.args(extra_cmdline_args);
-    cmd.args(["--stdin", "--"]);
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd);
+    command.args(["rev-list", "--objects", "--do-walk"]);
+    command.args(extra_cmdline_args);
+    command.args(["--stdin", "--"]);
     // Inherit stderr so `GIT_TRACE` output reaches the user, which
     // t-pre-push.sh relies on. The cost is that git's error message
     // doesn't make it into our error.
-    let mut child = cmd
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
-        .spawn()?;
+        .spawn()
+        .map_err(|e| Error::spawn(&command, e))?;
+    let io = |e| Error::io(&command, e);
 
     {
         let mut stdin = child.stdin.take().expect("piped");
         for r in include {
-            writeln!(stdin, "{r}")?;
+            writeln!(stdin, "{r}").map_err(io)?;
         }
         for r in exclude {
-            writeln!(stdin, "^{r}")?;
+            writeln!(stdin, "^{r}").map_err(io)?;
         }
         // Close stdin so rev-list starts walking.
     }
@@ -74,19 +76,17 @@ pub fn rev_list_with_args(
     let stdout = child.stdout.take().expect("piped");
     let mut entries = Vec::new();
     for line in BufReader::new(stdout).split(b'\n') {
-        let line = line?;
+        let line = line.map_err(io)?;
         if line.is_empty() {
             continue;
         }
         entries.push(parse_line(&line));
     }
 
-    let status = child.wait()?;
+    let status = child.wait().map_err(io)?;
     if !status.success() {
-        return Err(Error::exited(
-            status.code(),
-            format!("git rev-list failed: {status}"),
-        ));
+        // Its stderr went to the user's terminal.
+        return Err(Error::exited(&command, status.code(), ""));
     }
     Ok(entries)
 }
@@ -168,6 +168,9 @@ mod tests {
         // `GIT_TRACE=1` users see git's error directly), which means our
         // wrapped message doesn't carry git's text.
         let err = rev_list(repo.path(), &["does-not-exist"], &[]).unwrap_err();
-        assert!(matches!(err, Error::Exited { .. }), "got {err:?}");
+        assert!(
+            matches!(err.failure(), Some(crate::CommandFailure::Exited { .. })),
+            "got {err:?}"
+        );
     }
 }

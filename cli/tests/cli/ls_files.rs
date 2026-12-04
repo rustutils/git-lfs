@@ -676,3 +676,43 @@ fn ls_files_invalid_pattern() {
         run.has("invalid pattern \"[abc\"");
     }
 }
+
+/// A ref Git can't resolve fails with the Git command that was run and what
+/// Git said, each on its own line.
+#[test]
+fn ls_files_unknown_ref_names_the_git_command() {
+    let t = Test::new();
+    let repo = t.init("ls-files-unknown-ref");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    let run = repo.lfs(["ls-files", "nope"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(
+        lines[0], "running git ls-tree --full-tree -r -z nope",
+        "{run}"
+    );
+    assert!(
+        lines[1].starts_with("  -> exited with code 128: fatal: "),
+        "{run}"
+    );
+}
+
+/// Without Git on `PATH`, the error says it couldn't be started, and the
+/// hint says to install it.
+#[cfg(unix)]
+#[test]
+fn ls_files_without_git_hints_at_installing_it() {
+    let t = Test::new();
+    let repo = t.init("ls-files-no-git");
+    let empty = t.dir().join("empty-path");
+    std::fs::create_dir(&empty).unwrap();
+    let run = repo
+        .lfs_command()
+        .args(["ls-files"])
+        .env("PATH", &empty)
+        .run();
+    run.has("  -> can't start git\n")
+        .has("hint: Git LFS runs `git`. Check that Git is installed and on your PATH");
+}

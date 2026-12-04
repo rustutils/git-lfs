@@ -34,6 +34,9 @@ pub enum MigrateError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Store(#[from] git_lfs_store::StoreError),
+    /// The attributes files couldn't be read.
+    #[error("can't read the attributes files")]
+    Attributes(#[from] git_lfs_git::FileError),
     #[error("{0}")]
     Other(String),
     /// A usage error, printed without the `git-lfs:` prefix.

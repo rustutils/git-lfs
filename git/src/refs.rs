@@ -69,15 +69,16 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
 ///
 /// Errors when git can't tell, as outside a repository.
 pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()?;
+        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
+    let out = crate::error::output(&mut command)?;
     match out.status.code() {
         Some(0) => Ok(true),
         Some(1) => Ok(false),
-        _ => Err(Error::from_output(&out)),
+        _ => Err(Error::from_output(&command, &out)),
     }
 }
 
@@ -133,25 +134,14 @@ pub fn recent_branches(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "for-each-ref",
-            "--sort=-committerdate",
-            "--format=%(refname) %(objectname) %(committerdate:unix)",
-            "refs",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git for-each-ref failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
-    }
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args([
+        "for-each-ref",
+        "--sort=-committerdate",
+        "--format=%(refname) %(objectname) %(committerdate:unix)",
+        "refs",
+    ]);
+    let out = crate::error::checked_output(&mut command)?;
 
     let mut result = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -213,27 +203,29 @@ pub struct WorktreeEntry {
 /// newline in it can't be read. A bare main repository is left out.
 pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
     let list = |nul: bool| {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C")
+        let mut command = Command::new("git");
+        command
+            .arg("-C")
             .arg(cwd)
             .args(["worktree", "list", "--porcelain"]);
         if nul {
-            cmd.arg("-z");
+            command.arg("-z");
         }
-        cmd.output()
+        crate::error::output(&mut command).map(|out| (command, out))
     };
-    let out = list(true)?;
+    let (command, out) = list(true)?;
     if out.status.success() {
         return Ok(parse_worktree_list(&out.stdout, 0));
     }
     // A usage error, as for an unknown option.
     if out.status.code() == Some(129) {
-        let out = list(false)?;
+        let (command, out) = list(false)?;
         if out.status.success() {
             return Ok(parse_worktree_list(&out.stdout, b'\n'));
         }
+        return Err(Error::from_output(&command, &out));
     }
-    Err(Error::from_output(&out))
+    Err(Error::from_output(&command, &out))
 }
 
 /// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL

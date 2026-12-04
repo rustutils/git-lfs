@@ -35,7 +35,7 @@ use std::path::Path;
 use percent_encoding::percent_decode_str;
 
 use crate::Repo;
-use crate::{Config, Error};
+use crate::{Config, Error, FileAction, FileError};
 
 const DEFAULT_REMOTE: &str = "origin";
 
@@ -43,9 +43,16 @@ const DEFAULT_REMOTE: &str = "origin";
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum EndpointError {
-    /// Reading config or `FETCH_HEAD` failed.
+    /// Reading config failed.
     #[error(transparent)]
     Git(#[from] Error),
+    /// `FETCH_HEAD`, which says which remote was fetched from last,
+    /// couldn't be read.
+    #[error("can't read which remote was fetched from last")]
+    FetchHead {
+        #[source]
+        source: FileError,
+    },
     /// Nothing configured an endpoint for this remote.
     #[error("no LFS endpoint could be determined for remote {0:?}")]
     Unresolved(String),
@@ -234,7 +241,11 @@ fn read_fetch_head_url(repo: &Repo) -> Result<Option<String>, EndpointError> {
     let content = match std::fs::read_to_string(&path) {
         Ok(s) => s,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(EndpointError::Git(Error::Io(e))),
+        Err(source) => {
+            return Err(EndpointError::FetchHead {
+                source: FileError::new(FileAction::Read, path, source),
+            });
+        }
     };
     Ok(content
         .lines()

@@ -45,7 +45,8 @@ impl Repo {
     /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
         let layout = match read_layout(cwd) {
-            Err(Error::Io(e)) => return Err(Error::Io(e)),
+            // Git couldn't be run at all.
+            Err(e @ Error::Command { .. }) => return Err(e),
             layout => layout,
         };
         let (work_tree, bare) = match &layout {
@@ -182,17 +183,15 @@ impl Repo {
 fn read_layout(cwd: &Path) -> Result<Layout, Error> {
     // `--show-toplevel` is last because it fails where there's no
     // working tree, after the others have been printed.
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "rev-parse",
-            "--absolute-git-dir",
-            "--git-common-dir",
-            "--is-bare-repository",
-            "--show-toplevel",
-        ])
-        .output()?;
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args([
+        "rev-parse",
+        "--absolute-git-dir",
+        "--git-common-dir",
+        "--is-bare-repository",
+        "--show-toplevel",
+    ]);
+    let out = crate::error::output(&mut command)?;
     let stderr = || String::from_utf8_lossy(&out.stderr).trim().to_owned();
     let mut lines = out
         .stdout
@@ -224,11 +223,12 @@ fn read_layout(cwd: &Path) -> Result<Layout, Error> {
 
 /// The short name of the branch `HEAD` points at, if it points at one.
 fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .output()?;
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    let out = crate::error::output(&mut command)?;
     match out.status.code() {
         Some(0) => {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -236,7 +236,7 @@ fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
         }
         // 1 is a detached `HEAD`.
         Some(1) => Ok(None),
-        _ => Err(Error::from_output(&out)),
+        _ => Err(Error::from_output(&command, &out)),
     }
 }
 
@@ -414,17 +414,25 @@ mod tests {
         let err = repo.current_branch().unwrap_err();
         assert!(
             matches!(
-                err,
-                Error::Exited {
+                err.failure(),
+                Some(crate::CommandFailure::Exited {
                     code: Some(128),
                     ..
-                }
+                })
             ),
             "{err:?}"
         );
-        // Asking again gives the remembered error, with one prefix.
-        let err = repo.current_branch().unwrap_err().to_string();
-        assert!(err.starts_with("git: fatal: bad config line"), "{err}");
+        // Asking again gives the remembered error.
+        let err = repo.current_branch().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "running git symbolic-ref --quiet --short HEAD"
+        );
+        let failure = err.failure().unwrap().to_string();
+        assert!(
+            failure.starts_with("exited with code 128: fatal: bad config line"),
+            "{failure}"
+        );
         assert!(repo.remotes().is_err());
         assert!(crate::refs::current_refspec(&repo).is_err());
         assert!(crate::refs::push_refspec(&repo, None).is_err());

@@ -80,7 +80,9 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
     while let Some(e) = layer {
         let found = of::<FsckError>(e)
             .or_else(|| of::<FileError>(e))
-            .or_else(|| of::<git_lfs_store::FileError>(e));
+            .or_else(|| of::<git_lfs_store::FileError>(e))
+            .or_else(|| of::<git_lfs_git::Error>(e))
+            .or_else(|| of::<git_lfs_git::FileError>(e));
         if found.is_some() {
             return found;
         }
@@ -207,6 +209,27 @@ impl Hint for git_lfs_store::FileError {
             FileAction::ReadDir => "read that directory",
             FileAction::Rename { .. } => "write to both directories",
             _ => "write to that file's directory",
+        };
+        io_hint(self.io_error(), what)
+    }
+}
+
+impl Hint for git_lfs_git::Error {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self.failure()? {
+            git_lfs_git::CommandFailure::Spawn(e) if e.kind() == io::ErrorKind::NotFound => {
+                Some("Git LFS runs `git`. Check that Git is installed and on your PATH".into())
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Hint for git_lfs_git::FileError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        let what = match self.action() {
+            git_lfs_git::FileAction::ReadDir => "read that directory",
+            _ => "read that file",
         };
         io_hint(self.io_error(), what)
     }

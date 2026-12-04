@@ -47,16 +47,17 @@ impl ConfigScope {
 /// matches upstream, which doesn't tell an unset key from an unreadable
 /// scope either.
 pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["config", "--includes", scope.flag(), "--get", key])
-        .output()?;
+        .args(["config", "--includes", scope.flag(), "--get", key]);
+    let out = crate::error::output(&mut command)?;
     match out.status.code() {
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset key, 128 and 129 an unreadable scope.
         Some(1) | Some(128) | Some(129) => Ok(None),
-        _ => Err(Error::from_output(&out)),
+        _ => Err(Error::from_output(&command, &out)),
     }
 }
 
@@ -86,15 +87,16 @@ pub fn env_bool(name: &str, default: bool) -> bool {
 /// Set `key = value` in the given scope, in place of every value the key
 /// has there.
 pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["config", scope.flag(), "--replace-all", key, value])
-        .output()?;
+        .args(["config", scope.flag(), "--replace-all", key, value]);
+    let out = crate::error::output(&mut command)?;
     if out.status.success() {
         Ok(())
     } else {
-        Err(Error::from_output(&out))
+        Err(Error::from_output(&command, &out))
     }
 }
 
@@ -102,16 +104,17 @@ pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(),
 ///
 /// Returns `Ok(())` if the key wasn't set.
 pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["config", scope.flag(), "--unset-all", key])
-        .output()?;
+        .args(["config", scope.flag(), "--unset-all", key]);
+    let out = crate::error::output(&mut command)?;
     match out.status.code() {
         Some(0) => Ok(()),
         // `git config --unset-all` exits 5 when the key isn't set.
         Some(5) => Ok(()),
-        _ => Err(Error::from_output(&out)),
+        _ => Err(Error::from_output(&command, &out)),
     }
 }
 
@@ -196,7 +199,7 @@ pub struct Config {
     /// The keys of `.lfsconfig` that were left out, sorted.
     ignored: Vec<String>,
     /// Why `.lfsconfig` couldn't be read, if it couldn't.
-    lfsconfig_error: Option<String>,
+    lfsconfig_error: Option<Error>,
     /// The `insteadOf` and `pushInsteadOf` aliases, built when first
     /// asked for.
     pub(crate) aliases: OnceLock<[crate::aliases::Aliases; 2]>,
@@ -221,19 +224,20 @@ impl Config {
     /// the working tree, if there is one, and whether the repository is
     /// bare.
     pub(crate) fn load_in(cwd: &Path, work_tree: Option<&Path>, bare: bool) -> Result<Self, Error> {
-        let out = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(cwd)
-            .args(["config", "--includes", "--list", "--null"])
-            .output()?;
+            .args(["config", "--includes", "--list", "--null"]);
+        let out = crate::error::output(&mut command)?;
         if !out.status.success() {
-            return Err(Error::from_output(&out));
+            return Err(Error::from_output(&command, &out));
         }
         let git = parse_list_entries(&out.stdout);
         let root = work_tree.unwrap_or(cwd);
         let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, root, bare) {
             Ok(entries) => (entries.unwrap_or_default(), None),
-            Err(e) => (ConfigList::new(), Some(e.to_string())),
+            Err(e) => (ConfigList::new(), Some(e)),
         };
         Ok(Self {
             lfsconfig_error,
@@ -319,8 +323,8 @@ impl Config {
     ///
     /// Git's own config still applies then. Upstream reads no config at
     /// all in that case.
-    pub fn lfsconfig_error(&self) -> Option<&str> {
-        self.lfsconfig_error.as_deref()
+    pub fn lfsconfig_error(&self) -> Option<&Error> {
+        self.lfsconfig_error.as_ref()
     }
 
     /// The keys of `.lfsconfig` that were left out as unsafe, sorted.
@@ -409,25 +413,17 @@ fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigLi
 
 /// Read `.lfsconfig` from the working tree at `root`.
 fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "config",
-            "--includes",
-            "--file=.lfsconfig",
-            "--list",
-            "--null",
-        ])
-        .output()?;
+    let mut command = Command::new("git");
+    command.arg("-C").arg(root).args([
+        "config",
+        "--includes",
+        "--file=.lfsconfig",
+        "--list",
+        "--null",
+    ]);
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::exited(
-            out.status.code(),
-            format!(
-                "git config --file=.lfsconfig --list failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+        return Err(Error::from_output(&command, &out));
     }
     Ok(parse_list_entries(&out.stdout))
 }
@@ -439,11 +435,12 @@ fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, Error> {
 /// blob or ref.
 fn read_lfsconfig_blob(cwd: &Path, revision: &str) -> Result<Option<ConfigList>, Error> {
     let blob_arg = format!("--blob={revision}");
-    let out = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
-        .args(["config", "--includes", &blob_arg, "--list", "--null"])
-        .output()?;
+        .args(["config", "--includes", &blob_arg, "--list", "--null"]);
+    let out = crate::error::output(&mut command)?;
     match out.status.code() {
         Some(0) => Ok(Some(parse_list_entries(&out.stdout))),
         _ => Ok(None),

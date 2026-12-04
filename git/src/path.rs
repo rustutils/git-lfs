@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use crate::{Error, run_git};
 
@@ -75,14 +76,15 @@ pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
 /// It stands in for `HEAD` before the first commit. Git knows it without
 /// it being in the object database.
 pub fn empty_tree(cwd: &Path) -> Result<String, Error> {
-    let out = std::process::Command::new("git")
+    let mut command = Command::new("git");
+    command
         .arg("-C")
         .arg(cwd)
         .args(["hash-object", "-t", "tree", "--stdin"])
-        .stdin(std::process::Stdio::null())
-        .output()?;
+        .stdin(std::process::Stdio::null());
+    let out = crate::error::output(&mut command)?;
     if !out.status.success() {
-        return Err(Error::from_output(&out));
+        return Err(Error::from_output(&command, &out));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }

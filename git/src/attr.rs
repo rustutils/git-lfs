@@ -31,7 +31,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::Config;
+use crate::{Config, FileAction, FileError};
 use bstr::ByteSlice;
 use gix_attributes::{
     Search, StateRef,
@@ -119,7 +119,7 @@ impl AttrSet {
     ///
     /// Directories named `.git` are skipped at any depth. See the
     /// [module docs](self) for precedence.
-    pub fn from_workdir(repo_root: &Path) -> io::Result<Self> {
+    pub fn from_workdir(repo_root: &Path) -> Result<Self, FileError> {
         let mut me = Self::empty();
 
         // Read first, so its macros are known to every `.gitattributes`,
@@ -129,7 +129,7 @@ impl AttrSet {
             Ok(bytes) if patterns_parse(&bytes, info.display()) => Some(me.intake_buffer(&bytes)),
             Ok(_) => None,
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
+            Err(e) => return Err(FileError::new(FileAction::Read, info, e)),
         };
 
         let mut found = Vec::new();
@@ -138,7 +138,7 @@ impl AttrSet {
         // shallow before deep makes deeper files win.
         found.sort_by_key(|p| p.components().count());
         for path in found {
-            let bytes = fs::read(&path)?;
+            let bytes = read(&path)?;
             if !patterns_parse(&bytes, path.display()) {
                 continue;
             }
@@ -482,7 +482,7 @@ enum FilterEffect {
 /// macro declared in one file applies to the files read after it.
 ///
 /// This only tokenizes lines. It does not match patterns against paths.
-pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<PatternListing> {
+pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> Result<PatternListing, FileError> {
     let mut listing = PatternListing::default();
     let mut macros = MacroState::default();
 
@@ -501,7 +501,7 @@ pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<Patter
 
     let info = info_attributes_path(repo_root);
     if info.exists() {
-        let bytes = fs::read(&info)?;
+        let bytes = read(&info)?;
         if patterns_parse(&bytes, info.display()) {
             scan_attr_lines(
                 &bytes,
@@ -517,7 +517,7 @@ pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> io::Result<Patter
     walk_for_gitattributes(repo_root, &mut found)?;
     found.sort_by_key(|p| p.components().count());
     for path in found {
-        let bytes = fs::read(&path)?;
+        let bytes = read(&path)?;
         if !patterns_parse(&bytes, path.display()) {
             continue;
         }
@@ -661,13 +661,19 @@ fn patterns_parse(bytes: &[u8], path: impl std::fmt::Display) -> bool {
     true
 }
 
+/// Read the attributes file at `path`.
+fn read(path: &Path) -> Result<Vec<u8>, FileError> {
+    fs::read(path).map_err(|e| FileError::new(FileAction::Read, path, e))
+}
+
 /// Collect the `.gitattributes` files under `dir`.
 ///
 /// A directory below `dir` that can't be read is skipped, as Git does.
-fn walk_for_gitattributes(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let ft = entry.file_type()?;
+fn walk_for_gitattributes(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), FileError> {
+    let err = |e| FileError::new(FileAction::ReadDir, dir, e);
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let ft = entry.file_type().map_err(err)?;
         let name = entry.file_name();
         if name == OsStr::new(".git") {
             continue;
@@ -675,7 +681,7 @@ fn walk_for_gitattributes(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> 
         let path = entry.path();
         if ft.is_dir() {
             match walk_for_gitattributes(&path, out) {
-                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {}
+                Err(e) if e.io_error().kind() == io::ErrorKind::PermissionDenied => {}
                 other => other?,
             }
         } else if ft.is_file() && name == OsStr::new(".gitattributes") {

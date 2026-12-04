@@ -344,12 +344,12 @@ fn read_stdin_lines() -> io::Result<Vec<std::ffi::OsString>> {
 /// wording, and about a `.lfsconfig` that can't be read.
 pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
     let repo = git_lfs_git::Repo::open(cwd).unwrap_or_else(|e| {
-        eprintln!("Error reading `git config`: {e}");
+        eprint!("Error reading `git config`: {}", error::render(&e));
         git_lfs_git::Repo::open_with_config(cwd, git_lfs_git::Config::default())
     });
     let config = repo.config();
     if let Some(e) = config.lfsconfig_error() {
-        eprintln!("Error reading `git config`: {e}");
+        eprint!("Error reading `git config`: {}", error::render(e));
     }
     let ignored = config.ignored_lfsconfig_keys();
     if !ignored.is_empty() {

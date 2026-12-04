@@ -277,9 +277,8 @@ fn import_no_rewrite(
     let repo_root = crate::work_tree(repo).map_err(MigrateError::Other)?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
-    let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root).map_err(MigrateError::Io)?;
-    let listing = git_lfs_git::attr::list_lfs_patterns(&repo_root, repo.config())
-        .map_err(MigrateError::Io)?;
+    let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root)?;
+    let listing = git_lfs_git::attr::list_lfs_patterns(&repo_root, repo.config())?;
     if listing.tracked().next().is_none() {
         return Err(MigrateError::Other(
             "No Git LFS filters found in '.gitattributes'".into(),
