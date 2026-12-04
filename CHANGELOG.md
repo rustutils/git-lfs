@@ -10,62 +10,44 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
-- Git 2.34 or later is required, the version in Ubuntu 22.04. `git lfs
-  install` refuses an older Git, and the deb and RPM packages depend on it.
-- Errors say what failed, then what was being done down to the system's
-  error, one line each, then a hint where there's something to try. So
-  far for the object store, `git lfs fsck`, and the clean and smudge
-  filters, which used to print only "Permission denied", without the path.
-  A failed Git command is named, with its exit code and what Git said,
-  and so is a failed `git-lfs-authenticate` over SSH. A request to the LFS
-  server that fails says whether it couldn't connect, timed out, or got an
-  untrusted certificate, with hints for a refused connection, an unknown
-  host, a private CA, and a 403. An object that fails to transfer, and a
-  download the smudge filter couldn't do, get the same trace below their
-  line, so a failed download names the file it couldn't write. So do
-  failures of pure SSH transfers and custom transfer adapters. The filters
-  name the temporary file an extension couldn't use, and `git lfs
-  checkout` and `git lfs pull` name the file they couldn't replace.
-  Without Git on `PATH`, the error says the repository couldn't be found,
-  not that the config couldn't be read, and a `.lfsconfig` Git can't read
-  is reported with the Git command that failed. A client certificate, key
-  or CA file that can't be used gets a hint naming its setting. `git lfs
-  migrate` says what it was doing when it failed, such as storing which
-  file or running which Git command. A lock request that fails shows its
-  cause and hint below upstream's "lock api" line.
+- Git 2.34 or later is required, the version in Ubuntu 22.04. `git lfs install`
+  refuses an older Git, and the deb and RPM packages depend on it.
+- Errors say what failed and what was being done, such as the file or Git
+  command, down to the system's error, with a hint where there's something to
+  try.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
-  failed together, such as when a server restarted, no longer all retry at
-  the same moments. A `Retry-After` delay from the server is kept as it is.
+  failed together, such as when a server restarted, no longer all retry at the
+  same moments. A `Retry-After` delay from the server is kept as it is.
 
 ### Fixed
 
-- `git lfs prune`, and `git lfs migrate export`, which prunes afterwards,
-  work with Git before 2.36, which has no `git worktree list -z`.
+- `git lfs prune`, and `git lfs migrate export`, which prunes afterwards, work
+  with Git before 2.36, which has no `git worktree list -z`.
 - Git LFS works in submodules that Git before 2.40 recurses into with
   `submodule.recurse`. Git commands it ran failed with `doesn't support
   --super-prefix`.
-- `git lfs track` lists the patterns in the system attributes file, as
-  upstream does.
-- A branch whose name isn't UTF-8 no longer makes `git lfs migrate`
-  with `--everything`, `git lfs ls-files --all`, and `git lfs prune` fail
-  with an unknown ref, and `git lfs fetch --recent` fetches its objects.
-  `git lfs migrate import` and `export` move it to the rewritten commit,
-  where they used to leave it and make a branch with the bytes replaced.
-- An alternate in `objects/info/alternates` whose path isn't ASCII, which
-  Git writes quoted with octal escapes, is used, as upstream does. A
-  quoted line that can't be unquoted is skipped.
-- `git lfs fsck` reports the missing object of a file that's staged but
-  not committed. It used to store the object again by cleaning the file,
-  when its timestamps looked racy, and then report everything as fine.
-- A pointer naming an extension that isn't configured fails with
-  upstream's message, `extension 'name' is not configured`.
+- `git lfs track` lists the patterns in the system attributes file, as upstream
+  does.
+- A branch whose name isn't UTF-8 no longer makes `git lfs migrate` with
+  `--everything`, `git lfs ls-files --all`, and `git lfs prune` fail with an
+  unknown ref, and `git lfs fetch --recent` fetches its objects.  `git lfs
+  migrate import` and `export` move it to the rewritten commit, where they used
+  to leave it and make a branch with the bytes replaced.
+- An alternate in `objects/info/alternates` whose path isn't ASCII, which Git
+  writes quoted with octal escapes, is used, as upstream does. A quoted line
+  that can't be unquoted is skipped.
+- `git lfs fsck` reports the missing object of a file that's staged but not
+  committed. It used to store the object again by cleaning the file, when its
+  timestamps looked racy, and then report everything as fine.
+- A pointer naming an extension that isn't configured fails with upstream's
+  message, `extension 'name' is not configured`.
 - `git lfs migrate info` on a detached HEAD reports on HEAD's history, as
   upstream does. It printed nothing. `import` and `export` refuse a detached
-  HEAD, unless a branch is named or `--everything` is given, and now say
-  so. They failed with "no resolvable refs to migrate".
-- `git lfs lock` and `git lfs unlock` accept an absolute path that reaches
-  the repository through a symlink, such as `/var` on macOS, which is
+  HEAD, unless a branch is named or `--everything` is given, and now say so.
+  They failed with "no resolvable refs to migrate".
+- `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
+  repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.
 
 ### Security

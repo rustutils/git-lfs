@@ -19,10 +19,12 @@ are included here, and all of the tests pass except one that checks the help
 output (see the [scoreboard](tests/SCOREBOARD.md)). The differences you are
 most likely to notice:
 
+- git-lfs-rs requires Git 2.34 or later. Upstream works with Git 2.0 or
+  later.
 - The help output is different, and more detailed.
+- Errors say what was being done when they failed, such as which file or
+  Git command, and suggest a fix where there is one.
 - Progress lines go to stderr, as Git's own do, not to stdout.
-- Requests send `User-Agent: git-lfs-rs/<version>`. `lfs.useragent` changes it,
-  for servers that only accept upstream's.
 - `git lfs env` hides passwords in endpoint URLs.
 - NTLM and Negotiate authentication aren't supported.
 
