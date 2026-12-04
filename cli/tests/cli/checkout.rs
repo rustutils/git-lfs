@@ -721,8 +721,8 @@ fn pointer_without_object<'a>(t: &'a Test, dir: &str) -> (Repo<'a>, String) {
     (repo, pointer)
 }
 
-/// Not from the shell suite. A pointer file whose object isn't local is
-/// left as it is, extension lines included.
+/// A pointer file whose object isn't local is left as it is, extension lines
+/// included.
 #[test]
 fn checkout_leaves_a_pointer_whose_object_is_not_local() {
     let t = Test::new();
@@ -734,8 +734,7 @@ fn checkout_leaves_a_pointer_whose_object_is_not_local() {
     assert_eq!(repo.read("a.dat"), pointer);
 }
 
-/// Not from the shell suite. The same for a read-only pointer file, which
-/// doesn't stop the checkout.
+/// The same for a read-only pointer file, which doesn't stop the checkout.
 #[cfg(unix)]
 #[test]
 fn checkout_leaves_a_read_only_pointer_whose_object_is_not_local() {
@@ -755,8 +754,8 @@ fn checkout_leaves_a_read_only_pointer_whose_object_is_not_local() {
     repo.refute_writeable("a.dat");
 }
 
-/// Not from the shell suite. Progress goes to stderr, and stdout stays
-/// empty. Upstream writes it to stdout.
+/// Progress goes to stderr, and stdout stays empty. Upstream writes it to
+/// stdout.
 #[test]
 fn checkout_progress_goes_to_stderr() {
     let t = Test::new();
@@ -778,9 +777,8 @@ fn checkout_progress_goes_to_stderr() {
     assert_eq!(repo.read("a.dat"), "a\n");
 }
 
-/// Not from the shell suite. Whether the filter is installed is decided
-/// by `filter.lfs.clean`, as for `git lfs pull`. Checkout used to look at
-/// `filter.lfs.smudge`.
+/// Whether the filter is installed is decided by `filter.lfs.clean`, as for
+/// `git lfs pull`. Checkout used to look at `filter.lfs.smudge`.
 #[test]
 fn checkout_with_only_the_clean_filter() {
     let t = Test::new();
@@ -796,9 +794,9 @@ fn checkout_with_only_the_clean_filter() {
     assert_files(&repo, &FILES);
 }
 
-/// Not from the shell suite. A file whose name has a newline in it is
-/// checked out and the index takes its new stat data, so Git doesn't see
-/// it as modified. Upstream leaves the index stale for such a name.
+/// A file whose name has a newline in it is checked out and the index takes its
+/// new stat data, so Git doesn't see it as modified. Upstream leaves the index
+/// stale for such a name.
 #[test]
 fn checkout_refreshes_the_index_for_a_name_with_a_newline() {
     let t = Test::new();

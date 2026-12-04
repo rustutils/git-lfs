@@ -274,8 +274,8 @@ fn cached_locks_with_failed_lock() {
     assert_lines(&repo.lfs(["locks", "--local"]).ok(), 0);
 }
 
-/// Not from the shell suite. The saved results of a search stay inside
-/// the cache directory, whatever `--ref` says. Upstream has no `--ref`.
+/// The saved results of a search stay inside the cache directory, whatever
+/// `--ref` says. Upstream has no `--ref`.
 #[test]
 fn locks_with_a_ref_that_leaves_the_cache_directory() {
     let t = Test::new();

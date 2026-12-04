@@ -299,9 +299,8 @@ fn migrate_import_annotated_tags() {
     assert_tag_follows(true);
 }
 
-/// Not from the shell suite. An annotated tag follows its commit when
-/// only the branch is named, and a tag of that tag does too. Both keep
-/// their messages.
+/// An annotated tag follows its commit when only the branch is named, and a tag
+/// of that tag does too. Both keep their messages.
 #[test]
 fn migrate_import_annotated_tags_outside_the_walk() {
     let t = Test::new();
@@ -1073,8 +1072,8 @@ fn migrate_import_copied_file_with_only_a_single_path() {
     repo.refute_pointer("refs/heads/main", "dir/a.txt");
 }
 
-/// Not from the shell suite: a pattern without a slash matches the file
-/// name in any directory, like a `.gitattributes` pattern.
+/// A pattern without a slash matches the file name in any directory, like a
+/// `.gitattributes` pattern.
 #[test]
 fn migrate_import_include_without_slash_matches_any_directory() {
     let t = Test::new();
@@ -1087,8 +1086,7 @@ fn migrate_import_include_without_slash_matches_any_directory() {
     repo.assert_pointer("refs/heads/main", "dir/a.txt", &txt, 5);
 }
 
-/// Not from the shell suite: with `core.ignorecase`, a pattern matches
-/// regardless of case.
+/// With `core.ignorecase`, a pattern matches regardless of case.
 #[test]
 fn migrate_import_include_ignores_case_with_core_ignorecase() {
     let t = Test::new();
@@ -1102,8 +1100,8 @@ fn migrate_import_include_ignores_case_with_core_ignorecase() {
     repo.refute_pointer("refs/heads/main", "a.md");
 }
 
-/// Not from the shell suite: the patterns are escaped in `.gitattributes`
-/// as upstream does it, so a space doesn't split the line.
+/// The patterns are escaped in `.gitattributes` as upstream does it, so a space
+/// doesn't split the line.
 #[test]
 fn migrate_import_escapes_patterns() {
     let t = Test::new();
@@ -1136,8 +1134,8 @@ fn migrate_import_escapes_patterns() {
     assert_eq!(run, "a b#c.txt: filter: lfs\n");
 }
 
-/// Not from the shell suite: with `--above`, a backslash in a path is
-/// escaped in its `.gitattributes` line, so the line matches that file.
+/// With `--above`, a backslash in a path is escaped in its `.gitattributes`
+/// line, so the line matches that file.
 #[test]
 fn migrate_import_above_escapes_backslash() {
     let t = Test::new();
@@ -1207,8 +1205,8 @@ fn commit_files(repo: &Repo, message: &str) {
     repo.git(["commit", "-m", message]).ok();
 }
 
-/// Not from the shell suite. A rewrite that fails partway leaves the
-/// branch where it was, not at the last commit that got through.
+/// A rewrite that fails partway leaves the branch where it was, not at the last
+/// commit that got through.
 #[test]
 fn migrate_import_failure_leaves_refs_alone() {
     let t = Test::new();
@@ -1231,8 +1229,8 @@ fn migrate_import_failure_leaves_refs_alone() {
     assert_eq!(count.stdout().trim(), "2");
 }
 
-/// Not from the shell suite. A commit written in another encoding keeps
-/// its author's bytes and its `encoding` header.
+/// A commit written in another encoding keeps its author's bytes and its
+/// `encoding` header.
 #[cfg(unix)]
 #[test]
 fn migrate_import_keeps_a_commit_encoding() {
@@ -1272,8 +1270,8 @@ fn migrate_import_keeps_a_commit_encoding() {
     repo.assert_pointer("HEAD~1", "b.bin", &oid("two\n"), 4);
 }
 
-/// Not from the shell suite. File names that aren't UTF-8 keep their
-/// bytes, and the files are checked out afterwards.
+/// File names that aren't UTF-8 keep their bytes, and the files are checked out
+/// afterwards.
 #[cfg(target_os = "linux")]
 #[test]
 fn migrate_import_keeps_file_names_that_are_not_utf8() {
@@ -1313,9 +1311,8 @@ fn migrate_import_keeps_file_names_that_are_not_utf8() {
     assert_eq!(std::fs::read(&bin).unwrap(), b"binary\n");
 }
 
-/// Not from the shell suite. A signed tag is rewritten with its message
-/// and signature kept, as upstream does. `git fast-export` stops at one
-/// by default.
+/// A signed tag is rewritten with its message and signature kept, as upstream
+/// does. `git fast-export` stops at one by default.
 #[test]
 fn migrate_import_keeps_a_signed_tag() {
     let t = Test::new();
@@ -1343,8 +1340,8 @@ fn migrate_import_keeps_a_signed_tag() {
         .has("-----BEGIN PGP SIGNATURE-----");
 }
 
-/// Not from the shell suite. The top-level `.gitattributes` keeps its
-/// own lines when another file in the commit has the same content.
+/// The top-level `.gitattributes` keeps its own lines when another file in the
+/// commit has the same content.
 #[test]
 fn migrate_import_keeps_gitattributes_lines_shared_with_another_file() {
     let t = Test::new();
@@ -1367,8 +1364,7 @@ fn migrate_import_keeps_gitattributes_lines_shared_with_another_file() {
     );
 }
 
-/// Not from the shell suite. The same, when the other file with that
-/// content came in an earlier commit.
+/// The same, when the other file with that content came in an earlier commit.
 #[test]
 fn migrate_import_keeps_gitattributes_lines_shared_with_an_earlier_file() {
     let t = Test::new();
@@ -1388,8 +1384,8 @@ fn migrate_import_keeps_gitattributes_lines_shared_with_an_earlier_file() {
     );
 }
 
-/// Not from the shell suite. An `--object-map` file that can't be
-/// created stops the migration before any history changes.
+/// An `--object-map` file that can't be created stops the migration before any
+/// history changes.
 #[test]
 fn migrate_import_object_map_that_cannot_be_created() {
     let t = Test::new();
@@ -1407,8 +1403,8 @@ fn migrate_import_object_map_that_cannot_be_created() {
     repo.assert_clean_status();
 }
 
-/// Not from the shell suite. Like upstream, an `--object-map` file that
-/// is already there isn't written over.
+/// Like upstream, an `--object-map` file that is already there isn't written
+/// over.
 #[test]
 fn migrate_import_object_map_that_exists() {
     let t = Test::new();
@@ -1457,8 +1453,8 @@ fn git_keeps_commit_signatures(repo: &Repo) -> bool {
     usage.stdout().contains("signed-commits")
 }
 
-/// Not from the shell suite. A signed commit with nothing to convert is
-/// left as it is, signature included, as upstream does.
+/// A signed commit with nothing to convert is left as it is, signature
+/// included, as upstream does.
 #[test]
 fn migrate_import_leaves_a_signed_commit_with_nothing_to_convert() {
     let t = Test::new();
@@ -1476,8 +1472,8 @@ fn migrate_import_leaves_a_signed_commit_with_nothing_to_convert() {
     assert_ref_unmoved(&repo, "HEAD", &head);
 }
 
-/// Not from the shell suite. A signed commit that is rewritten keeps its
-/// signature, as upstream does, though it no longer verifies.
+/// A signed commit that is rewritten keeps its signature, as upstream does,
+/// though it no longer verifies.
 #[test]
 fn migrate_import_keeps_the_signature_of_a_rewritten_commit() {
     let t = Test::new();
@@ -1498,8 +1494,7 @@ fn migrate_import_keeps_the_signature_of_a_rewritten_commit() {
         .has("signed");
 }
 
-/// Not from the shell suite. A branch argument that is also the name of a
-/// file means the branch.
+/// A branch argument that is also the name of a file means the branch.
 #[test]
 fn migrate_import_branch_named_like_a_file() {
     let t = Test::new();
@@ -1513,8 +1508,8 @@ fn migrate_import_branch_named_like_a_file() {
     repo.assert_pointer("refs/heads/main", "b.bin", &oid("two\n"), 4);
 }
 
-/// Not from the shell suite. A short name that is both a tag and a branch
-/// means the tag, as it does to Git, and the tag is what gets rewritten.
+/// A short name that is both a tag and a branch means the tag, as it does to
+/// Git, and the tag is what gets rewritten.
 #[test]
 fn migrate_import_name_of_a_tag_and_a_branch() {
     let t = Test::new();
@@ -1534,8 +1529,7 @@ fn migrate_import_name_of_a_tag_and_a_branch() {
     assert!(!repo.git_dir().join("main").exists());
 }
 
-/// Not from the shell suite. A tag of a tree has no history, so
-/// `--everything` leaves it out.
+/// A tag of a tree has no history, so `--everything` leaves it out.
 #[test]
 fn migrate_import_everything_with_a_tag_of_a_tree() {
     let t = Test::new();
@@ -1551,9 +1545,9 @@ fn migrate_import_everything_with_a_tag_of_a_tree() {
     assert_ref_unmoved(&repo, "refs/tags/a-tree", &tree);
 }
 
-/// Not from the shell suite. The lines already in `.gitattributes` keep
-/// their bytes: CRLF line endings, text that isn't UTF-8, and a last line
-/// without a newline. Upstream rewrites the file with LF endings.
+/// The lines already in `.gitattributes` keep their bytes: CRLF line endings,
+/// text that isn't UTF-8, and a last line without a newline. Upstream rewrites
+/// the file with LF endings.
 #[test]
 fn migrate_import_keeps_the_bytes_of_gitattributes() {
     let t = Test::new();
@@ -1577,8 +1571,7 @@ fn migrate_import_keeps_the_bytes_of_gitattributes() {
     repo.assert_pointer("refs/heads/main", "a.bin", &oid("binary\n"), 7);
 }
 
-/// Not from the shell suite. Only `migrate export` downloads objects, so
-/// only it has `--remote`.
+/// Only `migrate export` downloads objects, so only it has `--remote`.
 #[test]
 fn migrate_import_and_info_have_no_remote_option() {
     let t = Test::new();

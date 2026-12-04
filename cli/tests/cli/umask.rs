@@ -136,10 +136,9 @@ fn honors_core_sharedrepository_for_directories() {
     }
 }
 
-/// Not from the shell suite. `git lfs migrate import` writes its objects
-/// with the mode `core.sharedRepository` asks for. It used to leave the
-/// setting out, as did `fsck`, `prune`, `push`, `ls-files`, `dedup` and
-/// the merge driver.
+/// `git lfs migrate import` writes its objects with the mode
+/// `core.sharedRepository` asks for. It used to leave the setting out, as did
+/// `fsck`, `prune`, `push`, `ls-files`, `dedup` and the merge driver.
 #[test]
 fn migrate_import_honors_core_sharedrepository() {
     let t = Test::new();

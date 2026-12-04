@@ -35,9 +35,8 @@ fn push_with_tracked_ref() {
     repo.lfs(["push", "origin", "main"]).ok();
 }
 
-/// Not from the shell suite. A line of `--stdin` that isn't UTF-8 is an
-/// invalid ref like any other. It used to end the input, so the command
-/// saw no refs at all.
+/// A line of `--stdin` that isn't UTF-8 is an invalid ref like any other. It
+/// used to end the input, so the command saw no refs at all.
 #[test]
 fn push_via_stdin_with_a_line_that_is_not_utf8() {
     let t = Test::new();
@@ -761,9 +760,9 @@ fn push_object_id_invalid_value() {
         .has("too short object ID");
 }
 
-/// Not from the shell suite. `git lfs push` sends the ref that a `git
-/// push` would update, by `push.default`. The server only accepts `main`,
-/// and the branch is set to merge from `tracked`.
+/// `git lfs push` sends the ref that a `git push` would update, by
+/// `push.default`. The server only accepts `main`, and the branch is set to
+/// merge from `tracked`.
 #[test]
 fn push_sends_the_ref_that_push_default_picks() {
     let t = Test::new();
@@ -786,9 +785,8 @@ fn push_sends_the_ref_that_push_default_picks() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// Not from the shell suite. A client certificate or key file that can't
-/// be used fails the push with upstream's message, and nothing is
-/// uploaded.
+/// A client certificate or key file that can't be used fails the push with
+/// upstream's message, and nothing is uploaded.
 #[test]
 fn push_fails_on_a_client_certificate_it_cannot_use() {
     let t = Test::new();
@@ -838,7 +836,7 @@ fn push_fails_on_a_client_certificate_it_cannot_use() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// Not from the shell suite. The locking commands fail the same way.
+/// The locking commands fail the same way.
 #[test]
 fn locks_fails_on_a_client_key_it_cannot_use() {
     let t = Test::new();
@@ -850,9 +848,9 @@ fn locks_fails_on_a_client_key_it_cannot_use() {
         .has("Error decoding PEM block from \"/dev/null\"");
 }
 
-/// Not from the shell suite. An `http.sslCAInfo` file that can't be read
-/// fails the push, as it does in Git. Upstream ignores the setting then,
-/// and checks the server against the system's CAs.
+/// An `http.sslCAInfo` file that can't be read fails the push, as it does in
+/// Git. Upstream ignores the setting then, and checks the server against the
+/// system's CAs.
 #[test]
 fn push_fails_on_a_ca_file_it_cannot_read() {
     let t = Test::new();
@@ -880,8 +878,8 @@ fn push_fails_on_a_ca_file_it_cannot_read() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// Not from the shell suite. The ref sent is the pushed branch's, not the
-/// current one's. The server only accepts `main`.
+/// The ref sent is the pushed branch's, not the current one's. The server only
+/// accepts `main`.
 #[test]
 fn push_sends_the_ref_of_the_branch_pushed() {
     let t = Test::new();
@@ -899,9 +897,9 @@ fn push_sends_the_ref_of_the_branch_pushed() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// Not from the shell suite. `GIT_TRACE` set to a value that means off
-/// prints no trace lines, and any other value prints them all. Some lines
-/// used to be printed for `false`, `no` and `off`.
+/// `GIT_TRACE` set to a value that means off prints no trace lines, and any
+/// other value prints them all. Some lines used to be printed for `false`, `no`
+/// and `off`.
 #[test]
 fn push_traces_only_when_git_trace_is_on() {
     let t = Test::new();
@@ -1006,8 +1004,8 @@ fn push_counts_objects_uploaded_before_a_failed_batch() {
     );
 }
 
-/// Not from the shell suite: a branch whose name isn't UTF-8 can be
-/// pushed by name, on the command line or with `--stdin`, as in upstream.
+/// A branch whose name isn't UTF-8 can be pushed by name, on the command line
+/// or with `--stdin`, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn push_a_branch_that_is_not_utf8() {

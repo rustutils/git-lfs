@@ -406,8 +406,7 @@ fn can_install_when_multiple_global_values_registered() {
     dir.lfs(["install", "--force"]).ok();
 }
 
-/// Not from the shell suite. A hook that isn't UTF-8 is someone else's
-/// hook, and `--force` replaces it.
+/// A hook that isn't UTF-8 is someone else's hook, and `--force` replaces it.
 #[test]
 fn install_with_a_hook_that_is_not_utf8() {
     let t = Test::new();

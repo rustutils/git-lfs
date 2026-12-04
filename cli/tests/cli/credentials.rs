@@ -481,8 +481,8 @@ fn credentials_from_netrc() {
     assert_netrc_push(&repo);
 }
 
-/// Not from the shell suite. When `.netrc` has several logins for a host,
-/// the username in the URL picks one.
+/// When `.netrc` has several logins for a host, the username in the URL picks
+/// one.
 #[test]
 fn credentials_from_netrc_for_the_username_in_the_url() {
     let t = Test::new();
@@ -657,9 +657,8 @@ fn credentials_from_remote_origin_url() {
 
 /// The credential helper's stderr reaches the user, as it does from Git.
 ///
-/// Not from the shell suite. Reading it instead would also wait on any
-/// process that keeps it open, such as the daemon `git credential-cache`
-/// starts.
+/// Reading it instead would also wait on any process that keeps it open, such
+/// as the daemon `git credential-cache` starts.
 #[test]
 fn credential_helper_stderr_passes_through() {
     let t = Test::new();

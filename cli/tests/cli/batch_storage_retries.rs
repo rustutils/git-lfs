@@ -163,9 +163,8 @@ fn batch_storage_http_download_retries_without_invalid_range_header() {
     repo.assert_local_object(&oid, len);
 }
 
-/// Not from the shell suite: against a server that always fails,
-/// `lfs.transfer.maxretries` caps the retries. The shell tests' servers
-/// succeed before the cap.
+/// Against a server that always fails, `lfs.transfer.maxretries` caps the
+/// retries. The shell tests' servers succeed before the cap.
 #[test]
 fn batch_storage_http_upload_stops_after_max_retries() {
     let t = Test::new();

@@ -212,8 +212,7 @@ fn update_outside_git_repository() {
     assert!(!dir.path().join("hooks").exists(), "hooks directory made");
 }
 
-/// Not from the shell suite. An access value that is set twice is
-/// rewritten or removed as a whole.
+/// An access value that is set twice is rewritten or removed as a whole.
 #[test]
 fn update_lfs_url_access_set_twice() {
     let t = Test::new();

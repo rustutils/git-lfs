@@ -627,8 +627,7 @@ fn env_with_duplicate_endpoints() {
     assert!(warned(&run), "{run}");
 }
 
-/// Not from the shell suite: the fetch and prune settings show their
-/// configured values.
+/// The fetch and prune settings show their configured values.
 #[test]
 fn env_shows_fetch_and_prune_settings() {
     let t = Test::new();
@@ -659,8 +658,7 @@ fn env_shows_fetch_and_prune_settings() {
         .check(&t);
 }
 
-/// Not from the shell suite: with `lfs.basictransfersonly`, only `basic`
-/// is listed.
+/// With `lfs.basictransfersonly`, only `basic` is listed.
 #[test]
 fn env_with_basic_transfers_only() {
     let t = Test::new();
@@ -714,9 +712,8 @@ fn env_with_ipv6_ssh_remotes() {
     assert_eq!(actual, expected, "{run}");
 }
 
-/// Not from the shell suite: the lines come in upstream's order, without
-/// blank lines after the versions, and the fetch filters and extensions
-/// follow the transfer lines.
+/// The lines come in upstream's order, without blank lines after the versions,
+/// and the fetch filters and extensions follow the transfer lines.
 #[test]
 fn env_shows_fetch_filters_and_extensions_in_order() {
     let t = Test::new();
@@ -763,9 +760,9 @@ fn env_shows_fetch_filters_and_extensions_in_order() {
     }
 }
 
-/// Not from the shell suite: the access lines show `lfs.<url>.access` for
-/// the download and upload endpoints, looked up without the URL's
-/// username and password, and `private` means `basic`.
+/// The access lines show `lfs.<url>.access` for the download and upload
+/// endpoints, looked up without the URL's username and password, and `private`
+/// means `basic`.
 #[test]
 fn env_shows_access_modes() {
     let t = Test::new();
@@ -798,8 +795,8 @@ fn env_shows_access_modes() {
     assert_eq!(run.count("AccessUpload=basic"), 1, "{run}");
 }
 
-/// Not from the shell suite: the LFS objects of a repository in Git's
-/// alternates file are listed as a reference directory.
+/// The LFS objects of a repository in Git's alternates file are listed as a
+/// reference directory.
 #[test]
 fn env_shows_reference_dirs() {
     let t = Test::new();
@@ -823,8 +820,8 @@ fn env_shows_reference_dirs() {
     assert_eq!(run.count(&line), 1, "{run}");
 }
 
-/// Not from the shell suite. An environment variable or an argument that
-/// isn't UTF-8 doesn't crash the program.
+/// An environment variable or an argument that isn't UTF-8 doesn't crash the
+/// program.
 #[cfg(target_os = "linux")]
 #[test]
 fn env_with_values_that_are_not_utf8() {
@@ -851,8 +848,7 @@ fn env_with_values_that_are_not_utf8() {
     run.lacks("panicked");
 }
 
-/// Not from the shell suite. A setting for a URL that is set twice gives
-/// its last value, as in Git.
+/// A setting for a URL that is set twice gives its last value, as in Git.
 #[test]
 fn env_with_a_url_setting_set_twice() {
     let t = Test::new();
@@ -867,9 +863,8 @@ fn env_with_a_url_setting_set_twice() {
         .has(&format!("Endpoint={url} (auth=basic)"));
 }
 
-/// Not from the shell suite. A URL setting applies to the hosts its `*`
-/// matches, and with the default port written out or left off, as in Git
-/// and upstream.
+/// A URL setting applies to the hosts its `*` matches, and with the default
+/// port written out or left off, as in Git and upstream.
 #[test]
 fn env_with_a_wildcard_host_and_a_default_port() {
     let t = Test::new();
@@ -890,8 +885,7 @@ fn env_with_a_wildcard_host_and_a_default_port() {
         .has(&format!("Endpoint={url} (auth=negotiate)"));
 }
 
-/// Not from the shell suite. `.lfsconfig` can set the access mode for
-/// every URL under a prefix.
+/// `.lfsconfig` can set the access mode for every URL under a prefix.
 #[test]
 fn env_with_access_for_a_url_prefix_in_lfsconfig() {
     let t = Test::new();
@@ -918,9 +912,8 @@ fn env_with_access_for_a_url_prefix_in_lfsconfig() {
         .has(&format!("Endpoint={url} (auth=negotiate)"));
 }
 
-/// Not from the shell suite. When stdout is closed early, as in `git lfs
-/// env | head -1`, SIGPIPE ends the program quietly, as it ends upstream
-/// and Git.
+/// When stdout is closed early, as in `git lfs env | head -1`, SIGPIPE ends the
+/// program quietly, as it ends upstream and Git.
 #[test]
 fn env_with_a_closed_stdout() {
     let t = Test::new();

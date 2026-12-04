@@ -25,8 +25,8 @@ fn push_unusually_named_files() {
         .has("Uploading LFS objects: 100% (1/1), 1 B");
 }
 
-/// Not from the shell suite. A file whose name isn't UTF-8, here Latin-1,
-/// doesn't stop the commands that scan the repository.
+/// A file whose name isn't UTF-8, here Latin-1, doesn't stop the commands that
+/// scan the repository.
 #[cfg(target_os = "linux")]
 #[test]
 fn file_name_that_is_not_utf8() {

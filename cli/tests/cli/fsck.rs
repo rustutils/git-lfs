@@ -355,9 +355,8 @@ fn invalid_objects(name: &str, exclude_foo: bool, args: &[&str]) {
     assert_eq!(count(&output, REPAIR, ""), 1, "{run}");
 }
 
-/// Not from the shell suite. Objects that `lfs.fetchinclude` leaves out
-/// aren't expected locally either. Upstream only looks at
-/// `lfs.fetchexclude`, and reports them as missing.
+/// Objects that `lfs.fetchinclude` leaves out aren't expected locally either.
+/// Upstream only looks at `lfs.fetchexclude`, and reports them as missing.
 #[test]
 fn fsck_skips_what_fetchinclude_leaves_out() {
     let t = Test::new();

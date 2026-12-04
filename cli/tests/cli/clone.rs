@@ -639,8 +639,8 @@ fn clone_http_server_proxy_require_cookies() {
     clone_both_ways(&t, &t.localhost_url(), "require-cookie-test");
 }
 
-/// Not from the shell suite. A hook that came with the clone, from a
-/// template, and isn't ours is reported, as by `git lfs install`.
+/// A hook that came with the clone, from a template, and isn't ours is
+/// reported, as by `git lfs install`.
 #[test]
 fn clone_with_a_hook_from_a_template() {
     let t = Test::new();

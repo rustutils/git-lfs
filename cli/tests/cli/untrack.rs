@@ -141,8 +141,7 @@ fn untrack_works_with_git_work_tree() {
     assert_eq!(size, 0, "{}", dir.read("untrack-work-tree/.gitattributes"));
 }
 
-/// Not from the shell suite: a line for the same pattern without
-/// `filter=lfs` stays.
+/// A line for the same pattern without `filter=lfs` stays.
 #[test]
 fn untrack_keeps_other_lines_for_the_pattern() {
     let t = Test::new();

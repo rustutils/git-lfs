@@ -226,8 +226,8 @@ fn batch_transfers_with_ssh_endpoint_and_multiple_objects_exceeding_workers_git_
     push_and_clone_over_ssh(&t, &repo, name, &files, 2);
 }
 
-/// Not from the shell suite. When the server refuses an object, the SSH
-/// connection is kept for the next one.
+/// When the server refuses an object, the SSH connection is kept for the next
+/// one.
 #[cfg(unix)]
 #[test]
 fn batch_transfers_with_ssh_endpoint_keep_the_connection_after_a_failure() {
@@ -264,9 +264,9 @@ fn batch_transfers_with_ssh_endpoint_keep_the_connection_after_a_failure() {
     assert_eq!(run.count("spawning pure SSH connection"), 1, "{run}");
 }
 
-/// Not from the shell suite. Pure SSH uploads are retried as in upstream:
-/// a `put-object` answered with 403 or 429, and not one answered with
-/// another error status, nor a failed `verify-object`.
+/// Pure SSH uploads are retried as in upstream: a `put-object` answered with
+/// 403 or 429, and not one answered with another error status, nor a failed
+/// `verify-object`.
 #[test]
 fn batch_transfers_with_ssh_endpoint_retry_as_upstream() {
     for (command, status, retried) in [

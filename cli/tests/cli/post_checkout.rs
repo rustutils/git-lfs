@@ -176,9 +176,9 @@ fn post_checkout_with_an_invalid_attribute_pattern() {
     }
 }
 
-/// Not from the shell suite. When the lockable files can't be checked,
-/// `git checkout` still succeeds. Ours warns. Upstream reads the
-/// attributes another way and has nothing to warn about here.
+/// When the lockable files can't be checked, `git checkout` still succeeds.
+/// Ours warns. Upstream reads the attributes another way and has nothing to
+/// warn about here.
 #[cfg(unix)]
 #[test]
 fn post_checkout_warns_when_the_check_fails() {

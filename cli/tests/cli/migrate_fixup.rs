@@ -78,8 +78,8 @@ fn migrate_import_fixup_complex_nested() {
     );
 }
 
-/// Not from the shell suite: a directory's `.gitattributes` wins over
-/// the root's, also when the directory sorts before `.gitattributes`.
+/// A directory's `.gitattributes` wins over the root's, also when the directory
+/// sorts before `.gitattributes`.
 #[test]
 fn migrate_import_fixup_nested_dir_sorting_first() {
     let t = Test::new();
@@ -210,8 +210,8 @@ fn migrate_import_no_potential_fixup_fixup_gitattributes_with_macro() {
     assert_nothing_to_fix(&repo);
 }
 
-/// Not from the shell suite. A file is fixed by its own path, also when
-/// another file with the same content isn't tracked.
+/// A file is fixed by its own path, also when another file with the same
+/// content isn't tracked.
 #[test]
 fn migrate_import_fixup_same_content_at_tracked_and_untracked_paths() {
     let t = Test::new();
@@ -264,8 +264,7 @@ fn pushed_and_unpushed_corrupt(t: &Test) -> Repo<'_> {
     repo
 }
 
-/// Not from the shell suite. A commit that's already on the remote is
-/// left alone, as by a plain import.
+/// A commit that's already on the remote is left alone, as by a plain import.
 #[test]
 fn migrate_import_fixup_leaves_pushed_commits() {
     let t = Test::new();
@@ -279,8 +278,7 @@ fn migrate_import_fixup_leaves_pushed_commits() {
     repo.assert_pointer("refs/heads/main", "b.txt", &b, 120);
 }
 
-/// Not from the shell suite. `--exclude-ref` stops the walk, and
-/// `--include-ref` starts one.
+/// `--exclude-ref` stops the walk, and `--include-ref` starts one.
 #[test]
 fn migrate_import_fixup_ref_options() {
     let t = Test::new();
@@ -306,7 +304,7 @@ fn migrate_import_fixup_ref_options() {
     assert_eq!(repo.rev_parse("main"), repo.rev_parse("other"));
 }
 
-/// Not from the shell suite. A tag on a rewritten commit moves with it.
+/// A tag on a rewritten commit moves with it.
 #[test]
 fn migrate_import_fixup_moves_tags() {
     let t = Test::new();

@@ -1031,9 +1031,8 @@ fn stage_and_break_index(worktree: &Repo, git_dir: &std::path::Path, path: &str,
     std::fs::write(git_dir.join("index"), "not an index").unwrap();
 }
 
-/// Not from the shell suite. When the index can't be read, prune stops
-/// and keeps everything, since it can't tell which objects are staged.
-/// Upstream carries on and deletes them.
+/// When the index can't be read, prune stops and keeps everything, since it
+/// can't tell which objects are staged. Upstream carries on and deletes them.
 #[test]
 fn prune_stops_when_the_index_cannot_be_read() {
     let t = Test::new();
@@ -1048,8 +1047,7 @@ fn prune_stops_when_the_index_cannot_be_read() {
     assert_kept(&repo, &[staged, IN_REPO]);
 }
 
-/// Not from the shell suite. The same, for the index of a linked
-/// worktree.
+/// The same, for the index of a linked worktree.
 #[test]
 fn prune_stops_when_the_index_of_a_worktree_cannot_be_read() {
     let t = Test::new();

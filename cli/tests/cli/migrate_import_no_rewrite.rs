@@ -207,8 +207,7 @@ fn migrate_import_no_rewrite_leaves_other_staged_changes() {
     assert_eq!(repo.read("staged.bin"), "staged\n");
 }
 
-/// Not from the shell suite. A path that can't be converted stops the
-/// import before any file is touched.
+/// A path that can't be converted stops the import before any file is touched.
 #[test]
 fn migrate_import_no_rewrite_with_a_bad_path_converts_nothing() {
     let t = Test::new();

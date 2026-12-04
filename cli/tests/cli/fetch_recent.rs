@@ -191,9 +191,9 @@ fn fetch_recent_remote_refs() {
     assert_objects(&clone, &[4], &[0, 1]);
 }
 
-/// Not from the shell suite: a recent branch other than the one named
-/// gets its own window of older commits. In the shell suite's fixture,
-/// everything `other_branch`'s window finds is in `main`'s too.
+/// A recent branch other than the one named gets its own window of older
+/// commits. In the shell suite's fixture, everything `other_branch`'s window
+/// finds is in `main`'s too.
 ///
 /// `c.dat` is `c0` 20 days ago, then `c2` on `main` 19 days ago. A side
 /// branch from the first commit sets it to `c1` 4 days ago and `c3` 3

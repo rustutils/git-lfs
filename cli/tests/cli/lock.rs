@@ -39,8 +39,7 @@ fn add_bad_remote(repo: &Repo) {
         .ok();
 }
 
-/// Not from the shell suite. Without a path there's nothing to lock, and
-/// it exits 0, like upstream.
+/// Without a path there's nothing to lock, and it exits 0, like upstream.
 #[test]
 fn lock_without_a_path() {
     let t = Test::new();
@@ -66,9 +65,8 @@ fn lock_with_good_tracked_ref() {
     t.assert_lock(name, &repo.lfs(["lock", "a.dat", "--json"]).ok(), "a.dat");
 }
 
-/// Not from the shell suite. The ref sent is the one a `git push` would
-/// update, by `push.default`. The server only accepts `main`, and the
-/// branch is set to merge from `tracked`.
+/// The ref sent is the one a `git push` would update, by `push.default`. The
+/// server only accepts `main`, and the branch is set to merge from `tracked`.
 #[test]
 fn lock_sends_the_ref_that_push_default_picks() {
     let t = Test::new();

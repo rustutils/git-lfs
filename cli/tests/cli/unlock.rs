@@ -463,8 +463,8 @@ fn unlock_with_git_lfs_transfer() {
     t.refute_server_lock_ssh(name, &id);
 }
 
-/// Not from the shell suite. Unlocking by path looks the lock up first,
-/// and the `unlock` still goes over an upload connection.
+/// Unlocking by path looks the lock up first, and the `unlock` still goes over
+/// an upload connection.
 #[test]
 fn unlock_by_path_with_git_lfs_transfer() {
     let t = Test::new();

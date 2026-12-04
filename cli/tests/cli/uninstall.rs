@@ -186,8 +186,7 @@ fn uninstall_local() {
     );
 }
 
-/// Not from the shell suite. A filter setting with several values is
-/// removed as a whole.
+/// A filter setting with several values is removed as a whole.
 #[test]
 fn uninstall_local_with_a_setting_set_twice() {
     let t = Test::new();

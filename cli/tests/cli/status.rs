@@ -454,8 +454,8 @@ fn status_permission_change() {
     assert_output(&run, &expected(None, &[], &[]));
 }
 
-/// Not from the shell suite. In a SHA-256 repository, staged files show
-/// before the first commit, where the empty tree stands in for `HEAD`.
+/// In a SHA-256 repository, staged files show before the first commit, where
+/// the empty tree stands in for `HEAD`.
 #[test]
 fn status_before_the_first_commit_in_a_sha256_repository() {
     let t = Test::new();

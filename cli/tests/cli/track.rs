@@ -100,9 +100,8 @@ fn track() {
     }
 }
 
-/// Not from the shell suite. A quoted pattern is listed as the pattern
-/// it is, also when it gets the filter from a macro. It used to be cut
-/// at its first space, quote included.
+/// A quoted pattern is listed as the pattern it is, also when it gets the
+/// filter from a macro. It used to be cut at its first space, quote included.
 #[test]
 fn track_lists_quoted_patterns() {
     let t = Test::new();
@@ -822,8 +821,8 @@ fn track_writes_through_a_symbolic_link() {
     );
 }
 
-/// Not from the shell suite. A directory that can't be read is skipped
-/// when looking for `.gitattributes` files.
+/// A directory that can't be read is skipped when looking for `.gitattributes`
+/// files.
 #[cfg(unix)]
 #[test]
 fn track_with_a_directory_that_cannot_be_read() {
@@ -844,8 +843,8 @@ fn track_with_a_directory_that_cannot_be_read() {
     run.ok().has("*.dat (.gitattributes)");
 }
 
-/// Not from the shell suite. In a linked worktree, a pattern that the
-/// root `.gitattributes` has for a directory is found from inside it.
+/// In a linked worktree, a pattern that the root `.gitattributes` has for a
+/// directory is found from inside it.
 #[test]
 fn track_in_a_linked_worktree() {
     let t = Test::new();

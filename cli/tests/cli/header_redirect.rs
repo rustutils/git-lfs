@@ -200,9 +200,9 @@ fn cookie_from_an_earlier_response_does_not_follow_a_cross_origin_redirect() {
     t.assert_server_objects(name, &[&oid(contents)], &[]);
 }
 
-/// Not from the shell suite: an object upload that redirects to another
-/// origin drops the sensitive headers too. The shell tests only redirect
-/// uploads with a cookie from the jar.
+/// An object upload that redirects to another origin drops the sensitive
+/// headers too. The shell tests only redirect uploads with a cookie from the
+/// jar.
 #[test]
 fn upload_redirect_does_not_forward_sensitive_headers() {
     let t = Test::new();

@@ -490,8 +490,8 @@ fn migrate_export_invalid_pointer() {
     }
 }
 
-/// Not from the shell suite: the patterns are escaped in `.gitattributes`
-/// as upstream does it, so a space doesn't split the line.
+/// The patterns are escaped in `.gitattributes` as upstream does it, so a space
+/// doesn't split the line.
 #[test]
 fn migrate_export_escapes_patterns() {
     let t = Test::new();
@@ -527,8 +527,8 @@ fn migrate_export_escapes_patterns() {
     assert_eq!(run, "a b#c.txt: filter: unspecified\n");
 }
 
-/// Not from the shell suite. The prune after an export keeps what `git
-/// lfs prune` keeps, such as the objects of stashed changes.
+/// The prune after an export keeps what `git lfs prune` keeps, such as the
+/// objects of stashed changes.
 #[test]
 fn migrate_export_keeps_the_objects_of_stashed_changes() {
     let t = Test::new();
@@ -546,8 +546,8 @@ fn migrate_export_keeps_the_objects_of_stashed_changes() {
     repo.assert_local_object(&oid(&stashed), stashed.len());
 }
 
-/// Not from the shell suite. A pointer's size is whatever it says, so
-/// memory for the object isn't set aside from it.
+/// A pointer's size is whatever it says, so memory for the object isn't set
+/// aside from it.
 #[test]
 fn migrate_export_pointer_with_a_huge_size() {
     let t = Test::new();

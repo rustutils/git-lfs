@@ -121,8 +121,7 @@ fn custom_transfer_upload_download() {
     assert_local_objects(&repo, 12);
 }
 
-/// Not from the shell suite. The adapter's process is kept from one batch
-/// to the next.
+/// The adapter's process is kept from one batch to the next.
 #[test]
 fn custom_transfer_keeps_the_adapter_between_batches() {
     let t = Test::new();
@@ -151,8 +150,8 @@ fn custom_transfer_keeps_the_adapter_between_batches() {
     );
 }
 
-/// Not from the shell suite. An adapter may write bytes that aren't UTF-8
-/// to stderr, and what it writes after them is still read.
+/// An adapter may write bytes that aren't UTF-8 to stderr, and what it writes
+/// after them is still read.
 #[cfg(unix)]
 #[test]
 fn custom_transfer_with_stderr_that_is_not_utf8() {

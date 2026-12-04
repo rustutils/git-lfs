@@ -572,7 +572,7 @@ fn fetch_does_not_crash_on_empty_key_files() {
         .has("Error decoding PEM block");
 }
 
-/// Not from the shell suite. A key path under `~` is found.
+/// A key path under `~` is found.
 #[test]
 fn fetch_with_key_files_in_the_home_directory() {
     let t = Test::new();
@@ -589,8 +589,7 @@ fn fetch_with_key_files_in_the_home_directory() {
     clone.assert_local_object(&oid("a"), 1);
 }
 
-/// Not from the shell suite. The key that is checked is the one set for
-/// the server's URL.
+/// The key that is checked is the one set for the server's URL.
 #[test]
 fn fetch_with_empty_key_files_for_the_url() {
     let t = Test::new();
@@ -901,9 +900,8 @@ fn fetch_raw_remote_url() {
     assert!(raw.read("a.dat").contains(&a));
 }
 
-/// Not from the shell suite. A line of `--stdin` that isn't UTF-8 is an
-/// invalid ref. It used to end the input, and the fetch went on with the
-/// refs before it or the current branch.
+/// A line of `--stdin` that isn't UTF-8 is an invalid ref. It used to end the
+/// input, and the fetch went on with the refs before it or the current branch.
 #[test]
 fn fetch_via_stdin_with_a_line_that_is_not_utf8() {
     let t = Test::new();
@@ -959,9 +957,8 @@ fn fetch_fails_when_lfs_directory_has_wrong_permissions() {
     std::fs::set_permissions(&objects, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
-/// Not from the shell suite: a branch whose name isn't UTF-8 can be
-/// fetched by name, on the command line or with `--stdin`, as in
-/// upstream.
+/// A branch whose name isn't UTF-8 can be fetched by name, on the command line
+/// or with `--stdin`, as in upstream.
 #[cfg(target_os = "linux")]
 #[test]
 fn fetch_a_branch_that_is_not_utf8() {

@@ -729,8 +729,8 @@ fn lock_verify_setup_with_password<'a>(t: &'a Test, name: &str) -> Repo<'a> {
     repo
 }
 
-/// Not from the shell suite. The key in the hint has no username or
-/// password from the URL, and it's the key that then applies.
+/// The key in the hint has no username or password from the URL, and it's the
+/// key that then applies.
 #[test]
 fn pre_push_locks_verify_hint_without_the_password() {
     let t = Test::new();
@@ -754,8 +754,8 @@ fn pre_push_locks_verify_hint_without_the_password() {
         .lacks("does not support the Git LFS locking API");
 }
 
-/// Not from the shell suite. The key written for a server without lock
-/// verification has no username or password either.
+/// The key written for a server without lock verification has no username or
+/// password either.
 #[test]
 fn pre_push_locks_verify_501_without_the_password() {
     let t = Test::new();

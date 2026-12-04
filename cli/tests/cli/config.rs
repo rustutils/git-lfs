@@ -185,8 +185,8 @@ fn extension_config() {
     assert_extension(&repo, "local-env-test-clean", "local-env-test-smudge", 2);
 }
 
-/// Not from the shell suite: an extension's commands in `.lfsconfig` are
-/// ignored, since they would run, and only its priority is read.
+/// An extension's commands in `.lfsconfig` are ignored, since they would run,
+/// and only its priority is read.
 #[test]
 fn extension_commands_in_lfsconfig_are_ignored() {
     let t = Test::new();

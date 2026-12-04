@@ -590,8 +590,8 @@ fn migrate_info_potential_fixup_complex_nested_fixup() {
     );
 }
 
-/// Not from the shell suite: a directory's `.gitattributes` wins over
-/// the root's, also when the directory sorts before `.gitattributes`.
+/// A directory's `.gitattributes` wins over the root's, also when the directory
+/// sorts before `.gitattributes`.
 #[test]
 fn migrate_info_fixup_nested_dir_sorting_first() {
     let t = Test::new();
@@ -698,9 +698,8 @@ fn migrate_info_fixup_exclude() {
     );
 }
 
-/// Not from the shell suite. Outside a repository there's nothing to
-/// migrate, and each command says so. Upstream fails too, with the error
-/// of the first Git command it runs.
+/// Outside a repository there's nothing to migrate, and each command says so.
+/// Upstream fails too, with the error of the first Git command it runs.
 #[test]
 fn migrate_outside_git_repository() {
     let t = Test::new();

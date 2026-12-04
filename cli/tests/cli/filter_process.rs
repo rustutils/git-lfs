@@ -435,8 +435,8 @@ fn filter_process_large_file_that_is_not_a_pointer() {
     assert!(repo.read("large.dat") == contents);
 }
 
-/// Not from the shell suite. Git sends a file's name as the bytes it is,
-/// and one that isn't UTF-8 used to end the whole session.
+/// Git sends a file's name as the bytes it is, and one that isn't UTF-8 used to
+/// end the whole session.
 #[cfg(target_os = "linux")]
 #[test]
 fn filter_process_takes_a_file_name_that_is_not_utf8() {
@@ -464,8 +464,8 @@ fn filter_process_takes_a_file_name_that_is_not_utf8() {
     assert_eq!(std::fs::read(&file).unwrap(), b"contents\n");
 }
 
-/// Not from the shell suite. Git only learns that the filter failed, so
-/// the reason goes to stderr. Upstream prints nothing.
+/// Git only learns that the filter failed, so the reason goes to stderr.
+/// Upstream prints nothing.
 #[test]
 fn filter_process_says_why_a_clean_or_smudge_failed() {
     use std::os::unix::fs::PermissionsExt;

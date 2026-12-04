@@ -41,9 +41,8 @@ fn http_url_extraheader() {
     assert_pushes_headers(&repo, &key);
 }
 
-/// Not from the shell suite. Only the headers of the key whose URL
-/// matches best are sent, and those of `http.extraHeader` only when no
-/// URL matches.
+/// Only the headers of the key whose URL matches best are sent, and those of
+/// `http.extraHeader` only when no URL matches.
 #[test]
 fn http_url_extraheader_best_match_only() {
     let t = Test::new();
@@ -196,16 +195,16 @@ fn sent_user_agent(dir: &str, config: Option<&str>, env: Option<&str>) -> String
         .unwrap_or_else(|| panic!("no User-Agent in:\n{head}"))
 }
 
-/// Not from the shell suite. Every request has a `User-Agent`, with our
-/// own name and not upstream's `git-lfs`.
+/// Every request has a `User-Agent`, with our own name and not upstream's
+/// `git-lfs`.
 #[test]
 fn requests_have_a_user_agent() {
     let agent = sent_user_agent("user-agent", None, None);
     assert!(agent.starts_with("git-lfs-rs/"), "{agent}");
 }
 
-/// Not from the shell suite. `lfs.useragent` replaces the `User-Agent`,
-/// and `GIT_LFS_USER_AGENT` wins over it.
+/// `lfs.useragent` replaces the `User-Agent`, and `GIT_LFS_USER_AGENT` wins
+/// over it.
 #[test]
 fn user_agent_can_be_set() {
     let agent = sent_user_agent("user-agent-config", Some("from-config/1"), None);
