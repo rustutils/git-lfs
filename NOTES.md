@@ -83,8 +83,6 @@ come from reading the code.
 
 ### Minor differences from upstream
 
-- A command that takes no arguments, such as `git lfs status`, exits 127
-  when given some. Upstream ignores them.
 - `git lfs migrate` leaves out what the remote-tracking refs have, after
   fetching them. Upstream asks each remote for its branches and tags, so
   it also leaves out what only a tag on the remote has.
@@ -96,6 +94,10 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **A command that takes no arguments refuses extra ones**, with a usage
+  error and exit code 127. Upstream ignores them for most commands, so
+  `git lfs status x` exits 0 there, and checks them for a few, such as
+  `prune`.
 - **`git lfs migrate import --no-rewrite` keeps other staged changes
   staged.** Upstream leaves them out of the new commit too, but then
   discards them, along with new files that were staged.
