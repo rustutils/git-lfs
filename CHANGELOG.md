@@ -37,6 +37,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs migrate` leaves out the commits of each remote's tags as well
+  as its branches, like upstream, so it doesn't rewrite a commit you pushed
+  only with a tag. With `--skip-fetch`, as in upstream, only the
+  remote-tracking branches count.
 - `git lfs track` prints `Tracking "<pattern>"` for a pattern it then
   refuses because it matches a file such as `.gitattributes`, and prints the
   refusal after the `Tracking` lines, like upstream. A pattern that's already

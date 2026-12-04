@@ -1613,3 +1613,23 @@ fn migrate_round_trips_a_large_file() {
         .ok();
     assert!(repo.blob("HEAD", "large.bin").unwrap() == data);
 }
+
+/// Not in t-migrate-import: a commit that only a tag on the remote
+/// reaches is left out, like upstream, as the remote already has it.
+#[test]
+fn migrate_import_leaves_out_what_a_remote_tag_has() {
+    let t = Test::new();
+    let repo = t.remote_and_clone("migrate-import-remote-tag");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("c1");
+    repo.git(["push", "origin", "main"]).ok();
+    repo.write("b.txt", "b\n");
+    repo.commit_all("c2");
+    repo.git(["tag", "v1"]).ok();
+    repo.git(["push", "origin", "v1"]).ok();
+    let before = repo.rev_parse("HEAD");
+
+    import(&repo, &["--include=*.txt"]).ok();
+
+    assert_ref_unmoved(&repo, "HEAD", &before);
+}

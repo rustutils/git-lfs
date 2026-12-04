@@ -192,7 +192,8 @@ fn validate_refs(cwd: &Path, include: &[String], exclude: &[String]) -> Result<(
 /// `--everything`, `--include-ref`, or `--exclude-ref`, so also with
 /// branch arguments, and not in a bare repository. Unless `skip_fetch`,
 /// every remote is fetched first, so that the refs are current, and a
-/// fetch that fails is an error.
+/// fetch that fails is an error. The commits of each remote's tags are
+/// excluded then too, as [`remote_tag_commits`] finds them.
 fn exclude_remote_refs(
     repo: &git_lfs_git::Repo,
     sel: &RefSelection,
@@ -208,12 +209,63 @@ fn exclude_remote_refs(
     if !sel.skip_fetch {
         fetch_remotes(repo)?;
     }
-    for r in list_remote_tracking_refs(repo.cwd()) {
+    let mut excluded = list_remote_tracking_refs(repo.cwd());
+    if !sel.skip_fetch {
+        excluded.extend(remote_tag_commits(repo)?);
+    }
+    for r in excluded {
         if !exclude_refs.contains(&r) {
             exclude_refs.push(r);
         }
     }
     Ok(())
+}
+
+/// The commits that the remotes' tags point at, and that this repository
+/// has.
+///
+/// Upstream lists the tags with `git ls-remote` too, and excludes the
+/// local tags of the same names. The remote's own commits are used here,
+/// so a local tag that points elsewhere doesn't matter. A commit this
+/// repository doesn't have can't be in the walk.
+fn remote_tag_commits(repo: &git_lfs_git::Repo) -> Result<Vec<String>, MigrateError> {
+    use git_lfs_git::cat_file::{CatFileBatchCheck, CatFileHeader};
+    // By tag name, with the peeled commit of an annotated tag in place of
+    // the tag object.
+    let mut tags: std::collections::BTreeMap<String, String> = Default::default();
+    for remote in repo.remotes()? {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo.cwd())
+            .args(["ls-remote", "--tags", "-q", remote.as_str()])
+            .output()?;
+        if !out.status.success() {
+            return Err(MigrateError::Other(format!(
+                "git ls-remote failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )));
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            let Some((oid, name)) = line.split_once('\t') else {
+                continue;
+            };
+            let key = format!("{remote}\t{}", name.trim_end_matches("^{}"));
+            if name.ends_with("^{}") || !tags.contains_key(&key) {
+                tags.insert(key, oid.to_owned());
+            }
+        }
+    }
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut check = CatFileBatchCheck::spawn(repo.cwd())?;
+    let mut commits = Vec::new();
+    for oid in tags.into_values() {
+        if matches!(check.check(&oid)?, CatFileHeader::Found { .. }) && !commits.contains(&oid) {
+            commits.push(oid);
+        }
+    }
+    Ok(commits)
 }
 
 /// Run `git fetch` for every remote.

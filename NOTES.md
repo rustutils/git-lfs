@@ -83,9 +83,6 @@ come from reading the code.
 
 ### Minor differences from upstream
 
-- `git lfs migrate` leaves out what the remote-tracking refs have, after
-  fetching them. Upstream asks each remote for its branches and tags, so
-  it also leaves out what only a tag on the remote has.
 - `git lfs migrate import` doesn't print upstream's progress lines, such as
   `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
   It prints the old ref values and a summary instead.
