@@ -28,7 +28,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   checkout` and `git lfs pull` name the file they couldn't replace.
   Without Git on `PATH`, the error says the repository couldn't be found,
   not that the config couldn't be read, and a `.lfsconfig` Git can't read
-  is reported with the Git command that failed.
+  is reported with the Git command that failed. A client certificate, key
+  or CA file that can't be used gets a hint naming its setting.
 - Retries of a transfer or batch request wait a random part of the backoff
   delay, between half and all of it, from the second retry on. Clients that
   failed together, such as when a server restarted, no longer all retry at

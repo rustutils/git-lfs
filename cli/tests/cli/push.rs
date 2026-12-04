@@ -786,7 +786,8 @@ fn push_sends_the_ref_that_push_default_picks() {
 }
 
 /// A client certificate or key file that can't be used fails the push with
-/// upstream's message, and nothing is uploaded.
+/// upstream's message, and nothing is uploaded. A missing file gets a hint
+/// naming the setting.
 #[test]
 fn push_fails_on_a_client_certificate_it_cannot_use() {
     let t = Test::new();
@@ -800,6 +801,12 @@ fn push_fails_on_a_client_certificate_it_cannot_use() {
     let cert = t.dir().join("client.crt");
     std::fs::write(&cert, t.server().client_cert_pem()).unwrap();
     let cert = cert.to_str().unwrap();
+
+    repo.git(["config", "http.sslCert", missing]).ok();
+    repo.git(["config", "http.sslKey", missing]).ok();
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has("hint: check the path that http.sslCert names");
 
     let cases = [
         (
@@ -836,7 +843,8 @@ fn push_fails_on_a_client_certificate_it_cannot_use() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
-/// The locking commands fail the same way.
+/// The locking commands fail the same way, with a hint for a key file that
+/// isn't PEM.
 #[test]
 fn locks_fails_on_a_client_key_it_cannot_use() {
     let t = Test::new();
@@ -845,7 +853,8 @@ fn locks_fails_on_a_client_key_it_cannot_use() {
     repo.git(["config", "http.sslKey", "/dev/null"]).ok();
     repo.lfs(["locks"])
         .fails()
-        .has("Error decoding PEM block from \"/dev/null\"");
+        .has("Error decoding PEM block from \"/dev/null\"")
+        .has("hint: http.sslKey should name a PEM file with the private key");
 }
 
 /// An `http.sslCAInfo` file that can't be read fails the push, as it does in
@@ -870,7 +879,8 @@ fn push_fails_on_a_ca_file_it_cannot_read() {
     repo.git(["config", "http.sslCAInfo", "/dev/null"]).ok();
     repo.lfs(["push", "origin", "main"])
         .fails()
-        .has("No certificate in http.sslCAInfo file \"/dev/null\"");
+        .has("No certificate in http.sslCAInfo file \"/dev/null\"")
+        .has("hint: http.sslCAInfo should name a PEM file with the CA certificates");
 
     // With verification off the file isn't needed.
     repo.git(["config", "http.sslVerify", "false"]).ok();

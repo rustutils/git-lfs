@@ -16,6 +16,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::http_client::ClientError;
 use git_lfs_api::{
     Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver, SshAuth, SshResolver,
 };
@@ -40,10 +41,10 @@ use tokio::runtime::Runtime;
 /// [`fetch`](Self::fetch) on the same fetcher for every missing object.
 pub struct LfsFetcher {
     runtime: Runtime,
-    transfer: Result<Transfer, String>,
+    transfer: Result<Transfer, SetupError>,
     /// The API client, kept for [`api_client`](Self::api_client), the lock
     /// check, and [`persist_access_mode`](Self::persist_access_mode).
-    api: Result<ApiClient, String>,
+    api: Result<ApiClient, SetupError>,
     /// Ref sent with every batch request.
     ///
     /// Defaults to the current branch's `branch.<name>.merge`, else the
@@ -329,7 +330,7 @@ impl LfsFetcher {
     pub fn api_client(&self) -> Result<&ApiClient, FetchError> {
         self.api
             .as_ref()
-            .map_err(|m| -> FetchError { m.clone().into() })
+            .map_err(|e| -> FetchError { Box::new(e.clone()) })
     }
 
     /// Run a future on the fetcher's runtime.
@@ -369,7 +370,7 @@ impl LfsFetcher {
         let api = self
             .api
             .as_ref()
-            .map_err(|m| -> FetchError { m.clone().into() })
+            .map_err(|e| -> FetchError { Box::new(e.clone()) })
             .map_err(crate::push::PushCommandError::Fetch)?
             .clone();
         let client = crate::lock_client::build_lock_client_with_api(
@@ -379,7 +380,7 @@ impl LfsFetcher {
             api,
             self.ssh_pools.clone(),
         )
-        .map_err(|e| crate::push::PushCommandError::Fetch(e.into()))?;
+        .map_err(|e| crate::push::PushCommandError::Fetch(Box::new(e)))?;
         crate::locks_verify::run(
             &client,
             &self.repo,
@@ -441,7 +442,35 @@ impl LfsFetcher {
     fn transfer(&self) -> Result<&Transfer, FetchError> {
         self.transfer
             .as_ref()
-            .map_err(|msg| -> FetchError { msg.clone().into() })
+            .map_err(|e| -> FetchError { Box::new(e.clone()) })
+    }
+}
+
+/// Why the API client, and with it the transfer, couldn't be set up.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum SetupError {
+    /// The HTTP client for the endpoint couldn't be built.
+    #[error("can't set up the HTTP client")]
+    Client(#[from] ClientError),
+    /// The LFS endpoint couldn't be worked out.
+    #[error("can't find the LFS endpoint")]
+    Endpoint(#[source] Arc<git_lfs_git::endpoint::EndpointError>),
+    /// The LFS endpoint isn't a URL requests can go to.
+    #[error("invalid LFS endpoint {url:?}")]
+    InvalidEndpoint {
+        url: String,
+        #[source]
+        source: Arc<dyn std::error::Error + Send + Sync>,
+    },
+    /// The remote for locks couldn't be read from the config.
+    #[error("can't find the remote to lock on")]
+    LockRemote(#[source] git_lfs_git::Error),
+}
+
+impl SetupError {
+    pub(crate) fn endpoint(e: git_lfs_git::endpoint::EndpointError) -> Self {
+        Self::Endpoint(Arc::new(e))
     }
 }
 
@@ -454,9 +483,9 @@ impl LfsFetcher {
 pub fn build_api_client(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
-) -> Result<ApiClient, String> {
+) -> Result<ApiClient, SetupError> {
     let endpoint = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Upload)
-        .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
+        .map_err(SetupError::endpoint)?;
     let http = crate::http_client::build(repo.config(), &endpoint.url);
     build_api_client_with(repo, remote, Operation::Upload, http)
 }
@@ -465,16 +494,19 @@ fn build_api_client_with(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     operation: Operation,
-    http: Result<reqwest::Client, String>,
-) -> Result<ApiClient, String> {
+    http: Result<reqwest::Client, ClientError>,
+) -> Result<ApiClient, SetupError> {
     let info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation)
-        .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
+        .map_err(SetupError::endpoint)?;
     let http = http?;
     // An SSH endpoint gets its HTTPS form as the base URL. The href from
     // git-lfs-authenticate replaces it on each request.
-    let endpoint =
-        http_compatible_endpoint(&info.url).map_err(|e| format!("invalid LFS endpoint: {e}"))?;
-    let mut url = url::Url::parse(&endpoint).map_err(|e| format!("invalid LFS endpoint: {e}"))?;
+    let invalid = |source: Arc<dyn std::error::Error + Send + Sync>| SetupError::InvalidEndpoint {
+        url: info.url.clone(),
+        source,
+    };
+    let endpoint = http_compatible_endpoint(&info.url).map_err(|e| invalid(Arc::new(e)))?;
+    let mut url = url::Url::parse(&endpoint).map_err(|e| invalid(Arc::new(e)))?;
     // What follows is upstream's `getCredURLForAPI`. A username and
     // password in the endpoint URL become the initial auth, so the first
     // request doesn't have to get a 401 first. A username alone doesn't:

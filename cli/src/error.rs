@@ -92,6 +92,7 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
             .or_else(|| of::<git_lfs_git::Error>(e))
             .or_else(|| of::<git_lfs_git::FileError>(e))
             .or_else(|| of::<git_lfs_creds::HelperError>(e))
+            .or_else(|| of::<crate::http_client::ClientError>(e))
             .or_else(|| of::<git_lfs_api::ApiError>(e))
             .or_else(|| of::<Box<git_lfs_api::ApiError>>(e));
         if found.is_some() {
@@ -267,6 +268,30 @@ impl Hint for git_lfs_git::FileError {
             _ => "read that file",
         };
         io_hint(self.io_error(), what)
+    }
+}
+
+impl Hint for crate::http_client::ClientError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        use crate::http_client::ClientError;
+        let (setting, e) = match self {
+            ClientError::ReadCert { source, .. } => ("http.sslCert", source),
+            ClientError::ReadKey { source, .. } => ("http.sslKey", source),
+            ClientError::ReadCaInfo { source, .. } => ("http.sslCAInfo", source),
+            ClientError::NoPem { .. } => {
+                return Some("http.sslKey should name a PEM file with the private key".into());
+            }
+            ClientError::NoCaCert { .. } => {
+                return Some(
+                    "http.sslCAInfo should name a PEM file with the CA certificates".into(),
+                );
+            }
+            _ => return None,
+        };
+        match e.kind() {
+            io::ErrorKind::NotFound => Some(format!("check the path that {setting} names").into()),
+            _ => io_hint(e, "read that file"),
+        }
     }
 }
 

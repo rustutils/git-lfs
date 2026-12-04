@@ -10,6 +10,7 @@
 //! An SSH pool starts on the first request for its operation and is never
 //! shut down. Like upstream, there is one for each operation.
 
+use crate::fetcher::SetupError;
 use std::sync::{Arc, Mutex};
 
 use git_lfs_api::{
@@ -479,8 +480,8 @@ pub(crate) fn build_lock_client(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     runtime: Arc<Runtime>,
-) -> Result<LockClient, String> {
-    let remote = lock_remote(repo, remote).map_err(|e| e.to_string())?;
+) -> Result<LockClient, SetupError> {
+    let remote = lock_remote(repo, remote).map_err(SetupError::LockRemote)?;
     let api = crate::fetcher::build_api_client(repo, remote.as_deref())?;
     build_lock_client_with_api(repo, remote.as_deref(), runtime, api, None)
 }
@@ -515,13 +516,13 @@ pub(crate) fn build_lock_client_with_api(
     runtime: Arc<Runtime>,
     api: ApiClient,
     ssh_pools: Option<Arc<SshPools>>,
-) -> Result<LockClient, String> {
+) -> Result<LockClient, SetupError> {
     let info = git_lfs_git::endpoint::resolve_endpoint_for(
         repo,
         remote,
         git_lfs_git::endpoint::Operation::Upload,
     )
-    .map_err(|e| format!("resolving LFS endpoint: {e}"))?;
+    .map_err(SetupError::endpoint)?;
     let Some(ssh) = info.ssh else {
         return Ok(LockClient::http(api, runtime));
     };

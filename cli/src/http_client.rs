@@ -14,7 +14,8 @@
 //! upstream's test server presents its self-signed CA.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use git_lfs_creds::{FillContext, Query};
@@ -27,13 +28,104 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 
-use crate::client_key::{self, EncryptedKey, Key};
+use crate::client_key::{self, EncryptedKey, Key, KeyError};
+
+/// Why a client with a URL's `http.*` settings couldn't be built.
+///
+/// The headlines are upstream's, which the tests match. Upstream puts the
+/// cause after a colon, so those show it too.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum ClientError {
+    /// `http.sslCert` can't be read.
+    #[error("Error reading client cert file {path:?}: {source}")]
+    ReadCert {
+        path: PathBuf,
+        #[source]
+        source: Arc<io::Error>,
+    },
+    /// `http.sslKey` can't be read.
+    #[error("Error reading client key file {path:?}: {source}")]
+    ReadKey {
+        path: PathBuf,
+        #[source]
+        source: Arc<io::Error>,
+    },
+    /// `http.sslKey` has no PEM block.
+    #[error("Error decoding PEM block from {path:?}")]
+    NoPem { path: PathBuf },
+    /// `http.sslKey` is encrypted, and couldn't be decrypted.
+    #[error("Error reading client key file {path:?}: {source}")]
+    Decrypt {
+        path: PathBuf,
+        #[source]
+        source: DecryptError,
+    },
+    /// The client certificate and key can't be used.
+    #[error("Error reading client cert/key: {source}")]
+    Identity {
+        #[source]
+        source: IdentityError,
+    },
+    /// `http.sslCAInfo` can't be read.
+    #[error("Error reading http.sslCAInfo file {path:?}: {source}")]
+    ReadCaInfo {
+        path: PathBuf,
+        #[source]
+        source: Arc<io::Error>,
+    },
+    /// `http.sslCAInfo` has no certificates.
+    #[error("No certificate in http.sslCAInfo file {path:?}")]
+    NoCaCert { path: PathBuf },
+    /// TLS couldn't be set up.
+    #[error("can't set up TLS")]
+    Tls(#[source] rustls::Error),
+    /// reqwest couldn't build the client.
+    #[error("can't build the HTTP client")]
+    Build(#[source] Arc<reqwest::Error>),
+}
+
+/// Why the client certificate and key can't be used.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum IdentityError {
+    /// `http.sslCert` has no certificates.
+    #[error("no certificate in {0:?}")]
+    NoCert(PathBuf),
+    /// The key can't be parsed.
+    #[error(transparent)]
+    Key(KeyError),
+    /// rustls rejects the certificate or key.
+    #[error(transparent)]
+    Rustls(rustls::Error),
+    /// reqwest rejects the certificate or key.
+    #[error(transparent)]
+    Reqwest(Arc<reqwest::Error>),
+}
+
+/// Why an encrypted `http.sslKey` couldn't be decrypted.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum DecryptError {
+    /// The key's path doesn't make a URL for the credential helpers.
+    #[error("can't make a credential URL for the key")]
+    Url(#[source] url::ParseError),
+    /// The credential helpers failed.
+    #[error("can't get the passphrase from the credential helpers")]
+    Helper(#[source] Arc<git_lfs_creds::HelperError>),
+    /// No credential helper had a passphrase.
+    #[error("no passphrase from the credential helpers")]
+    NoPassphrase,
+    /// The passphrase didn't decrypt the key.
+    #[error(transparent)]
+    Key(KeyError),
+}
 
 /// Build a client with the `http.*` settings for `url`.
 ///
 /// Fails when a certificate or key file that the settings name can't be
 /// used.
-pub fn build(config: &Config, url: &str) -> Result<reqwest::Client, String> {
+pub fn build(config: &Config, url: &str) -> Result<reqwest::Client, ClientError> {
     Clients::load(config).for_url(url)
 }
 
@@ -45,7 +137,7 @@ pub struct Clients {
     config: Config,
     user_agent: String,
     http: HttpConfig,
-    cache: Mutex<HashMap<HttpOptions, Result<reqwest::Client, String>>>,
+    cache: Mutex<HashMap<HttpOptions, Result<reqwest::Client, ClientError>>>,
 }
 
 impl Clients {
@@ -66,7 +158,7 @@ impl Clients {
     /// upstream, so a request never goes out without a client certificate
     /// that was asked for, or checked against other CAs than the ones
     /// named.
-    pub fn for_url(&self, url: &str) -> Result<reqwest::Client, String> {
+    pub fn for_url(&self, url: &str) -> Result<reqwest::Client, ClientError> {
         let opts = self.http.options_for(url);
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(client) = cache.get(&opts) {
@@ -105,7 +197,7 @@ fn build_with(
     config: &Config,
     opts: &HttpOptions,
     user_agent: &str,
-) -> Result<reqwest::Client, String> {
+) -> Result<reqwest::Client, ClientError> {
     if let Some(value) = &opts.ssl_verify_invalid {
         warn_invalid_ssl_verify(value);
     }
@@ -134,8 +226,11 @@ fn build_with(
             builder = builder.danger_accept_invalid_certs(true);
         }
         if let Some(identity) = identity {
-            let identity = reqwest::Identity::from_pem(&identity_pem(&identity))
-                .map_err(|e| format!("Error reading client cert/key: {e}"))?;
+            let identity = reqwest::Identity::from_pem(&identity_pem(&identity)).map_err(|e| {
+                ClientError::Identity {
+                    source: IdentityError::Reqwest(Arc::new(e)),
+                }
+            })?;
             builder = builder.identity(identity);
         }
     }
@@ -147,9 +242,7 @@ fn build_with(
     }
 
     // A client without these settings isn't a substitute.
-    builder
-        .build()
-        .map_err(|e| format!("Error building the HTTP client: {e}"))
+    builder.build().map_err(|e| ClientError::Build(Arc::new(e)))
 }
 
 /// Warn, once per process, that `http.sslVerify` isn't a boolean.
@@ -226,12 +319,16 @@ type Identity = (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>);
 fn pinned_cert_config(
     path: &Path,
     identity: Option<Identity>,
-) -> Result<rustls::ClientConfig, String> {
-    let pem = std::fs::read(path)
-        .map_err(|e| format!("Error reading http.sslCAInfo file {path:?}: {e}"))?;
+) -> Result<rustls::ClientConfig, ClientError> {
+    let pem = std::fs::read(path).map_err(|e| ClientError::ReadCaInfo {
+        path: path.to_owned(),
+        source: Arc::new(e),
+    })?;
     let pinned = parse_certs(&pem);
     if pinned.is_empty() {
-        return Err(format!("No certificate in http.sslCAInfo file {path:?}"));
+        return Err(ClientError::NoCaCert {
+            path: path.to_owned(),
+        });
     }
 
     // rustls deprecates its ring provider, which lacks post-quantum key
@@ -251,14 +348,18 @@ fn pinned_cert_config(
     };
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
+        .map_err(ClientError::Tls)?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier));
 
     let config = match identity {
-        Some((certs, key)) => builder
-            .with_client_auth_cert(certs, key)
-            .map_err(|e| format!("Error reading client cert/key: {e}"))?,
+        Some((certs, key)) => {
+            builder
+                .with_client_auth_cert(certs, key)
+                .map_err(|e| ClientError::Identity {
+                    source: IdentityError::Rustls(e),
+                })?
+        }
         None => builder.with_no_client_auth(),
     };
     Ok(config)
@@ -304,15 +405,17 @@ fn load_client_identity(
     config: &Config,
     cert_path: &Path,
     key_path: &Path,
-) -> Result<Identity, String> {
-    let pem = std::fs::read(cert_path)
-        .map_err(|e| format!("Error reading client cert file {cert_path:?}: {e}"))?;
+) -> Result<Identity, ClientError> {
+    let pem = std::fs::read(cert_path).map_err(|e| ClientError::ReadCert {
+        path: cert_path.to_owned(),
+        source: Arc::new(e),
+    })?;
     let key = load_client_key(config, key_path)?;
     let certs = parse_certs(&pem);
     if certs.is_empty() {
-        return Err(format!(
-            "Error reading client cert/key: no certificate in {cert_path:?}"
-        ));
+        return Err(ClientError::Identity {
+            source: IdentityError::NoCert(cert_path.to_owned()),
+        });
     }
     Ok((certs, key))
 }
@@ -329,8 +432,8 @@ fn parse_certs(pem: &[u8]) -> Vec<CertificateDer<'static>> {
 ///
 /// The key is kept for the rest of the process, since a command builds
 /// more than one client and the passphrase should be asked for once.
-fn load_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, String> {
-    type Cache = HashMap<std::path::PathBuf, Result<PrivateKeyDer<'static>, String>>;
+fn load_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, ClientError> {
+    type Cache = HashMap<PathBuf, Result<PrivateKeyDer<'static>, ClientError>>;
     static KEYS: OnceLock<Mutex<Cache>> = OnceLock::new();
     let mut keys = KEYS
         .get_or_init(Default::default)
@@ -344,17 +447,27 @@ fn load_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static
         .map_err(Clone::clone)
 }
 
-fn read_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, String> {
-    let pem =
-        std::fs::read(path).map_err(|e| format!("Error reading client key file {path:?}: {e}"))?;
+fn read_client_key(config: &Config, path: &Path) -> Result<PrivateKeyDer<'static>, ClientError> {
+    let pem = std::fs::read(path).map_err(|e| ClientError::ReadKey {
+        path: path.to_owned(),
+        source: Arc::new(e),
+    })?;
     if !pem.windows(11).any(|w| w == b"-----BEGIN ") {
-        return Err(format!("Error decoding PEM block from {path:?}"));
+        return Err(ClientError::NoPem {
+            path: path.to_owned(),
+        });
     }
     match client_key::parse(&pem) {
         Ok(Key::Plain(key)) => Ok(key),
-        Ok(Key::Encrypted(key)) => decrypt_client_key(config, path, &key)
-            .map_err(|e| format!("Error reading client key file {path:?}: {e}")),
-        Err(e) => Err(format!("Error reading client cert/key: {e}")),
+        Ok(Key::Encrypted(key)) => {
+            decrypt_client_key(config, path, &key).map_err(|source| ClientError::Decrypt {
+                path: path.to_owned(),
+                source,
+            })
+        }
+        Err(e) => Err(ClientError::Identity {
+            source: IdentityError::Key(e),
+        }),
     }
 }
 
@@ -368,17 +481,17 @@ fn decrypt_client_key(
     config: &Config,
     path: &Path,
     key: &EncryptedKey,
-) -> Result<PrivateKeyDer<'static>, String> {
+) -> Result<PrivateKeyDer<'static>, DecryptError> {
     let query = Query::new("cert", "", path.to_string_lossy().replace('\\', "/"));
     let url =
-        url::Url::parse(&format!("cert:///{}", query.path_lossy())).map_err(|e| e.to_string())?;
+        url::Url::parse(&format!("cert:///{}", query.path_lossy())).map_err(DecryptError::Url)?;
     let helpers = crate::fetcher::default_helper_chain(config, &url);
     let mut ctx = FillContext::default();
     ctx.username = Some(String::new());
     let creds = helpers
         .fill_with_context(&query, &ctx)
-        .map_err(|e| e.to_string())?
-        .ok_or("no passphrase from the credential helpers")?;
+        .map_err(|e| DecryptError::Helper(Arc::new(e)))?
+        .ok_or(DecryptError::NoPassphrase)?;
     match key.decrypt(creds.password.as_bytes()) {
         Ok(der) => {
             let _ = helpers.approve(&query, &creds);
@@ -386,7 +499,7 @@ fn decrypt_client_key(
         }
         Err(e) => {
             let _ = helpers.reject(&query, &creds);
-            Err(e.to_string())
+            Err(DecryptError::Key(e))
         }
     }
 }
