@@ -92,6 +92,9 @@ come from reading the code.
 
 ## Deliberate differences from upstream
 
+- **A relative `GIT_LFS_PROGRESS` path is reported, and the filters carry
+  on without the progress log.** Upstream's `git lfs smudge` then writes
+  nothing and exits 0, which leaves the file empty.
 - **A command that takes no arguments refuses extra ones**, with a usage
   error and exit code 127. Upstream ignores them for most commands, so
   `git lfs status x` exits 0 there, and checks them for a few, such as
