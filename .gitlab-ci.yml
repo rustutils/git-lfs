@@ -21,7 +21,9 @@ variables:
   # Bumping these also invalidates the bin cache, which is keyed on this file.
   CARGO_DEB_VERSION: "3.6.4"
   CARGO_GENERATE_RPM_VERSION: "0.20.0"
+  # The checksum of the x86_64 musl archive of cargo-deny's GitHub release.
   CARGO_DENY_VERSION: "0.22.1"
+  CARGO_DENY_SHA256: "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d"
   ALPINE_VERSION: "3.23"
 
 # Jobs pick caches with these anchors, because GitLab merges cache lists
@@ -79,10 +81,12 @@ deny:
   stage: lint
   cache:
     - *cache-registry
-    - *cache-bin
-    - *cache-sccache
   script:
-    - cargo install --locked --version "$CARGO_DENY_VERSION" cargo-deny
+    # The release binary, checked against the checksum pinned above.
+    - name=cargo-deny-$CARGO_DENY_VERSION-x86_64-unknown-linux-musl
+    - wget -q "https://github.com/EmbarkStudios/cargo-deny/releases/download/$CARGO_DENY_VERSION/$name.tar.gz"
+    - echo "$CARGO_DENY_SHA256  $name.tar.gz" | sha256sum -c
+    - tar xzf "$name.tar.gz" -C /usr/local/bin --strip-components=1 "$name/cargo-deny"
     - cargo deny --locked check
 
 test:
