@@ -17,11 +17,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use git_lfs_git::attr::PathPatterns;
-use git_lfs_pointer::{Oid, Pointer};
+use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
-use sha2::{Digest, Sha256};
 
-use super::fast_export::{Blob, Command, Commit, DataRef, FileChange, Name, Reader};
+use super::fast_export::{Blob, Command, Commit, Data, DataRef, FileChange, Name, Reader};
 use super::fast_import::Writer;
 use super::path_matches;
 
@@ -98,7 +97,7 @@ pub struct Transform<'a> {
     opts: Options,
     mode: Mode,
     /// Blobs not written out yet, by mark.
-    blob_buffer: HashMap<u32, Vec<u8>>,
+    blob_buffer: HashMap<u32, Data>,
     /// Marks of blobs already written out.
     emitted: HashSet<u32>,
     /// The content of each `.gitattributes` [`Mode::Fixup`] has seen, by
@@ -154,7 +153,7 @@ impl<'a> Transform<'a> {
     /// Read a fast-export stream from `r` and write the rewritten stream
     /// to `w`.
     pub fn run<R: Read, W: Write>(mut self, r: R, w: W) -> io::Result<Stats> {
-        let mut reader = Reader::new(r);
+        let mut reader = Reader::new(r).with_tmp_dir(self.store.tmp_dir());
         let mut writer = Writer::new(w);
         let mut done = false;
         while let Some(cmd) = reader.next()? {
@@ -347,8 +346,8 @@ impl<'a> Transform<'a> {
                     *dataref = alternate;
                 }
             } else if let Some(content) = self.blob_buffer.remove(&m) {
-                let size = content.len() as u64;
-                let pointer = Pointer::parse(&content).is_ok();
+                let size = content.len();
+                let pointer = is_pointer(&content);
                 let (out, converted) = if tracked {
                     self.import_blob(path, content)?
                 } else {
@@ -408,7 +407,7 @@ impl<'a> Transform<'a> {
         }
         let content = match dataref {
             DataRef::Mark(m) => match (self.blob_buffer.get(m), self.original_ids.get(m)) {
-                (Some(content), _) => content.clone(),
+                (Some(content), _) => content.to_vec()?,
                 (None, Some(id)) => read_blob(&self.opts.cwd, id)?,
                 (None, None) => return Ok(None),
             },
@@ -454,8 +453,8 @@ impl<'a> Transform<'a> {
             let (converted, new) = if let Some(content) = self.blob_buffer.remove(&m) {
                 let written = Written {
                     converted: false,
-                    size: content.len() as u64,
-                    pointer: Pointer::parse(&content).is_ok(),
+                    size: content.len(),
+                    pointer: is_pointer(&content),
                 };
                 let (out, converted) = self.transform_blob(path, content)?;
                 writer.write(&Command::Blob(Blob {
@@ -529,7 +528,7 @@ impl<'a> Transform<'a> {
             writer.write(&Command::Blob(Blob {
                 mark: Some(attrs_mark),
                 original_oid: None,
-                data: new_attrs,
+                data: new_attrs.into(),
             }))?;
             replace_or_insert_attrs(&mut c.file_changes, attrs_mark);
         }
@@ -570,7 +569,7 @@ impl<'a> Transform<'a> {
             None => (DataRef::Mark(m), converted_before),
             Some(id) if converted_before => (DataRef::Sha(id), false),
             Some(id) => {
-                let content = read_blob(&self.opts.cwd, &id)?;
+                let content = read_blob_data(&self.opts.cwd, &id, &self.store.tmp_dir())?;
                 // In fixup, the caller has checked the attributes.
                 let transformed = match self.mode {
                     Mode::Fixup => self.import_blob(path, content)?,
@@ -596,7 +595,7 @@ impl<'a> Transform<'a> {
 
     /// Convert a blob if its path matches, returning the content to write
     /// and whether it was converted.
-    fn transform_blob(&mut self, path: &str, content: Vec<u8>) -> io::Result<(Vec<u8>, bool)> {
+    fn transform_blob(&mut self, path: &str, content: Data) -> io::Result<(Data, bool)> {
         if !path_matches(path, &self.opts.include, &self.opts.exclude) {
             return Ok((content, false));
         }
@@ -608,32 +607,30 @@ impl<'a> Transform<'a> {
         }
     }
 
-    fn import_blob(&mut self, _path: &str, content: Vec<u8>) -> io::Result<(Vec<u8>, bool)> {
-        let size = content.len() as u64;
-        if Pointer::parse(&content).is_ok() {
+    fn import_blob(&mut self, _path: &str, content: Data) -> io::Result<(Data, bool)> {
+        let size = content.len();
+        if is_pointer(&content) || size < self.opts.above {
             return Ok((content, false));
         }
-        if size < self.opts.above {
-            return Ok((content, false));
-        }
-        let oid_bytes: [u8; 32] = Sha256::digest(&content).into();
-        let oid = Oid::from_bytes(oid_bytes);
-        self.store
-            .insert_verified(oid, &mut content.as_slice())
+        let (oid, stored) = self
+            .store
+            .insert(&mut content.reader()?)
             .map_err(|e| io::Error::other(format!("storing object: {e}")))?;
+        if stored != size {
+            return Err(io::Error::other("blob content changed while storing it"));
+        }
         let pointer_text = Pointer::new(oid, size).encode().into_bytes();
         self.stats.blobs_converted += 1;
         self.stats.bytes_converted += size;
-        Ok((pointer_text, true))
+        Ok((pointer_text.into(), true))
     }
 
-    fn export_blob(&mut self, _path: &str, content: Vec<u8>) -> io::Result<(Vec<u8>, bool)> {
-        let pointer = match Pointer::parse(&content) {
-            Ok(p) => p,
-            Err(_) => return Ok((content, false)),
+    fn export_blob(&mut self, _path: &str, content: Data) -> io::Result<(Data, bool)> {
+        let Some(pointer) = content.as_bytes().and_then(|b| Pointer::parse(b).ok()) else {
+            return Ok((content, false));
         };
         // Without the object, the pointer stays. Nothing is downloaded.
-        let mut file = match self.store.open(pointer.oid) {
+        let file = match self.store.open(pointer.oid) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok((content, false));
@@ -641,11 +638,10 @@ impl<'a> Transform<'a> {
             Err(e) => return Err(e),
         };
         // Not sized from the pointer, whose size is whatever it says.
-        let mut buf = Vec::new();
-        std::io::Read::read_to_end(&mut file, &mut buf)?;
+        let data = Data::from_file(file)?;
         self.stats.blobs_converted += 1;
         self.stats.bytes_converted += pointer.size;
-        Ok((buf, true))
+        Ok((data, true))
     }
 
     /// The content of the top-level `.gitattributes` that `c` writes, or
@@ -712,6 +708,36 @@ struct Written {
 }
 
 /// Read blob `id` from the repository at `cwd`.
+/// Whether `content` is an LFS pointer.
+fn is_pointer(content: &Data) -> bool {
+    content
+        .as_bytes()
+        .is_some_and(|bytes| Pointer::parse(bytes).is_ok())
+}
+
+/// The content of blob `id`, into a temporary file in `tmp_dir` if it's
+/// large.
+fn read_blob_data(cwd: &Path, id: &str, tmp_dir: &Path) -> io::Result<Data> {
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["cat-file", "blob", id])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let mut stdout = child.stdout.take().expect("piped");
+    let data = Data::read_from(&mut stdout, tmp_dir);
+    drop(stdout);
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Err(io::Error::other(format!(
+            "git cat-file blob {id} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )));
+    }
+    data
+}
+
 fn read_blob(cwd: &Path, id: &str) -> io::Result<Vec<u8>> {
     let out = std::process::Command::new("git")
         .arg("-C")
@@ -856,6 +882,7 @@ fn replace_or_insert_attrs(changes: &mut Vec<FileChange>, attrs_mark: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use git_lfs_pointer::Oid;
     use tempfile::TempDir;
 
     fn fixture_store() -> (TempDir, Store) {
@@ -883,6 +910,124 @@ mod tests {
             .run(input, &mut out)
             .unwrap();
         (out, stats)
+    }
+
+    /// Counts the bytes allocated on threads that ask for it, now and at
+    /// their peak, for [`large_blobs_stream_through`].
+    mod counting {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        thread_local! {
+            static TRACKING: Cell<bool> = const { Cell::new(false) };
+            static NOW: Cell<isize> = const { Cell::new(0) };
+            static PEAK: Cell<isize> = const { Cell::new(0) };
+        }
+
+        struct Counting;
+
+        fn add(bytes: isize) {
+            let _ = TRACKING.try_with(|tracking| {
+                if tracking.get() {
+                    let now = NOW.get() + bytes;
+                    NOW.set(now);
+                    PEAK.set(PEAK.get().max(now));
+                }
+            });
+        }
+
+        // SAFETY: Defers to the system allocator, and only counts.
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                add(layout.size() as isize);
+                // SAFETY: As the caller promised for `alloc`.
+                unsafe { System.alloc(layout) }
+            }
+
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                add(-(layout.size() as isize));
+                // SAFETY: As the caller promised for `dealloc`.
+                unsafe { System.dealloc(ptr, layout) }
+            }
+        }
+
+        #[global_allocator]
+        static ALLOCATOR: Counting = Counting;
+
+        /// Run `f`, and return the most it had allocated at once on this
+        /// thread.
+        pub fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
+            NOW.set(0);
+            PEAK.set(0);
+            TRACKING.set(true);
+            let out = f();
+            TRACKING.set(false);
+            (out, PEAK.get().max(0) as usize)
+        }
+    }
+
+    /// Counts what's written, and keeps none of it.
+    #[derive(Default)]
+    struct Count(u64);
+
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0 += buf.len() as u64;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A stream with one commit that adds `path` with `content`, which
+    /// isn't held in memory.
+    fn one_file_stream(path: &str, len: u64, content: impl Read) -> impl Read {
+        let head = format!("blob\nmark :1\ndata {len}\n");
+        let tail = format!(
+            "\ncommit refs/heads/main\nmark :2\n\
+             author A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\
+             data 1\nm\nM 100644 :1 {path}\n\ndone\n"
+        );
+        io::Cursor::new(head)
+            .chain(content.take(len))
+            .chain(io::Cursor::new(tail))
+    }
+
+    /// A large blob goes through import, and back through export, without
+    /// being held in memory whole.
+    #[test]
+    fn large_blobs_stream_through() {
+        const SIZE: u64 = 32 << 20;
+        const LIMIT: usize = 8 << 20;
+        let (_tmp, store) = fixture_store();
+        let opts = || Options {
+            include: Some(glob("*.bin")),
+            ..Default::default()
+        };
+
+        let input = one_file_stream("large.bin", SIZE, io::repeat(b'x'));
+        let (stats, peak) = counting::peak(|| {
+            Transform::new(&store, opts(), Mode::Import)
+                .run(input, Count::default())
+                .unwrap()
+        });
+        assert_eq!(stats.blobs_converted, 1);
+        assert!(peak < LIMIT, "import: peak {} MiB", peak >> 20);
+
+        let oid = Oid::digest(&vec![b'x'; SIZE as usize]);
+        let pointer = Pointer::new(oid, SIZE).encode();
+        let input = one_file_stream("large.bin", pointer.len() as u64, pointer.as_bytes());
+        let mut out = Count::default();
+        let (stats, peak) = counting::peak(|| {
+            Transform::new(&store, opts(), Mode::Export)
+                .run(input, &mut out)
+                .unwrap()
+        });
+        assert_eq!(stats.blobs_converted, 1);
+        assert!(out.0 > SIZE, "{} bytes out", out.0);
+        assert!(peak < LIMIT, "export: peak {} MiB", peak >> 20);
     }
 
     #[test]

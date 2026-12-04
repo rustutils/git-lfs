@@ -1589,3 +1589,27 @@ fn migrate_import_and_info_have_no_remote_option() {
         assert_eq!(run.code(), Some(127), "{run}");
     }
 }
+
+/// Not in t-migrate-import: a file larger than what migrate keeps in
+/// memory, which goes through a temporary file, comes out the same after
+/// `migrate import` and `migrate export`.
+#[test]
+fn migrate_round_trips_a_large_file() {
+    const SIZE: usize = 3 << 20;
+    let t = Test::new();
+    let repo = t.init("migrate-large-file");
+    let data: String = (0..SIZE)
+        .map(|i| char::from(b'a' + (i.wrapping_mul(2_654_435_761) >> 13) as u8 % 26))
+        .collect();
+    repo.write("large.bin", &data);
+    repo.commit_all("add large.bin");
+
+    import(&repo, &["--include=*.bin"]).ok();
+    repo.assert_pointer("HEAD", "large.bin", &oid(&data), SIZE);
+    repo.lfs_command()
+        .args(["migrate", "export", "--include=*.bin"])
+        .merged()
+        .run()
+        .ok();
+    assert!(repo.blob("HEAD", "large.bin").unwrap() == data);
+}

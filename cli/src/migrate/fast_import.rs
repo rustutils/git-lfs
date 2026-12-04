@@ -71,7 +71,12 @@ impl<W: Write> Writer<W> {
         if let Some(oid) = &b.original_oid {
             writeln!(self.inner, "original-oid {oid}")?;
         }
-        self.write_data_block(&b.data)
+        writeln!(self.inner, "data {}", b.data.len())?;
+        let copied = io::copy(&mut b.data.reader()?, &mut self.inner)?;
+        if copied != b.data.len() {
+            return Err(io::Error::other("blob content changed while writing it"));
+        }
+        self.inner.write_all(b"\n")
     }
 
     fn write_commit(&mut self, c: &Commit) -> io::Result<()> {
@@ -269,7 +274,7 @@ mod tests {
         let blob = Blob {
             mark: Some(7),
             original_oid: None,
-            data: b"abc".to_vec(),
+            data: b"abc".to_vec().into(),
         };
         let mut buf: Vec<u8> = Vec::new();
         Writer::new(&mut buf).write(&Command::Blob(blob)).unwrap();

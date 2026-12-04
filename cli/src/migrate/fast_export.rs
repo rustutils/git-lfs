@@ -3,15 +3,114 @@
 //! The format is in `git-fast-import(1)`. This reads what
 //! `git fast-export --full-tree` produces: blobs, commits, tags, resets,
 //! and the `feature`, `option`, `progress`, `checkpoint`, and `done`
-//! commands. [`Reader::next`] reads one [`Command`] at a time, with blob
-//! contents in memory.
+//! commands. [`Reader::next`] reads one [`Command`] at a time. A large
+//! blob's content goes to a temporary file, as [`Data`] describes.
 //!
 //! A commit's file changes end at a blank line or at the next command,
 //! so the reader looks one line ahead. The newline after a data block is
 //! optional.
 
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Read};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Seek};
+use std::path::{Path, PathBuf};
+
+/// Content larger than this is kept in a temporary file.
+const IN_MEMORY: u64 = 1024 * 1024;
+
+/// A blob's content, in memory, or in a temporary file if it's larger
+/// than 1 MiB.
+///
+/// These are the files that migrate exists for, so a repository's large
+/// files never have to fit in memory. The file is unnamed, and goes away
+/// when the value is dropped.
+#[derive(Debug)]
+pub enum Data {
+    Bytes(Vec<u8>),
+    File { file: File, len: u64 },
+}
+
+impl Data {
+    /// Read all of `input`, into a temporary file in `tmp_dir` if it's
+    /// large.
+    pub fn read_from(input: &mut impl Read, tmp_dir: &Path) -> io::Result<Self> {
+        let mut head = Vec::new();
+        input.take(IN_MEMORY).read_to_end(&mut head)?;
+        if (head.len() as u64) < IN_MEMORY {
+            return Ok(Self::Bytes(head));
+        }
+        std::fs::create_dir_all(tmp_dir)?;
+        let mut file = tempfile::tempfile_in(tmp_dir)?;
+        io::Write::write_all(&mut file, &head)?;
+        let len = head.len() as u64 + io::copy(input, &mut file)?;
+        Ok(Self::File { file, len })
+    }
+
+    /// An open file of `len` bytes, such as an object in the LFS store.
+    pub fn from_file(file: File) -> io::Result<Self> {
+        let len = file.metadata()?.len();
+        Ok(Self::File { file, len })
+    }
+
+    pub fn len(&self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::File { len, .. } => *len,
+        }
+    }
+
+    /// The content, if it's in memory. Content in a file is too large to
+    /// be a pointer.
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::File { .. } => None,
+        }
+    }
+
+    /// A reader of the content, from the start.
+    pub fn reader(&self) -> io::Result<Box<dyn Read + '_>> {
+        match self {
+            Self::Bytes(bytes) => Ok(Box::new(bytes.as_slice())),
+            Self::File { file, len } => {
+                let mut file = file;
+                file.rewind()?;
+                Ok(Box::new(file.take(*len)))
+            }
+        }
+    }
+
+    /// The whole content in memory, for small files such as
+    /// `.gitattributes`.
+    pub fn to_vec(&self) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Bytes(bytes) => Ok(bytes.clone()),
+            Self::File { .. } => {
+                let mut out = Vec::new();
+                self.reader()?.read_to_end(&mut out)?;
+                Ok(out)
+            }
+        }
+    }
+}
+
+impl From<Vec<u8>> for Data {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Bytes(bytes)
+    }
+}
+
+/// Compares the content, for tests.
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.to_vec(), other.to_vec()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Data {}
 
 /// A name from the stream: a path, a ref, or an identity line.
 ///
@@ -107,7 +206,7 @@ impl fmt::Display for Name {
 }
 
 /// One top-level fast-export command.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Blob(Blob),
     Commit(Commit),
@@ -120,11 +219,11 @@ pub enum Command {
     Done,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Blob {
     pub mark: Option<u32>,
     pub original_oid: Option<String>,
-    pub data: Vec<u8>,
+    pub data: Data,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +296,8 @@ pub enum DataRef {
 /// Streaming reader for fast-export output.
 pub struct Reader<R: Read> {
     inner: BufReader<R>,
+    /// Where large blobs go, or `None` to keep them in memory.
+    tmp_dir: Option<PathBuf>,
     /// A line read ahead, or the first byte of one after a data block
     /// without its trailing newline.
     pending: Option<Vec<u8>>,
@@ -206,8 +307,16 @@ impl<R: Read> Reader<R> {
     pub fn new(r: R) -> Self {
         Self {
             inner: BufReader::new(r),
+            tmp_dir: None,
             pending: None,
         }
+    }
+
+    /// Keep large blobs in temporary files in `tmp_dir`.
+    #[must_use]
+    pub fn with_tmp_dir(mut self, tmp_dir: PathBuf) -> Self {
+        self.tmp_dir = Some(tmp_dir);
+        self
     }
 
     /// Read the next command, or `None` at EOF.
@@ -269,7 +378,7 @@ impl<R: Read> Reader<R> {
             } else if let Some(rest) = line.strip_prefix(b"original-oid ") {
                 original_oid = Some(text(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"data ") {
-                let data = self.read_data_block(rest)?;
+                let data = self.read_blob_data(rest)?;
                 return Ok(Blob {
                     mark,
                     original_oid,
@@ -469,25 +578,36 @@ impl<R: Read> Reader<R> {
         })
     }
 
-    fn read_data_block(&mut self, count: &[u8]) -> io::Result<Vec<u8>> {
-        if count.starts_with(b"<<") {
-            // The delimited form, which fast-export never writes.
-            return Err(io::Error::other(format!(
-                "data <<DELIM form not supported: {:?}",
-                show(count)
-            )));
+    /// Read a blob's data block, into a temporary file if it's large.
+    fn read_blob_data(&mut self, count: &[u8]) -> io::Result<Data> {
+        let Some(tmp_dir) = self.tmp_dir.clone() else {
+            return self.read_data_block(count).map(Data::Bytes);
+        };
+        let count = parse_count(count)?;
+        let mut block = (&mut self.inner).take(count);
+        let data = Data::read_from(&mut block, &tmp_dir)?;
+        if data.len() != count {
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        let count: u64 = std::str::from_utf8(count)
-            .ok()
-            .and_then(|c| c.parse().ok())
-            .ok_or_else(|| io::Error::other(format!("invalid data count {:?}", show(count))))?;
+        self.skip_data_newline()?;
+        Ok(data)
+    }
+
+    fn read_data_block(&mut self, count: &[u8]) -> io::Result<Vec<u8>> {
+        let count = parse_count(count)?;
         let mut buf = vec![0u8; count as usize];
         self.inner.read_exact(&mut buf)?;
+        self.skip_data_newline()?;
+        Ok(buf)
+    }
+
+    /// Read past the optional newline after a data block.
+    fn skip_data_newline(&mut self) -> io::Result<()> {
         let mut peek = [0u8; 1];
         if self.inner.read(&mut peek)? == 1 && peek[0] != b'\n' {
             self.pending = Some(peek.to_vec());
         }
-        Ok(buf)
+        Ok(())
     }
 
     /// Read one line and strip the trailing `\n`. Returns `None` at EOF.
@@ -531,6 +651,21 @@ impl<R: Read> Reader<R> {
 }
 
 /// A part of the stream that Git writes in ASCII, such as an object ID.
+/// The byte count of a `data <count>` line.
+fn parse_count(count: &[u8]) -> io::Result<u64> {
+    if count.starts_with(b"<<") {
+        // The delimited form, which fast-export never writes.
+        return Err(io::Error::other(format!(
+            "data <<DELIM form not supported: {:?}",
+            show(count)
+        )));
+    }
+    std::str::from_utf8(count)
+        .ok()
+        .and_then(|c| c.parse().ok())
+        .ok_or_else(|| io::Error::other(format!("invalid data count {:?}", show(count))))
+}
+
 fn text(bytes: &[u8]) -> io::Result<String> {
     String::from_utf8(bytes.to_vec())
         .map_err(|_| io::Error::other(format!("unexpected bytes in {:?}", show(bytes))))
@@ -733,7 +868,7 @@ mod tests {
         match &cmds[0] {
             Command::Blob(b) => {
                 assert_eq!(b.mark, Some(1));
-                assert_eq!(b.data, b"hello");
+                assert_eq!(b.data.as_bytes(), Some(&b"hello"[..]));
             }
             other => panic!("expected blob, got {other:?}"),
         }
@@ -746,7 +881,7 @@ mod tests {
         match &cmds[0] {
             Command::Blob(b) => {
                 assert_eq!(b.original_oid.as_deref(), Some("abc123"));
-                assert_eq!(b.data, b"foo");
+                assert_eq!(b.data.as_bytes(), Some(&b"foo"[..]));
             }
             other => panic!("got {other:?}"),
         }
@@ -764,7 +899,7 @@ mod tests {
         let cmds = read_all(&s);
         match &cmds[0] {
             Command::Blob(b) => {
-                assert_eq!(b.data, vec![0u8, b'\n', 0xff, 0u8]);
+                assert_eq!(b.data.as_bytes(), Some(&[0u8, b'\n', 0xff, 0u8][..]));
             }
             other => panic!("got {other:?}"),
         }

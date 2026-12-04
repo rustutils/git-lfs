@@ -16,6 +16,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Changed
 
+- `git lfs migrate` keeps each file larger than 1 MiB in a temporary file
+  under `.git/lfs/tmp` while it rewrites history, rather than in memory.
+  Before, it held every file a commit added in memory at once, so a commit
+  with gigabytes of large files needed gigabytes of memory. Git's own `git
+  fast-export`, which migrate runs, still reads one file at a time whole.
 - A clone or checkout downloads the missing LFS objects together, in
   batches of `lfs.transfer.batchSize`, like upstream. Before, each object
   was downloaded on its own, with a batch request of its own, which made a
