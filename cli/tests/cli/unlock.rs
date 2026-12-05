@@ -479,3 +479,63 @@ fn unlock_by_path_with_git_lfs_transfer() {
     repo.lfs(["unlock", "f.dat"]).ok();
     t.refute_server_lock_ssh(name, &id);
 }
+
+/// `unlock` with a directory says it can't determine the path, in its
+/// message and in the `--json` reason, and leaves the lock inside it.
+/// `--force` sends the path, which no lock has.
+#[test]
+fn unlocking_a_directory_fails() {
+    let t = Test::new();
+    let name = "unlock-directory";
+    let repo = setup_repo(&t, name, "a.dat");
+    repo.write("sub/b.dat", "b\n");
+    repo.commit_all("add sub/b.dat");
+    let id = lock(&t, &repo, name, "sub/b.dat");
+    let reason = "Unable to determine path: cannot lock directory: sub";
+
+    let run = repo.lfs(["unlock", "sub"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has(reason);
+
+    let run = repo.lfs(["unlock", "--json", "sub"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    let report: serde_json::Value = serde_json::from_str(&run.stdout()).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!([{ "path": "sub", "unlocked": false, "reason": reason }]),
+        "{run}"
+    );
+
+    let run = repo.lfs(["unlock", "--force", "sub"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    t.assert_server_lock(name, &id, "sub/b.dat");
+}
+
+/// `unlock --json` of a lock the server refuses to look up, by path, or
+/// to delete, by ID, reports it as not unlocked, with the server's
+/// message, and the lock stays.
+#[test]
+fn unlocking_a_lock_the_server_refuses_json() {
+    let t = Test::new();
+    let name = "unlock-refused-json-other-branch-required";
+    let repo = c_dat_setup(&t, name);
+    repo.git(["push", "origin", "main:other"]).ok();
+    repo.git(["checkout", "-b", "other"]).ok();
+    let id = lock(&t, &repo, name, "c.dat");
+    repo.git(["checkout", "main"]).ok();
+
+    let by_id = format!("--id={id}");
+    for (arg, key, value) in [("c.dat", "path", "c.dat"), (&by_id[..], "id", &id[..])] {
+        let run = repo.lfs(["unlock", "--json", arg]);
+        assert_eq!(run.code(), Some(2), "{run}");
+        let report: serde_json::Value = serde_json::from_str(&run.stdout()).unwrap();
+        assert_eq!(report[0][key], value, "{run}");
+        assert_eq!(report[0]["unlocked"], false, "{run}");
+        let reason = report[0]["reason"].as_str().unwrap_or_default();
+        assert!(
+            reason.contains(r#"Expected ref "refs/heads/other", got "refs/heads/main""#),
+            "{run}"
+        );
+        t.assert_server_lock(name, &id, "c.dat");
+    }
+}

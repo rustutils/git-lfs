@@ -407,3 +407,25 @@ fn lock_with_git_lfs_transfer() {
     let run = repo.lfs(["lock", "--json", "f.dat"]).ok();
     t.assert_lock_ssh(name, &run, "f.dat");
 }
+
+/// `lock .` refuses the repository root as a directory, and `lock` with a
+/// path through `..` locks the file it names.
+#[test]
+fn locking_the_root_and_a_path_through_a_parent() {
+    let t = Test::new();
+    let name = "lock-root-and-parent";
+    let repo = t.remote_with_file(name, "a.dat");
+    repo.write("sub/b.dat", "b\n");
+    repo.commit_all("add sub/b.dat");
+
+    let run = repo.lfs(["lock", "."]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("cannot lock directory: .");
+    assert_eq!(repo.lfs(["locks"]).ok().stdout(), "", "no locks");
+
+    t.assert_lock(
+        name,
+        &repo.lfs(["lock", "--json", "sub/../a.dat"]).ok(),
+        "a.dat",
+    );
+}

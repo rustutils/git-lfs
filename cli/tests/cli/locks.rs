@@ -326,3 +326,89 @@ fn locks_on_a_server_that_is_down_says_why() {
     );
     run.has("hint: check that the LFS server is running at that address");
 }
+
+/// `locks --local` filters the local records by `--id`, and prints them
+/// as JSON with `--json`.
+#[test]
+fn local_locks_by_id_and_as_json() {
+    let t = Test::new();
+    let name = "local-locks-id-json";
+    let repo = files_setup(&t, name, name, &["a.dat", "b.dat"]);
+    let a = lock(&t, &repo, name, "a.dat");
+    lock(&t, &repo, name, "b.dat");
+
+    let run = repo.lfs(["locks", "--local", "--id", &a]).ok();
+    assert_lines(&run, 1);
+    run.has("a.dat").has(&format!("ID:{a}"));
+    assert_lines(&repo.lfs(["locks", "--local", "--id", "nope"]).ok(), 0);
+
+    let run = repo.lfs(["locks", "--local", "--json"]).ok();
+    let locks: serde_json::Value = serde_json::from_str(&run.stdout()).unwrap();
+    let mut paths: Vec<&str> = locks
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["path"].as_str().unwrap())
+        .collect();
+    paths.sort();
+    assert_eq!(paths, ["a.dat", "b.dat"], "{run}");
+}
+
+/// `locks --cached` and `locks --verify --cached` with a saved search
+/// that isn't valid JSON fail with exit code 2.
+#[test]
+fn cached_locks_that_cannot_be_parsed() {
+    let t = Test::new();
+    let name = "cached-locks-corrupt";
+    let repo = files_setup(&t, name, name, &["a.dat"]);
+    lock(&t, &repo, name, "a.dat");
+    repo.lfs(["locks"]).ok();
+    repo.lfs(["locks", "--verify"]).ok();
+
+    let dir = repo.git_dir().join("lfs/cache/locks/refs/heads/main");
+    for (file, args) in [
+        ("remote", &["locks", "--cached"][..]),
+        ("verifiable", &["locks", "--verify", "--cached"]),
+    ] {
+        std::fs::write(dir.join(file), "{not json").unwrap();
+        let run = repo.lfs(args);
+        assert_eq!(run.code(), Some(2), "{args:?}\n{run}");
+        assert_eq!(run.stdout(), "", "{args:?}\n{run}");
+        assert!(
+            run.stderr().starts_with("Error while retrieving locks: "),
+            "{args:?}\n{run}"
+        );
+    }
+}
+
+/// `locks --verify --limit` prints at most that many locks in all, though
+/// the server has more.
+#[test]
+fn verify_locks_with_a_limit() {
+    let t = Test::new();
+    let name = "verify-locks-limit";
+    let repo = files_setup(&t, name, name, &["a.dat", "b.dat", "c.dat"]);
+    for file in ["a.dat", "b.dat", "c.dat"] {
+        lock(&t, &repo, name, file);
+    }
+    assert_lines(&repo.lfs(["locks", "--verify"]).ok(), 3);
+    for limit in [1, 2] {
+        let run = repo
+            .lfs(["locks", "--verify", "--limit", &limit.to_string()])
+            .ok();
+        assert_lines(&run, limit);
+    }
+}
+
+/// `locks --verify` against a server that answers it with 500 fails with
+/// exit code 2 and prints no locks.
+#[test]
+fn verify_locks_with_a_server_error() {
+    let t = Test::new();
+    let name = "verify-locks-verify-5xx";
+    let repo = files_setup(&t, name, name, &["a.dat"]);
+    lock(&t, &repo, name, "a.dat");
+    let run = repo.lfs(["locks", "--verify"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+}

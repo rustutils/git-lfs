@@ -48,6 +48,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   They failed with "no resolvable refs to migrate".
 - `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
   upstream does. It exited 2.
+- `git lfs locks --verify --limit <n>` prints at most n locks, as upstream
+  does. It printed all of them.
+- `git lfs lock .` and `git lfs unlock` with a directory use upstream's
+  messages, "cannot lock directory" and "Unable to determine path", also as
+  the `--json` reason.
 - A push that leaves out missing or corrupt objects lists them under
   upstream's "Git LFS upload failed:" heading, with its hints when the push
   is rejected. The heading lacked "Git", and there were no hints.

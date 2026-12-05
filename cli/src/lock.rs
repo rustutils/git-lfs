@@ -109,7 +109,7 @@ pub fn lock(
         let path = match resolve_lock_path(repo.cwd(), &root, raw) {
             Ok(p) => p,
             Err(e) => {
-                eprintln!("git-lfs: {e}");
+                eprintln!("{e}");
                 success = false;
                 continue;
             }
@@ -256,9 +256,11 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
             lock_cache::save_search(&saved, &resp);
         }
         // The server's view of our locks replaces the local record, as in
-        // upstream, which also records other people's locks there.
-        // `verify_all` fetches every page, so this is the full list.
-        lock_cache::replace(repo, &resp.ours);
+        // upstream, which also records other people's locks there. Only a
+        // full list does: upstream also replaces it with a limited one.
+        if opts.limit.is_none() {
+            lock_cache::replace(repo, &resp.ours);
+        }
         print_verify(&resp, opts.json)?;
         return Ok(());
     }
@@ -323,10 +325,9 @@ fn print_verify(resp: &VerifyJsonOutput, json: bool) -> Result<(), LockCommandEr
     Ok(())
 }
 
-/// Fetch every page of ours and theirs.
+/// Fetch the pages of ours and theirs, up to `limit` locks in all.
 ///
-/// `limit` is sent as the page size. Unlike the plain listing, the total
-/// isn't cut to it.
+/// `limit` is also sent as the page size.
 fn verify_all(
     client: &LockClient,
     limit: Option<u32>,
@@ -336,10 +337,26 @@ fn verify_all(
     req.limit = limit;
     req.r#ref = refspec.map(Ref::new);
     let mut combined = VerifyPage::default();
+    // Like upstream, a limit counts both lists, each page's own locks
+    // before the others'.
+    let full = |c: &VerifyPage| limit.is_some_and(|l| c.ours.len() + c.theirs.len() >= l as usize);
     loop {
         let page = client.verify_locks(&req)?;
-        combined.ours.extend(page.ours);
-        combined.theirs.extend(page.theirs);
+        for lock in page.ours {
+            if full(&combined) {
+                return Ok(combined);
+            }
+            combined.ours.push(lock);
+        }
+        for lock in page.theirs {
+            if full(&combined) {
+                return Ok(combined);
+            }
+            combined.theirs.push(lock);
+        }
+        if full(&combined) {
+            return Ok(combined);
+        }
         match page.next_cursor {
             Some(c) if !c.is_empty() => req.cursor = Some(c),
             _ => break,
@@ -428,14 +445,16 @@ pub fn unlock(
                     raw.replace('\\', "/").trim_start_matches("./").to_owned()
                 }
                 Err(e) => {
-                    eprintln!("git-lfs: {e}");
+                    // Upstream's wording.
+                    let reason = format!("Unable to determine path: {e}");
+                    eprintln!("{reason}");
                     success = false;
                     if opts.json {
                         report.push(UnlockJsonEntry {
                             id: None,
                             path: Some(raw.clone()),
                             unlocked: false,
-                            reason: Some(e.to_string()),
+                            reason: Some(reason),
                         });
                     }
                     continue;
@@ -604,8 +623,6 @@ fn lock_client_error_reason(e: &LockClientError) -> String {
 pub enum LockPathError {
     #[error("path is outside the repository: {0}")]
     Outside(String),
-    #[error("cannot lock the repository root: {0}")]
-    Root(String),
     /// `t-lock.sh` greps for this message.
     #[error("cannot lock directory: {0}")]
     Directory(String),
@@ -651,12 +668,8 @@ fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String,
         .strip_prefix(&root_cleaned)
         .map_err(|_| LockPathError::Outside(file.to_owned()))?;
     let s = rel.to_string_lossy().replace('\\', "/");
-    if s.is_empty() || s == "." {
-        return Err(LockPathError::Root(file.to_owned()));
-    }
-
-    // `t-lock.sh` greps for this message.
-    if cleaned.is_dir() {
+    // `t-lock.sh` greps for this message. The root is a directory too.
+    if s.is_empty() || cleaned.is_dir() {
         return Err(LockPathError::Directory(file.to_owned()));
     }
 
