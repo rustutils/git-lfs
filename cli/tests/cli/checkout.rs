@@ -1095,3 +1095,24 @@ fn checkout_a_file_that_is_not_utf8() {
     .ok();
     assert_eq!(repo.read("ours.txt"), "second\n");
 }
+
+/// A file whose name isn't UTF-8 and whose object isn't local is quoted as
+/// Go quotes it in the line that says it was skipped, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn checkout_skips_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = local_repo(&t, "checkout-skip-not-utf8");
+    let name = OsStr::from_bytes(b"\xffa.bin");
+    std::fs::write(repo.path().join(name), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+    std::fs::remove_file(repo.path().join(name)).unwrap();
+    repo.remove_local_objects();
+
+    let run = repo.lfs(["checkout"]).ok();
+    run.has("Skipped checkout for \"\\xffa.bin\", content not local.");
+}

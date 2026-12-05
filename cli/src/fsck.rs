@@ -24,6 +24,7 @@ use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer};
 use git_lfs_store::Store;
 use sha2::{Digest, Sha256};
 
+use crate::env::go_quote_bytes;
 use crate::error::{FileAction, FileError};
 use crate::fetch::fetch_filter_set;
 
@@ -116,29 +117,24 @@ pub fn run(
             {
                 return Ok(());
             }
-            let name = || {
-                entry
-                    .path
-                    .as_deref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| entry.oid.to_string())
+            // The file's name with its bytes, as upstream prints it.
+            let print = |before: &str, after: &str| {
+                let mut line = before.as_bytes().to_vec();
+                match entry.path.as_deref() {
+                    Some(p) => line.extend_from_slice(p.as_os_str().as_encoded_bytes()),
+                    None => line.extend_from_slice(entry.oid.to_string().as_bytes()),
+                }
+                line.extend_from_slice(format!(" ({}) {after}\n", entry.oid).as_bytes());
+                crate::stdio::write_stdout_bytes(&line);
             };
             match verify_object(&store, entry.oid, entry.size)? {
                 ObjectVerify::Ok => {}
                 ObjectVerify::Missing => {
-                    println!(
-                        "objects: openError: {} ({}) could not be checked: no such file",
-                        name(),
-                        entry.oid
-                    );
+                    print("objects: openError: ", "could not be checked: no such file");
                     corrupt_oids.push(entry.oid);
                 }
                 ObjectVerify::Corrupt => {
-                    println!(
-                        "objects: corruptObject: {} ({}) is corrupt",
-                        name(),
-                        entry.oid
-                    );
+                    print("objects: corruptObject: ", "is corrupt");
                     corrupt_oids.push(entry.oid);
                 }
             }
@@ -173,13 +169,15 @@ pub fn run(
                 continue;
             }
             let path_str = blob.path.to_string_lossy().replace('\\', "/");
+            let path_bytes = blob.path.as_os_str().as_encoded_bytes();
             if !attrs.is_lfs_tracked(&path_str) {
                 continue;
             }
             // Too big to be a pointer, so don't read it.
             if (blob.size as usize) >= MAX_POINTER_SIZE {
                 println!(
-                    "pointer: unexpectedGitObject: \"{path_str}\" (treeish {}) should have been a pointer but was not",
+                    "pointer: unexpectedGitObject: {} (treeish {}) should have been a pointer but was not",
+                    go_quote_bytes(path_bytes),
                     blob.blob_oid,
                 );
                 unexpected += 1;
@@ -191,7 +189,8 @@ pub fn run(
             match Pointer::parse(&content.content) {
                 Err(_) => {
                     println!(
-                        "pointer: unexpectedGitObject: \"{path_str}\" (treeish {}) should have been a pointer but was not",
+                        "pointer: unexpectedGitObject: {} (treeish {}) should have been a pointer but was not",
+                        go_quote_bytes(path_bytes),
                         blob.blob_oid,
                     );
                     unexpected += 1;

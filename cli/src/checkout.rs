@@ -197,7 +197,8 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         )? {
             Outcome::Skipped => {}
             Outcome::NotLocal => eprintln!(
-                "Skipped checkout for {rel_str:?}, content not local. Use fetch to download."
+                "Skipped checkout for {}, content not local. Use fetch to download.",
+                crate::env::go_quote_bytes(rel.as_os_str().as_encoded_bytes())
             ),
             Outcome::Written => {
                 materialized += 1;

@@ -542,3 +542,46 @@ fn fsck_a_branch_that_is_not_utf8() {
         .has("b.dat");
     assert_eq!(repo.not_utf8_branch(), branch);
 }
+
+/// A file whose name isn't UTF-8 is named with its bytes in a corrupt
+/// object's line, and quoted as Go quotes it in a line for a file that
+/// should have been a pointer, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn fsck_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("fsck-not-utf8");
+    repo.lfs(["track", "*.dat"]).ok();
+    std::fs::write(repo.path().join(OsStr::from_bytes(b"\xffa.dat")), DATA_A).unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+
+    let a = oid(DATA_A);
+    corrupt(&repo, &a);
+    let run = repo.lfs(["fsck", "--objects"]);
+    let mut line = b"objects: corruptObject: \xffa.dat (".to_vec();
+    line.extend_from_slice(format!("{a}) is corrupt\n").as_bytes());
+    assert!(
+        run.stdout_bytes().windows(line.len()).any(|w| w == line),
+        "{run}"
+    );
+
+    // A file that isn't a pointer, staged without the clean filter.
+    repo.write("b.txt", "b\n");
+    let blob = repo.git(["hash-object", "-w", "b.txt"]).ok().stdout();
+    let info = format!("100644,{},", blob.trim());
+    let info = [OsStr::new(&info), OsStr::from_bytes(b"\xffb.dat")].join(OsStr::new(""));
+    repo.git([
+        OsStr::new("update-index"),
+        OsStr::new("--add"),
+        OsStr::new("--cacheinfo"),
+        &info,
+    ])
+    .ok();
+    repo.git(["commit", "-m", "add b"]).ok();
+    let run = repo.lfs(["fsck", "--pointers"]);
+    assert_eq!(not_a_pointer(&run.stdout(), "\\xffb.dat"), 1, "{run}");
+}
