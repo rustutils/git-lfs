@@ -493,3 +493,66 @@ fn install_accepts_the_minimum_git_version() {
         .ok()
         .has("Git LFS initialized.");
 }
+
+/// `install --system` writes the filters to the system config, and
+/// `uninstall --system` removes them from there, leaving the global ones.
+#[test]
+fn install_and_uninstall_system() {
+    let t = Test::new();
+    let dir = t.repo("");
+    let system = t.dir().join("gitconfig-system");
+    let git_lfs = crate::harness::git_lfs();
+    let run = |program: &std::ffi::OsStr, args: &[&str]| {
+        dir.command(program)
+            .args(args)
+            .env("GIT_CONFIG_SYSTEM", &system)
+            .run()
+    };
+    let system_filter = |key: &str| {
+        let run = run("git".as_ref(), &["config", "--system", key]);
+        (run.code() == Some(0)).then(|| run.stdout().trim_end().to_owned())
+    };
+
+    run(git_lfs.as_os_str(), &["install", "--system"])
+        .ok()
+        .has("Git LFS initialized.");
+    assert_eq!(
+        system_filter("filter.lfs.clean").as_deref(),
+        Some("git-lfs clean -- %f")
+    );
+    assert_eq!(
+        system_filter("filter.lfs.required").as_deref(),
+        Some("true")
+    );
+
+    run(git_lfs.as_os_str(), &["uninstall", "--system"])
+        .ok()
+        .has("System Git LFS configuration has been removed.");
+    assert_eq!(system_filter("filter.lfs.clean"), None);
+    assert_eq!(system_filter("filter.lfs.required"), None);
+    assert_default_filters(&dir, &["--global"]);
+}
+
+/// `install` refuses to change a `filter.lfs.required` that is `false`,
+/// says how to reset it, and `install --force` sets it to `true`.
+#[test]
+fn install_with_filter_required_false() {
+    let t = Test::new();
+    let dir = t.repo("");
+    t.git_config_global("filter.lfs.required", "false");
+
+    let run = dir.lfs_command().args(["install"]).run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has(r#"warning: the "filter.lfs.required" attribute should be "true" but is "false""#)
+        .has("Run `git lfs install --force` to reset Git configuration.");
+    assert_eq!(
+        config(&dir, &["--global"], "filter.lfs.required").as_deref(),
+        Some("false")
+    );
+
+    dir.lfs(["install", "--force"]).ok();
+    assert_eq!(
+        config(&dir, &["--global"], "filter.lfs.required").as_deref(),
+        Some("true")
+    );
+}
