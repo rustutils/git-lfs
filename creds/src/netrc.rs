@@ -337,6 +337,30 @@ mod tests {
         assert_eq!(creds.password, "netrcpass");
     }
 
+    /// An `account` value is skipped, even one that is a keyword, and so
+    /// is a macro's name. A macro body of plain words leaves the entries
+    /// around it alone.
+    #[test]
+    fn account_and_macdef_are_skipped() {
+        let helper = NetrcCredentialHelper::from_contents(
+            "machine a login alice account password password pa\n\
+             macdef init\ncd /pub\nget file\n\n\
+             machine b login bob password pb\n",
+        );
+        for (host, user, password) in [("a", "alice", "pa"), ("b", "bob", "pb")] {
+            let q = Query {
+                protocol: "https".into(),
+                host: host.into(),
+                path: Vec::new(),
+            };
+            let creds = helper.fill(&q).unwrap().unwrap();
+            assert_eq!(
+                (creds.username.as_str(), creds.password.as_str()),
+                (user, password)
+            );
+        }
+    }
+
     #[test]
     fn default_block_used_when_no_machine_match() {
         let helper =

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use git_lfs_creds::{Credentials, FillContext, Helper, Query};
 use reqwest::header::{
-    ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue,
+    ACCEPT, ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, HeaderMap, HeaderValue,
 };
 use reqwest::{Method, RequestBuilder, Response};
 use serde::Serialize;
@@ -300,25 +300,18 @@ impl Client {
         // Like Go's HTTP client, which upstream uses. A gzipped response
         // is decompressed in `body_bytes`.
         headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
-        for (k, v) in self.extra_headers_for(url.as_str()) {
-            if let (Ok(name), Ok(value)) = (
-                HeaderName::try_from(k.as_str()),
-                HeaderValue::try_from(v.as_str()),
-            ) {
-                headers.append(name, value);
-            }
-        }
+        let extra = self.extra_headers_for(url.as_str());
         let mut req = self.http.request(method, url).headers(headers);
+        // A header that can't be sent fails the request when it's built,
+        // as in upstream.
+        for (k, v) in extra {
+            req = req.header(k, v);
+        }
         if !ssh.has_authorization() {
             req = auth.apply(req);
         }
         for (k, v) in &ssh.header {
-            if let (Ok(name), Ok(value)) = (
-                HeaderName::try_from(k.as_str()),
-                HeaderValue::try_from(v.as_str()),
-            ) {
-                req = req.header(name, value);
-            }
+            req = req.header(k, v);
         }
         req
     }
@@ -556,8 +549,8 @@ impl Client {
         let mut state: Vec<String> = Vec::new();
 
         for attempt in 0..max {
-            if let Some(masked) = self.auth.lock().unwrap().masked_header() {
-                log::trace!(target: CURL_LOG_TARGET, "> {masked}");
+            if let Some(line) = self.auth.lock().unwrap().verbose_line() {
+                log::trace!(target: CURL_LOG_TARGET, "> {line}");
             }
             let resp = send_with_redirects(&self.http, build().build()?, retries).await?;
             let status = resp.status();

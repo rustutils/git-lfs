@@ -339,6 +339,29 @@ async fn create_lock_happy_path() {
     assert_eq!(lock.owner.unwrap().name, "Jane Doe");
 }
 
+/// A successful create-lock response with neither a lock nor a message is
+/// an error, not a lock.
+#[tokio::test]
+async fn create_lock_without_lock_or_message_is_an_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/locks"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+        .mount(&server)
+        .await;
+
+    let client = client(&server, Auth::None);
+    let err = client
+        .create_lock(&CreateLockRequest::new("a.bin"))
+        .await
+        .unwrap_err();
+    let chain = std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    assert!(chain.contains("lock or message"), "{chain}");
+}
+
 /// A gzipped response is decompressed, as for every other request.
 #[tokio::test]
 async fn create_lock_reads_a_gzipped_response() {

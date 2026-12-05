@@ -508,3 +508,15 @@ fn track_lockable_finds_held_locks_past_the_first_page() {
     assert!(!readonly(&last), "{last} is read-only");
     assert!(readonly("free.dat"), "free.dat is writable");
 }
+
+/// An `http.extraHeader` whose name can't be sent fails the request, as in
+/// upstream, instead of being left out.
+#[test]
+fn locks_with_an_extra_header_that_cannot_be_sent() {
+    let t = Test::new();
+    let name = "locks-bad-extra-header";
+    let repo = files_setup(&t, name, name, &["a.dat"]);
+    repo.lfs(["locks"]).ok();
+    repo.git(["config", "http.extraHeader", "Bad Name: v"]).ok();
+    repo.lfs(["locks"]).fails().has("header");
+}

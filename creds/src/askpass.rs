@@ -218,6 +218,33 @@ mod tests {
         assert_eq!(creds.password, "s3cret");
     }
 
+    /// An askpass program that exits with an error, or that writes to
+    /// stderr though it succeeds, fails the fill with what it wrote.
+    #[cfg(unix)]
+    #[test]
+    fn fill_fails_when_the_program_does() {
+        let q = Query {
+            protocol: "https".into(),
+            host: "h.example".into(),
+            path: Vec::new(),
+        };
+        for (body, expected) in [
+            ("echo nope >&2; exit 3", "exited with code 3: nope"),
+            (
+                "echo alice; echo careful >&2",
+                "it wrote to stderr: careful",
+            ),
+        ] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let prog = script(&tmp, &format!("#!/bin/sh\n{body}\n"));
+            let err = AskpassHelper::new(prog).fill(&q).unwrap_err();
+            let chain = std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            assert!(chain.iter().any(|m| m == expected), "{chain:?}");
+        }
+    }
+
     /// Empty answers are credentials too. The password prompt names the
     /// user only if there is one.
     #[cfg(unix)]

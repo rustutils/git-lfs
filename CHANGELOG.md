@@ -89,6 +89,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   for `git lfs ext list`, as upstream.
 - `git lfs env` shows an endpoint it can't resolve, such as one for
   `ssh:///repo`, as `<unknown>`, as upstream does. It left the line out.
+- An `http.extraHeader` whose name or value can't be sent, such as `Bad
+  Name: v`, fails batch and lock requests, as upstream does. It was left
+  out of them, though uploads and downloads failed.
+- `LFS_DEBUG_HTTP` shows Basic credentials in the `GIT_CURL_VERBOSE` dump
+  of batch and lock requests too, and only when it's `true`, `1`, `on`,
+  `yes` or `t`, as upstream reads it. `LFS_DEBUG_HTTP=no` showed them.
 - `git lfs lock` on a file someone has locked says `server unable to create
   lock: <message>`, as upstream does.
 - `git lfs locks --id` over pure SSH lists only that lock. Scutiger's

@@ -383,3 +383,66 @@ fn ssh_with_port_in_scp_like_lfs_url() {
     assert!(!execs.is_empty(), "{run}");
     t.assert_server_objects(name, &[&oid("test")], &[]);
 }
+
+/// With the TortoisePlink variant, the SSH command line starts with
+/// `-batch`, and the port is given with `-P`, as for PuTTY.
+#[test]
+fn ssh_with_tortoiseplink_variant() {
+    let t = Test::new();
+    let name = "ssh-tortoiseplink";
+    let repo = commit_file(&t, name, "test.dat");
+    let url = format!("ssh://git@{}/{name}", host_port(&t));
+    repo.git(["config", "lfs.url", &url]).ok();
+    let run = traced_push(&repo)
+        .env("GIT_SSH_VARIANT", "tortoiseplink")
+        .run();
+    let port = host_port(&t).rsplit(':').next().unwrap().to_owned();
+    let exec = format!(
+        "lfs-ssh-echo -batch -P {port} git@127.0.0.1 'git-lfs-authenticate /{name} upload'"
+    );
+    assert!(!run.lines_with(&["exec: ", &exec]).is_empty(), "{run}");
+}
+
+/// A clone of the new remote `name` whose LFS requests go over
+/// `git-lfs-authenticate`.
+fn authenticate_repo<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = commit_file(t, name, "test.dat");
+    let url = format!("ssh://git@{}/{name}", host_port(t));
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.git(["config", "lfs.sshtransfer", "never"]).ok();
+    repo
+}
+
+/// A `git-lfs-authenticate` answer without an expiry is cached for the
+/// whole run, unless `lfs.defaulttokenttl` gives it one.
+#[test]
+fn ssh_authentication_with_default_token_ttl() {
+    for ttl in [None, Some("1")] {
+        let t = Test::new();
+        let repo = authenticate_repo(&t, "ssh-default-token-ttl");
+        if let Some(ttl) = ttl {
+            repo.git(["config", "lfs.defaulttokenttl", ttl]).ok();
+        }
+        let run = traced_push(&repo).run().ok();
+        assert_eq!(run.count("ssh cache expired: ") > 0, ttl.is_some(), "{run}");
+        assert_eq!(run.count("ssh cache: ") > 0, ttl.is_none(), "{run}");
+    }
+}
+
+/// Without `GIT_SSH` or `GIT_SSH_COMMAND`, `core.sshCommand` is the SSH
+/// command, run by the shell. `GIT_SSH` comes before it.
+#[test]
+fn ssh_with_core_sshcommand() {
+    let t = Test::new();
+    let repo = authenticate_repo(&t, "ssh-core-sshcommand");
+    repo.git(["config", "core.sshCommand", "lfs-ssh-echo"]).ok();
+    let run = traced_push(&repo).env_remove("GIT_SSH").run().ok();
+    let port = host_port(&t).rsplit(':').next().unwrap().to_owned();
+    let exec = format!("exec: sh -c 'lfs-ssh-echo -p {port} git@127.0.0.1 ");
+    assert!(run.count(&exec) > 0, "{run}");
+
+    repo.git(["config", "core.sshCommand", "false"]).ok();
+    repo.write("test.dat", "changed");
+    repo.commit_all("change test.dat");
+    traced_push(&repo).run().ok().lacks("exec: sh -c");
+}

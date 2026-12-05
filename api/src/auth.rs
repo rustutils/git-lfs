@@ -90,19 +90,12 @@ impl Auth {
 
     /// The `Authorization` line for the `GIT_CURL_VERBOSE` dump.
     ///
-    /// Only Basic is masked, as in upstream's `traceHTTPDump`. Bearer and
-    /// custom values print as they are, and the multistage shell tests grep
-    /// for them.
-    pub(crate) fn masked_header(&self) -> Option<String> {
-        match self {
-            Auth::None => None,
-            Auth::Basic { .. } => Some("Authorization: Basic * * * * *".to_owned()),
-            Auth::Bearer(token) => Some(format!("Authorization: Bearer {token}")),
-            Auth::Custom {
-                authtype,
-                credential,
-            } => Some(format!("Authorization: {authtype} {credential}")),
-        }
+    /// Basic is masked unless `LFS_DEBUG_HTTP` is set, as in upstream's
+    /// `traceHTTPDump`. Bearer and custom values print as they are, and the
+    /// multistage shell tests grep for them.
+    pub(crate) fn verbose_line(&self) -> Option<String> {
+        let value = self.header_value()?;
+        Some(verbose_header_line("Authorization", &value))
     }
 }
 
@@ -112,8 +105,13 @@ impl Auth {
 /// `LFS_DEBUG_HTTP` is set. Other schemes, such as Bearer, are shown, as
 /// upstream does.
 pub fn verbose_header_line(name: &str, value: &str) -> String {
-    let debug = std::env::var("LFS_DEBUG_HTTP")
-        .is_ok_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false"));
+    // Upstream's boolean values. Any other value is false.
+    let debug = std::env::var("LFS_DEBUG_HTTP").is_ok_and(|v| {
+        matches!(
+            v.to_ascii_lowercase().as_str(),
+            "true" | "1" | "on" | "yes" | "t"
+        )
+    });
     header_line(name, value, debug)
 }
 

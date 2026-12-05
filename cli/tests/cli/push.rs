@@ -1310,3 +1310,26 @@ fn push_redirected<'a>(t: &'a Test, name: &str, batch: usize, upload: usize) -> 
     .ok();
     repo
 }
+
+/// Under `GIT_CURL_VERBOSE`, Basic credentials are masked unless
+/// `LFS_DEBUG_HTTP` is true, by upstream's reading of a boolean.
+#[test]
+fn push_shows_credentials_only_with_lfs_debug_http() {
+    for (value, shown) in [("1", true), ("yes", true), ("no", false), ("x", false)] {
+        let t = Test::new();
+        let name = format!("push-debug-http-{value}");
+        let repo = push_repo_setup(&t, &name);
+        let run = repo
+            .lfs_command()
+            .args(["push", "origin", "main"])
+            .env("GIT_CURL_VERBOSE", "1")
+            .env("LFS_DEBUG_HTTP", value)
+            .merged()
+            .run()
+            .ok();
+        assert!(run.count("Authorization: Basic") > 0, "{run}");
+        // "user:pass"
+        assert_eq!(run.count("Basic dXNlcjpwYXNz") > 0, shown, "{value}\n{run}");
+        assert_eq!(run.count("Basic * * * * *") > 0, !shown, "{value}\n{run}");
+    }
+}
