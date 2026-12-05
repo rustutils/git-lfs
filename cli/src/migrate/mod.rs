@@ -112,7 +112,7 @@ pub enum MigrateError {
     #[error("Invalid remote {0} provided")]
     InvalidRemote(String),
     /// `migrate import --no-rewrite` needs paths.
-    #[error("--no-rewrite requires one or more paths")]
+    #[error("Expected one or more files with --no-rewrite")]
     NoRewriteNeedsPaths,
     /// `migrate import --no-rewrite` needs a commit to add to.
     #[error("--no-rewrite requires an existing HEAD commit")]
@@ -127,7 +127,7 @@ pub enum MigrateError {
     #[error("path outside repo: {0}")]
     OutsideRepo(String),
     /// A `--no-rewrite` path isn't tracked with Git LFS.
-    #[error("{0} did not match any Git LFS filters in '.gitattributes'")]
+    #[error("File {0} did not match any Git LFS filters in '.gitattributes'")]
     NotTracked(String),
     /// A usage error, printed without the `git-lfs:` prefix.
     ///

@@ -62,6 +62,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs merge-driver` with an empty `--ancestor`, `--current`, `--other`
   or `--output` says the four are needed, as upstream does. It failed with
   "No such file or directory".
+- `git lfs migrate import` without `--include` tracks a converted dotfile,
+  such as `.env`, by its extension, and a file without a dot by its own
+  path, as upstream does. It converted them without tracking them.
+- `git lfs migrate import --above` escapes glob characters and `#` in the
+  paths it tracks with a backslash, as upstream does.
+- `git lfs migrate export` fails when an object can't be found or
+  downloaded, as upstream does. It left the pointer in the rewritten
+  history.
+- `git lfs migrate import --no-rewrite` refuses a path outside the
+  repository before converting anything. It converted the file there, then
+  failed. Its errors use upstream's wording.
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

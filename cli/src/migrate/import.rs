@@ -150,25 +150,6 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     Ok(stats)
 }
 
-/// Escape a path for a `.gitattributes` pattern that matches only it.
-///
-/// Doubles each backslash, and escapes spaces and the glob characters
-/// `*`, `?`, and `[`.
-pub(crate) fn escape_attr_path(p: &str) -> String {
-    let mut out = String::with_capacity(p.len());
-    for c in p.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            ' ' => out.push_str("[[:space:]]"),
-            '*' => out.push_str("[*]"),
-            '?' => out.push_str("[?]"),
-            '[' => out.push_str("[[]"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
 /// The refs to walk from and the refs to stop at.
 ///
 /// They come from the branch arguments or `--everything`, then
@@ -258,7 +239,7 @@ fn import_no_rewrite(
         return Err(MigrateError::NoRewriteNeedsHead);
     }
 
-    let repo_root = crate::work_tree(repo)?;
+    let repo_root = crate::work_tree(repo)?.canonicalize()?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
     let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root)?;
@@ -279,6 +260,9 @@ fn import_no_rewrite(
         if !abs.is_file() {
             return Err(MigrateError::NotAFile(raw.to_string()));
         }
+        // Resolve `..` and symlinks first, so a path like `../x` that
+        // leaves the repository isn't taken for one inside it.
+        let abs = abs.canonicalize()?;
 
         let rel = abs
             .strip_prefix(&repo_root)

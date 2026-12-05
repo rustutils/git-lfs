@@ -633,14 +633,9 @@ impl<'a> Transform<'a> {
         let Some(pointer) = content.as_bytes().and_then(|b| Pointer::parse(b).ok()) else {
             return Ok((content, false));
         };
-        // Without the object, the pointer stays. Nothing is downloaded.
-        let file = match self.store.open(pointer.oid) {
-            Ok(f) => f,
-            Err(e) if e.is_not_found() => {
-                return Ok((content, false));
-            }
-            Err(e) => return Err(io::Error::other(e)),
-        };
+        // The objects were downloaded before the rewrite. One that's
+        // still missing stops it, as upstream.
+        let file = self.store.open(pointer.oid).map_err(io::Error::other)?;
         // Not sized from the pointer, whose size is whatever it says.
         let data = Data::from_file(file)?;
         self.stats.blobs_converted += 1;
@@ -675,21 +670,18 @@ impl<'a> Transform<'a> {
         if self.opts.skip_path_derived_attrs {
             return;
         }
-        // With `--above`, track the exact path, not every file with
-        // its extension. t-migrate-import checks for lines like
-        // `/a.md filter=lfs ...`.
-        if self.opts.above > 0 {
-            let escaped = super::import::escape_attr_path(path);
+        // As upstream, a file is tracked by its extension, from the last
+        // dot of its name, so `.big` gives `*.big`. With `--above`, or
+        // without a dot, the line is for its own path.
+        let leaf = path.rsplit('/').next().unwrap_or(path);
+        let ext = leaf.rfind('.').map(|idx| &leaf[idx..]);
+        let Some(ext) = ext.filter(|_| self.opts.above == 0) else {
+            let escaped = crate::track::escape_glob_characters(path);
             self.attrs_add
                 .insert(format!("/{escaped} filter=lfs diff=lfs merge=lfs -text"));
             return;
-        }
-        let leaf = path.rsplit('/').next().unwrap_or(path);
-        let Some(idx) = leaf.rfind('.') else { return };
-        if idx == 0 || idx >= leaf.len() - 1 {
-            return;
-        }
-        let ext = &leaf[idx..];
+        };
+        let ext = super::escape_attr_pattern(ext);
         self.attrs_add
             .insert(format!("*{ext} filter=lfs diff=lfs merge=lfs -text"));
     }
@@ -1442,7 +1434,7 @@ mod tests {
     }
 
     #[test]
-    fn export_leaves_pointer_alone_when_object_missing_from_store() {
+    fn export_fails_when_object_missing_from_store() {
         let (_tmp, store) = fixture_store();
         // Pointer references an OID we never put in the store.
         let oid = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -1464,9 +1456,10 @@ mod tests {
             above: 0,
             ..Default::default()
         };
-        let (_, stats) = run_export(input.as_bytes(), opts, &store);
-        // No conversion when object isn't locally available.
-        assert_eq!(stats.blobs_converted, 0);
+        let err = Transform::new(&store, opts, Mode::Export)
+            .run(input.as_bytes(), &mut Vec::new())
+            .unwrap_err();
+        assert!(err.to_string().contains(oid), "{err}");
     }
 
     #[test]

@@ -627,3 +627,25 @@ fn migrate_export_detached_head() {
     export(&repo, &["--include=*.bin", "--everything"]).ok();
     assert_ne!(repo.rev_parse("main"), head);
 }
+
+/// An object that's missing locally, with no remote to download it from,
+/// stops the export before any ref moves, and the other objects stay.
+#[test]
+fn migrate_export_with_an_object_missing_everywhere_fails() {
+    let t = Test::new();
+    let repo = t.init("export-missing");
+    repo.lfs(["track", "*.bin"]).ok();
+    repo.write("a.bin", "a\n");
+    let missing = oid("missing\n");
+    repo.write("b.bin", crate::harness::pointer(&missing, 8));
+    repo.commit_all("add a.bin and b.bin");
+    let head = repo.rev_parse("HEAD");
+
+    let run = export(&repo, &["--include=*.bin", "--yes"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(run.stdout().contains(&missing), "{run}");
+
+    assert_eq!(repo.rev_parse("HEAD"), head);
+    repo.assert_pointer("HEAD", "b.bin", &missing, 8);
+    repo.assert_local_object(&oid("a\n"), 2);
+}

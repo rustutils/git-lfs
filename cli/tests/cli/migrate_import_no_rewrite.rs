@@ -127,7 +127,7 @@ fn migrate_import_no_rewrite_nested_gitattributes() {
     let head = repo.rev_parse("HEAD");
     import(&repo, &["a.md"])
         .fails()
-        .has("a.md did not match any Git LFS filters in '.gitattributes'");
+        .has("File a.md did not match any Git LFS filters in '.gitattributes'");
     assert_eq!(repo.rev_parse("HEAD"), head, "HEAD moved");
     repo.refute_pointer("refs/heads/main", "a.md");
 }
@@ -220,8 +220,44 @@ fn migrate_import_no_rewrite_with_a_bad_path_converts_nothing() {
 
     import(&repo, &["a.txt", "b.md"])
         .fails()
-        .has("b.md did not match any Git LFS filters in '.gitattributes'");
+        .has("File b.md did not match any Git LFS filters in '.gitattributes'");
 
     assert_eq!(repo.read("a.txt"), before);
     assert_eq!(repo.rev_parse("HEAD"), prev);
+}
+
+/// `--no-rewrite` without paths says one is needed and exits 2.
+#[test]
+fn migrate_import_no_rewrite_without_paths_fails() {
+    let t = Test::new();
+    let repo = fixtures::local_branch_with_gitattrs(&t, Attrs::Plain);
+    let prev = repo.rev_parse("HEAD");
+    let run = import(&repo, &[]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Expected one or more files with --no-rewrite");
+    assert_eq!(repo.rev_parse("HEAD"), prev);
+}
+
+/// `--no-rewrite` with a path that doesn't exist, or that leaves the
+/// repository through `..`, fails and touches nothing, not even the file
+/// outside.
+#[test]
+fn migrate_import_no_rewrite_with_a_missing_or_outside_path_fails() {
+    let t = Test::new();
+    let repo = fixtures::local_branch_with_gitattrs(&t, Attrs::Plain);
+    let outside = t.dir().join("outside.txt");
+    std::fs::write(&outside, "outside\n").unwrap();
+    assert_eq!(repo.path().parent(), Some(t.dir()));
+    let prev = repo.rev_parse("HEAD");
+
+    for path in ["nope.txt", "../outside.txt"] {
+        let run = import(&repo, &["a.txt", path]);
+        assert_eq!(run.code(), Some(2), "{path}\n{run}");
+        assert_eq!(repo.rev_parse("HEAD"), prev, "{path}");
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+    assert!(
+        !repo.read("a.txt").starts_with("version "),
+        "a.txt converted"
+    );
 }

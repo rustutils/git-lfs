@@ -3,11 +3,11 @@
 //!
 //! The inverse of import, through the same [`pipeline`](super::pipeline).
 //! `--include` is required, as upstream. Each commit's `.gitattributes`
-//! gets lines turning LFS off for the included patterns. Objects must be
-//! in the local store: pointers whose object is missing stay as they
-//! are. Afterwards, other local branches and tags that pointed at a
-//! rewritten commit are moved, local objects no longer referenced are
-//! deleted, and HEAD is force-checked out.
+//! gets lines turning LFS off for the included patterns. Missing objects
+//! are downloaded first, and one that can't be stops the export before
+//! any ref moves. Afterwards, other local branches and tags that pointed
+//! at a rewritten commit are moved, local objects no longer referenced
+//! are deleted, and HEAD is force-checked out.
 
 use git_lfs_git::attr::PathPatterns;
 use std::ffi::OsString;

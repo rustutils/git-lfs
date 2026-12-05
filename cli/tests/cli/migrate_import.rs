@@ -1177,6 +1177,142 @@ fn migrate_import_filename_special_characters() {
     assert_eq!(run.count("filter: lfs"), 3, "{run}");
 }
 
+/// With `--above`, glob characters and `#` in a path get a backslash in
+/// its `.gitattributes` line, as upstream writes it, so the line matches
+/// that file and not the names the glob would.
+#[test]
+fn migrate_import_above_escapes_glob_characters() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("[ab]*.bin", "glob contents");
+    repo.write("x#?.bin", "hash contents");
+    repo.write("a.bin", "x");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "initial"]).ok();
+
+    import(&repo, &["--above=5b"]).ok();
+
+    assert_attrs(
+        &repo,
+        "main",
+        &[
+            "/\\[ab\\]\\*.bin filter=lfs diff=lfs merge=lfs -text",
+            "/x\\#\\?.bin filter=lfs diff=lfs merge=lfs -text",
+        ],
+    );
+    let run = repo
+        .git([
+            "check-attr",
+            "filter",
+            "--",
+            "[ab]*.bin",
+            "x#?.bin",
+            "a.bin",
+        ])
+        .ok()
+        .stdout();
+    assert_eq!(
+        run,
+        "[ab]*.bin: filter: lfs\nx#?.bin: filter: lfs\na.bin: filter: unspecified\n"
+    );
+}
+
+/// Paths that Git quotes, with a double quote, a newline or a carriage
+/// return in them, are converted under their own names.
+#[cfg(unix)]
+#[test]
+fn migrate_import_paths_that_git_quotes() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    let names = ["q\"uote.bin", "new\nline.bin", "cr\rx.bin"];
+    for name in names {
+        repo.write(name, name);
+    }
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "initial"]).ok();
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    for name in names {
+        repo.assert_pointer("refs/heads/main", name, &oid(name), name.len());
+        repo.assert_local_object(&oid(name), name.len());
+    }
+    let files = repo
+        .git(["ls-tree", "-r", "-z", "--name-only", "HEAD"])
+        .ok()
+        .stdout();
+    let mut files: Vec<&str> = files.split_terminator('\0').collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            ".gitattributes",
+            "cr\rx.bin",
+            "new\nline.bin",
+            "q\"uote.bin"
+        ]
+    );
+}
+
+/// Without `--include`, each converted file is tracked by its extension,
+/// from the last dot of its name, so a dotfile like `.big` gets `*.big`.
+/// A file without a dot is tracked by its own path.
+#[test]
+fn migrate_import_tracks_dotfiles_and_files_without_an_extension() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    let files = [".big", "a.bin", "Makefile", "dir.d/README", "end."];
+    for name in files {
+        repo.write(name, name);
+    }
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "initial"]).ok();
+
+    import(&repo, &[]).ok();
+
+    assert_attrs(
+        &repo,
+        "main",
+        &[
+            "*. filter=lfs diff=lfs merge=lfs -text",
+            "*.big filter=lfs diff=lfs merge=lfs -text",
+            "*.bin filter=lfs diff=lfs merge=lfs -text",
+            "/Makefile filter=lfs diff=lfs merge=lfs -text",
+            "/dir.d/README filter=lfs diff=lfs merge=lfs -text",
+        ],
+    );
+    let run = repo
+        .git([&["check-attr", "filter", "--"][..], &files].concat())
+        .ok();
+    assert_eq!(run.count("filter: lfs"), files.len(), "{run}");
+}
+
+/// A blob at paths that are and aren't included is converted at the one
+/// and kept at the other, in each commit that has it.
+#[test]
+fn migrate_import_the_same_blob_at_an_included_and_an_excluded_path() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("a.md", "same\n");
+    repo.write("a.txt", "same\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "one"]).ok();
+    repo.write("d/b.txt", "same\n");
+    repo.write("d/b.md", "same\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "two"]).ok();
+
+    import(&repo, &["--include=*.md"]).ok();
+
+    let same = oid("same\n");
+    for (rev, md, txt) in [("main~1", "a.md", "a.txt"), ("main", "d/b.md", "d/b.txt")] {
+        repo.assert_pointer(rev, md, &same, 5);
+        assert_eq!(repo.blob(rev, txt).as_deref(), Some("same\n"), "{rev}");
+    }
+    repo.assert_pointer("main", "a.md", &same, 5);
+    assert_eq!(repo.blob("main", "a.txt").as_deref(), Some("same\n"));
+}
+
 /// In a bare repository, what a remote-tracking ref has is rewritten too.
 #[test]
 fn migrate_import_in_a_bare_repository() {

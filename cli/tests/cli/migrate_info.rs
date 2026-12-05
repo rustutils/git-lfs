@@ -741,3 +741,16 @@ fn migrate_info_detached_head() {
     repo.git(["checkout", "-q", "--detach", "HEAD~1"]).ok();
     run_info(&repo, &[], true).ok().has("*.txt").lacks("*.bin");
 }
+
+/// `--top` with a value that isn't a number is a usage error, exit code
+/// 127, naming the flag and the value.
+#[test]
+fn migrate_info_top_not_a_number() {
+    let t = Test::new();
+    let repo = t.init("info-top");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("add a.txt");
+    let run = run_info(&repo, &["--top=abc"], true);
+    assert_eq!(run.code(), Some(127), "{run}");
+    run.has("--top").has("abc");
+}

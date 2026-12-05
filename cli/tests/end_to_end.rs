@@ -2294,34 +2294,26 @@ fn migrate_export_refuses_dirty_working_tree() {
 }
 
 #[test]
-fn migrate_export_leaves_pointer_alone_when_object_missing_from_store() {
-    // Hand-craft a repo where the working tree contains a pointer
-    // file referencing an OID we never put in the store. Export
-    // should leave the pointer in place rather than silently
-    // truncating it.
+fn migrate_export_fails_when_object_missing_from_store() {
+    // The working tree has a pointer to an object that was never stored,
+    // and there's no remote to download it from.
     let repo = fresh_repo_with_identity();
     commit_pointer_at(
         repo.path(),
         "missing.bin",
         &pointer_text(HELLO_OID, HELLO_LEN),
     );
+    let head = head_oid_str(repo.path());
 
     let out = run_in(
         repo.path(),
         &["migrate", "export", "--include", "*.bin"],
         b"",
     );
-    assert!(
-        out.status.success(),
-        "export should still succeed; stderr: {}",
-        String::from_utf8_lossy(&out.stderr),
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        stdout.contains("Expanded 0 pointer"),
-        "expected zero conversions: {stdout}"
-    );
-    // Working-tree file is still pointer text — not truncated.
+    assert!(!out.status.success(), "export should fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(HELLO_OID), "{stderr}");
+    assert_eq!(head_oid_str(repo.path()), head);
     let bin = std::fs::read(repo.path().join("missing.bin")).unwrap();
     assert!(
         String::from_utf8_lossy(&bin).starts_with("version https://"),
@@ -2567,7 +2559,10 @@ fn migrate_import_no_rewrite_requires_paths() {
     let out = run_in(repo.path(), &["migrate", "import", "--no-rewrite"], b"");
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("requires one or more paths"), "{stderr}");
+    assert!(
+        stderr.contains("Expected one or more files with --no-rewrite"),
+        "{stderr}"
+    );
 }
 
 #[test]
