@@ -1278,7 +1278,7 @@ pub struct CheckoutArgs {
     /// When empty, everything in HEAD's tree is checked out. In
     /// conflict mode (`--to <path>` together with one of `--base`,
     /// `--ours`, or `--theirs`), exactly one path is required.
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
 }
 
 /// Delete old LFS files from local storage

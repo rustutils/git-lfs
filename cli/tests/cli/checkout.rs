@@ -1056,3 +1056,42 @@ fn checkout_dot_slash_path() {
     assert_eq!(repo.read("a.dat"), "a\n");
     assert!(!repo.path().join("b.dat").exists());
 }
+
+/// A path whose name isn't UTF-8 is checked out, also with `--to` in a
+/// merge, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn checkout_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = local_repo(&t, "checkout-not-utf8");
+    let name = OsStr::from_bytes(b"\xffa.bin");
+    let write = |contents: &str| std::fs::write(repo.path().join(name), contents).unwrap();
+    write("base\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "base"]).ok();
+
+    std::fs::remove_file(repo.path().join(name)).unwrap();
+    repo.lfs([OsStr::new("checkout"), name]).ok();
+    assert_eq!(std::fs::read(repo.path().join(name)).unwrap(), b"base\n");
+
+    repo.git(["checkout", "-q", "-b", "first"]).ok();
+    write("first\n");
+    repo.git(["commit", "-q", "-am", "first"]).ok();
+    repo.git(["checkout", "-q", "-b", "second", "HEAD~1"]).ok();
+    write("second\n");
+    repo.git(["commit", "-q", "-am", "second"]).ok();
+    repo.git(["merge", "first"]).fails();
+
+    repo.lfs([
+        OsStr::new("checkout"),
+        OsStr::new("--to"),
+        OsStr::new("ours.txt"),
+        OsStr::new("--ours"),
+        name,
+    ])
+    .ok();
+    assert_eq!(repo.read("ours.txt"), "second\n");
+}

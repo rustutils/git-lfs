@@ -12,6 +12,7 @@
 //! of a conflicted file is written to another path instead, downloading the
 //! object if needed (see [`run_to_conflict`]).
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -96,7 +97,7 @@ pub struct Options {
     /// index.
     ///
     /// With `--to`, this must hold exactly one path: the conflicted file.
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
     /// `--to`: where to write the conflicted file, relative to `cwd`.
     pub to: Option<String>,
     /// `--ours`: merge stage 2.
@@ -138,7 +139,9 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     } else {
         let mut builder = GlobSetBuilder::new();
         for pat in &opts.paths {
-            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, pat)
+            // Patterns are matched as text, as the paths below are.
+            let pat = pat.to_string_lossy().into_owned();
+            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, &pat)
                 .ok_or_else(|| CheckoutError::OutsideRepo(pat.clone()))?;
             for gp in glob_pats {
                 let glob = Glob::new(&gp).map_err(|source| CheckoutError::Pattern {
@@ -369,10 +372,12 @@ fn run_to_conflict(
     // `:<stage>:<path>` takes a path from the repository root.
     let repo_root_for_path = crate::work_tree(repo)?;
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
-    let ref_str = format!(":{stage}:{lookup_path}");
-    let blob_oid = match resolve_index_blob(repo.cwd(), &ref_str) {
+    let mut index_ref = OsString::from(format!(":{stage}:"));
+    index_ref.push(&lookup_path);
+    let blob_oid = match resolve_index_blob(repo.cwd(), &index_ref) {
         Some(oid) => oid,
         None => {
+            let ref_str = index_ref.to_string_lossy().into_owned();
             return Err(CheckoutError::NotInMerge(ref_str));
         }
     };
@@ -414,7 +419,7 @@ fn run_to_conflict(
 /// lexically, like upstream's `NewCurrentToRepoPathConverter`. The root
 /// itself becomes `.`, which t-checkout.sh expects in an error message. A
 /// path outside the repository is returned unchanged.
-fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &str) -> String {
+fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &OsStr) -> OsString {
     let absolute = if Path::new(raw).is_absolute() {
         PathBuf::from(raw)
     } else {
@@ -422,14 +427,8 @@ fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &str) -> String {
     };
     let normalized = normalize_lexical(&absolute);
     match normalized.strip_prefix(repo_root) {
-        Ok(rel) => {
-            let s = rel.to_string_lossy();
-            if s.is_empty() {
-                ".".into()
-            } else {
-                s.into_owned()
-            }
-        }
+        Ok(rel) if rel.as_os_str().is_empty() => ".".into(),
+        Ok(rel) => rel.as_os_str().to_owned(),
         Err(_) => raw.to_owned(),
     }
 }
@@ -454,11 +453,12 @@ fn normalize_lexical(path: &Path) -> PathBuf {
 }
 
 /// Resolve `ref_str` to an object ID, or `None` if it doesn't resolve.
-fn resolve_index_blob(cwd: &Path, ref_str: &str) -> Option<String> {
+fn resolve_index_blob(cwd: &Path, index_ref: &OsStr) -> Option<String> {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["rev-parse", "--verify", ref_str])
+        .args(["rev-parse", "--verify"])
+        .arg(index_ref)
         .output()
         .ok()?;
     if !out.status.success() {
