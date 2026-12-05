@@ -355,9 +355,11 @@ fn checkout_pointer_in_read_only_directory_says_why() {
         .iter()
         .position(|l| *l == "can't check out dir/a.bin")
         .unwrap_or_else(|| panic!("{run}"));
+    // Resolved, as macOS's temporary directory is under a symlink.
+    let file = dir.canonicalize().unwrap().join("a.bin");
     assert_eq!(
         lines[start + 1],
-        format!("  -> removing {}", dir.join("a.bin").display()),
+        format!("  -> removing {}", file.display()),
         "{run}"
     );
     assert!(
@@ -968,7 +970,8 @@ fn checkout_to_a_path_that_cannot_be_written_says_why() {
         ])
         .run();
     assert_ne!(run.code(), Some(0), "{run}");
-    let blocker = repo.path().join("blocker");
+    // Resolved, as macOS's temporary directory is under a symlink.
+    let blocker = repo.path().join("blocker").canonicalize().unwrap();
     run.has("can't check out")
         .has(&format!("  -> creating directory {}", blocker.display()));
 }

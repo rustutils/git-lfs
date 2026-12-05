@@ -942,19 +942,19 @@ fn env_with_lfs_url_as_a_local_path() {
     let repo = t.init("repo");
     t.repo("").git(["init", "--bare", "other.git"]).ok();
     t.init("work");
-    let url = |name: &str| {
-        format!(
-            "Endpoint=file://{} (auth=none)",
-            t.dir().join(name).display()
-        )
+    let url = |dir: &Path, name: &str| {
+        format!("Endpoint=file://{} (auth=none)", dir.join(name).display())
     };
+    // A relative URL is resolved from the repository's root as Git gives
+    // it, with symlinks resolved, as macOS's temporary directory has one.
+    let resolved = t.dir().canonicalize().unwrap();
     for (value, expected) in [
         (
             t.dir().join("other.git").display().to_string(),
-            url("other.git"),
+            url(t.dir(), "other.git"),
         ),
-        ("../other.git".to_owned(), url("other.git")),
-        ("../work".to_owned(), url("work/.git")),
+        ("../other.git".to_owned(), url(&resolved, "other.git")),
+        ("../work".to_owned(), url(&resolved, "work/.git")),
         (
             "../nope.git".to_owned(),
             "Endpoint=../nope.git (auth=none)".to_owned(),
