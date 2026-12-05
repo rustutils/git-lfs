@@ -214,6 +214,8 @@ fn emit_default(
     for e in unstaged {
         println!("\t{}", format_entry_line(cwd, repo_root, &mut batch, e)?);
     }
+    // Upstream ends with a blank line.
+    println!();
     Ok(())
 }
 

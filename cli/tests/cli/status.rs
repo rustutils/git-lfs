@@ -491,3 +491,39 @@ fn status_detached_head() {
         "{run}"
     );
 }
+
+/// A staged rename shows the old and new path, for an LFS file and a Git
+/// file, in each output format. The plain output ends with a blank line.
+#[test]
+fn status_staged_rename() {
+    let t = Test::new();
+    let repo = tracked(&t, "status-rename");
+    repo.write("a.dat", "hello\n");
+    repo.write("p.txt", "plain\n");
+    repo.commit_all("add files");
+    std::fs::create_dir(repo.path().join("sub")).unwrap();
+    repo.git(["mv", "a.dat", "sub/b.dat"]).ok();
+    repo.git(["mv", "p.txt", "q.txt"]).ok();
+
+    let lfs = &crate::harness::oid("hello\n")[..7];
+    let git = &crate::harness::oid("plain\n")[..7];
+    assert_eq!(
+        repo.lfs(["status"]).ok().stdout(),
+        format!(
+            "On branch main\n\nObjects to be committed:\n\n\
+             \tp.txt -> q.txt (Git: {git} -> Git: {git})\n\
+             \ta.dat -> sub/b.dat (LFS: {lfs} -> LFS: {lfs})\n\
+             \nObjects not staged for commit:\n\n\n"
+        )
+    );
+    assert_eq!(
+        repo.lfs(["status", "--porcelain"]).ok().stdout(),
+        "R  p.txt -> q.txt\nR  a.dat -> sub/b.dat\n"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&repo.lfs(["status", "--json"]).ok().stdout()).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "files": { "sub/b.dat": { "status": "R", "from": "a.dat" } } })
+    );
+}
