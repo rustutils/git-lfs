@@ -73,7 +73,8 @@ pub fn run_complete(mut root: Command, args: &[String], descriptions: bool) -> u
     root.build();
     let out = complete(&root, args);
     if let Some(e) = &out.error {
-        eprintln!("[Error] {e}");
+        // Cobra's prefixes, from `CompErrorln`.
+        eprintln!("[Debug] [Error] {e}");
     }
     let mut stdout = String::new();
     for (name, desc) in &out.candidates {
@@ -155,7 +156,7 @@ pub fn complete(root: &Command, args: &[String]) -> Completions {
         let Some(arg) = find_flag(cmd, &name) else {
             let mut out = Completions::new(DEFAULT);
             out.error = Some(format!(
-                "subcommand '{}' does not support flag '{name}'",
+                "Subcommand '{}' does not support flag '{name}'",
                 cmd.get_name()
             ));
             return out;
@@ -167,10 +168,13 @@ pub fn complete(root: &Command, args: &[String]) -> Completions {
         // next word as usual.
     }
 
-    let help_or_version = parsed.given.iter().any(|a| {
-        matches!(a.get_action(), ArgAction::Help | ArgAction::HelpLong) || a.get_id() == "version"
-    });
-    if help_or_version {
+    // Cobra also stops at its own version flag, but upstream's is one it
+    // defines itself, which doesn't count.
+    let help = parsed
+        .given
+        .iter()
+        .any(|a| matches!(a.get_action(), ArgAction::Help | ArgAction::HelpLong));
+    if help {
         return Completions::new(NO_FILE_COMP);
     }
 
@@ -361,7 +365,12 @@ fn complete_noun(root: &Command, parsed: &Parsed<'_>, typed: &str) -> Completion
         return out;
     }
 
-    let local_flag_given = parsed.given.iter().any(|a| !a.is_global_set());
+    // Upstream's version flag is the root's own, so it counts as local,
+    // though ours is global.
+    let local_flag_given = parsed
+        .given
+        .iter()
+        .any(|a| !a.is_global_set() || a.get_id() == "version");
     if parsed.positionals.is_empty() && !local_flag_given && parsed.cmd.has_subcommands() {
         out.directive = NO_FILE_COMP;
         // Like cobra, only the root has a help subcommand to offer.
@@ -482,6 +491,57 @@ mod tests {
         assert!(out.candidates.is_empty());
         assert_eq!(out.directive, DEFAULT);
         assert!(out.error.is_some());
+    }
+
+    #[test]
+    fn completes_a_flag_value_from_its_possible_values() {
+        assert_eq!(
+            names(&["prune", "--when-unverified", "c"]),
+            (vec!["continue".to_owned()], NO_FILE_COMP)
+        );
+        assert_eq!(
+            names(&["prune", "--when-unverified="]).0,
+            ["halt", "continue"]
+        );
+    }
+
+    #[test]
+    fn completes_files_for_a_short_flag_value() {
+        assert_eq!(names(&["fetch", "-I", ""]), (vec![], DEFAULT));
+        assert_eq!(names(&["fetch", "-I=a"]), (vec![], DEFAULT));
+    }
+
+    #[test]
+    fn completes_nothing_after_help() {
+        assert_eq!(names(&["push", "--help", ""]), (vec![], NO_FILE_COMP));
+        assert_eq!(names(&["push", "-h", ""]), (vec![], NO_FILE_COMP));
+    }
+
+    #[test]
+    fn version_counts_as_a_root_flag() {
+        assert_eq!(names(&["--version", ""]), (vec![], DEFAULT));
+    }
+
+    #[test]
+    fn nothing_after_dashdash_is_a_flag() {
+        assert_eq!(names(&["push", "--", "--d"]), (vec![], DEFAULT));
+        assert_eq!(names(&["push", "--", "--dry-run", ""]), (vec![], DEFAULT));
+    }
+
+    #[test]
+    fn an_unknown_flag_value_is_an_error() {
+        let args: Vec<String> = vec!["track".into(), "--nope=".into()];
+        let out = complete(&root(), &args);
+        assert!(out.candidates.is_empty());
+        assert_eq!(
+            out.error.as_deref(),
+            Some("Subcommand 'track' does not support flag 'nope'")
+        );
+    }
+
+    #[test]
+    fn a_positional_argument_stops_subcommand_names() {
+        assert_eq!(names(&["track", "lo"]), (vec![], DEFAULT));
     }
 
     #[test]
