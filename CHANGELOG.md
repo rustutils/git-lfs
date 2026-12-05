@@ -22,10 +22,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
-- After switching from upstream Git LFS, files you hold locks on stay
-  writable. The hooks get your locks from the server in place of upstream's
-  record, `.git/lfs/lockcache.db`, and delete that file. Before, they made
-  those files read-only until `git lfs locks --verify` ran.
+- After switching from upstream Git LFS, files you hold locks on stay writable.
+  The hooks get your locks from the server in place of upstream's record,
+  `.git/lfs/lockcache.db`, and delete that file. Before, they made those files
+  read-only until `git lfs locks --verify` ran.
 - When credentials can't be asked for, such as for a URL with a carriage return
   in its path, the error says why, with the hint to set
   `credential.protectProtocol=false`. Before, it only said the credentials
@@ -54,69 +54,67 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   upstream does. It printed nothing. `import` and `export` refuse a detached
   HEAD, unless a branch is named or `--everything` is given, and now say so.
   They failed with "no resolvable refs to migrate".
-- `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
-  upstream does. It exited 2.
-- When `git clone` fails, `git lfs clone` says "`git clone` failed: exit
-  status N", as upstream does.
+- `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as upstream
+  does. It exited 2.
+- When `git clone` fails, `git lfs clone` says "`git clone` failed: exit status
+  N", as upstream does.
 - `git lfs status` ends with a blank line, as upstream's does.
 - `git lfs locks --verify --limit <n>` prints at most n locks, as upstream
   does. It printed all of them.
 - `git lfs lock .` and `git lfs unlock` with a directory use upstream's
-  messages, "cannot lock directory" and "Unable to determine path", also as
-  the `--json` reason.
-- A push that leaves out missing or corrupt objects lists them under
-  upstream's "Git LFS upload failed:" heading, with its hints when the push
-  is rejected. The heading lacked "Git", and there were no hints.
-- `git lfs merge-driver` with an empty `--ancestor`, `--current`, `--other`
-  or `--output` says the four are needed, as upstream does. It failed with
-  "No such file or directory".
-- `git lfs migrate import` without `--include` tracks a converted dotfile,
-  such as `.env`, by its extension, and a file without a dot by its own
-  path, as upstream does. It converted them without tracking them.
-- `git lfs migrate import --above` escapes glob characters and `#` in the
-  paths it tracks with a backslash, as upstream does.
-- `git lfs migrate export` fails when an object can't be found or
-  downloaded, as upstream does. It left the pointer in the rewritten
-  history.
-- `git lfs migrate import --no-rewrite` refuses a path outside the
-  repository before converting anything. It converted the file there, then
-  failed. Its errors use upstream's wording.
+  messages, "cannot lock directory" and "Unable to determine path", also as the
+  `--json` reason.
+- A push that leaves out missing or corrupt objects lists them under upstream's
+  "Git LFS upload failed:" heading, with its hints when the push is rejected.
+  The heading lacked "Git", and there were no hints.
+- `git lfs merge-driver` with an empty `--ancestor`, `--current`, `--other` or
+  `--output` says the four are needed, as upstream does. It failed with "No
+  such file or directory".
+- `git lfs migrate import` without `--include` tracks a converted dotfile, such
+  as `.env`, by its extension, and a file without a dot by its own path, as
+  upstream does. It converted them without tracking them.
+- `git lfs migrate import --above` escapes glob characters and `#` in the paths
+  it tracks with a backslash, as upstream does.
+- `git lfs migrate export` fails when an object can't be found or downloaded,
+  as upstream does. It left the pointer in the rewritten history.
+- `git lfs migrate import --no-rewrite` refuses a path outside the repository
+  before converting anything. It converted the file there, then failed. Its
+  errors use upstream's wording.
 - `core.sharedRepository` set to `yes`, `on` or `t` makes objects
-  group-writable, as `true` does, and an octal mode with bits above `0777`
-  is used for its permission bits, as upstream reads them. Both used the
-  umask.
-- A `.gitattributes` pattern with a backslash that escapes nothing, such as
-  a trailing one, no longer makes Git LFS ignore the whole file. Upstream
-  reads such a backslash as a slash.
-- A pointer extension that exits non-zero is reported as "exited with code
-  N". The message showed `Some(N)`.
+  group-writable, as `true` does, and an octal mode with bits above `0777` is
+  used for its permission bits, as upstream reads them. Both used the umask.
+- A `.gitattributes` pattern with a backslash that escapes nothing, such as a
+  trailing one, no longer makes Git LFS ignore the whole file. Upstream reads
+  such a backslash as a slash.
+- A pointer extension that exits non-zero is reported as "exited with code N".
+  The message showed `Some(N)`.
 - The hint to turn on lock verification no longer ends with a space.
 - An `lfs.extension.<name>` setting whose name has a dot is ignored, as
-  upstream does. Its name went into pointers, which then couldn't be read.
-  A setting other than `clean`, `smudge` and `priority` names the extension
-  for `git lfs ext list`, as upstream.
+  upstream does. Its name went into pointers, which then couldn't be read.  A
+  setting other than `clean`, `smudge` and `priority` names the extension for
+  `git lfs ext list`, as upstream.
 - `git lfs env` shows an endpoint it can't resolve, such as one for
   `ssh:///repo`, as `<unknown>`, as upstream does. It left the line out.
-- An `http.extraHeader` whose name or value can't be sent, such as `Bad
-  Name: v`, fails batch and lock requests, as upstream does. It was left
-  out of them, though uploads and downloads failed.
-- `LFS_DEBUG_HTTP` shows Basic credentials in the `GIT_CURL_VERBOSE` dump
-  of batch and lock requests too, and only when it's `true`, `1`, `on`,
-  `yes` or `t`, as upstream reads it. `LFS_DEBUG_HTTP=no` showed them.
+- An `http.extraHeader` whose name or value can't be sent, such as `Bad Name:
+  v`, fails batch and lock requests, as upstream does. It was left out of them,
+  though uploads and downloads failed.
+- `LFS_DEBUG_HTTP` shows Basic credentials in the `GIT_CURL_VERBOSE` dump of
+  batch and lock requests too, and only when it's `true`, `1`, `on`, `yes` or
+  `t`, as upstream reads it. `LFS_DEBUG_HTTP=no` showed them.
 - `git lfs lock` on a file someone has locked says `server unable to create
   lock: <message>`, as upstream does.
-- `git lfs locks --id` over pure SSH lists only that lock. Scutiger's
-  server ignores the ID and returns every lock.
+- `git lfs locks --id` over pure SSH lists only that lock. Scutiger's server
+  ignores the ID and returns every lock.
 - Errors from a pure SSH server use upstream's wording, such as `batch
-  response: status 500 from server (...)` and `got status 404 when fetching
-  OID ...`.
-- Batch, lock, download and verify requests follow up to ten redirects.
-  They failed after two, where upstream follows any number.
-- `git lfs track` with no patterns lists what upstream lists: a line that
-  sets another filter, such as `filter=git-crypt`, as excluded, and a
-  lockable line under the tracked patterns. A line or macro whose last
-  filter isn't `lfs` is excluded, where it was listed as tracked. It prints
-  nothing when there are no patterns, and both headings otherwise.
+  response: status 500 from server (...)` and `got status 404 when fetching OID
+  ...`.
+- Batch, lock, download and verify requests follow up to ten redirects.  They
+  failed after two, where upstream follows any number.
+- `git lfs track` with no patterns lists what upstream lists: a line that sets
+  another filter, such as `filter=git-crypt`, as excluded, and a lockable line
+  under the tracked patterns. A line or macro whose last filter isn't `lfs` is
+  excluded, where it was listed as tracked. It prints nothing when there are no
+  patterns, and both headings otherwise.
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.
