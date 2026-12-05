@@ -1079,6 +1079,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 _ => fsck::Mode::Both,
             };
             let opts = fsck::Options { mode, dry_run };
+            let refspec = refspec.map(|r| ref_args::rev(&cwd, &r));
             let code = fsck::run(repo, refspec.as_deref(), &opts)?;
             return Ok(code as u8);
         }
@@ -1196,6 +1197,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
+            let refs: Vec<String> = refs.iter().map(|r| ref_args::rev(&cwd, r)).collect();
             // Upstream's checks and messages, in its order.
             let usage_error = if all && !refs.is_empty() {
                 Some("Cannot use --all with explicit reference")

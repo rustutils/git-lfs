@@ -914,7 +914,7 @@ pub struct MigrateImportArgs {
     /// Branches to rewrite (default: the currently checked-out
     /// branch). With `--no-rewrite`, instead a list of working-tree
     /// files to convert. References prefixed with `^` are excluded.
-    pub args: Vec<String>,
+    pub args: Vec<OsString>,
 
     /// Convert paths matching this pattern, as in `.gitattributes`
     /// (repeatable, comma-delimited). Required unless `--above` is set or
@@ -930,11 +930,11 @@ pub struct MigrateImportArgs {
     /// Restrict the rewrite to commits reachable from these refs.
     /// Repeatable.
     #[arg(long = "include-ref")]
-    pub include_ref: Vec<String>,
+    pub include_ref: Vec<OsString>,
 
     /// Exclude commits reachable from these refs. Repeatable.
     #[arg(long = "exclude-ref")]
-    pub exclude_ref: Vec<String>,
+    pub exclude_ref: Vec<OsString>,
 
     /// Consider all commits reachable from any local or remote ref.
     ///
@@ -1026,7 +1026,7 @@ pub struct MigrateExportArgs {
     // check in migrate/mod.rs::resolve_refs.
     /// Branches to rewrite (default: the currently checked-out
     /// branch). References prefixed with `^` are excluded.
-    pub branches: Vec<String>,
+    pub branches: Vec<OsString>,
 
     /// Convert pointers at paths matching this pattern, as in
     /// `.gitattributes` (repeatable, comma-delimited). Required — at least one must be given.
@@ -1041,11 +1041,11 @@ pub struct MigrateExportArgs {
     /// Restrict the rewrite to commits reachable from these refs.
     /// Repeatable.
     #[arg(long = "include-ref")]
-    pub include_ref: Vec<String>,
+    pub include_ref: Vec<OsString>,
 
     /// Exclude commits reachable from these refs. Repeatable.
     #[arg(long = "exclude-ref")]
-    pub exclude_ref: Vec<String>,
+    pub exclude_ref: Vec<OsString>,
 
     /// Consider all commits reachable from any local or remote ref.
     ///
@@ -1111,7 +1111,7 @@ pub struct MigrateInfoArgs {
     // declarative clap rules.
     /// Branches to scan (default: the currently checked-out branch).
     /// References prefixed with `^` are excluded.
-    pub branches: Vec<String>,
+    pub branches: Vec<OsString>,
 
     /// Only include paths matching this pattern, as in `.gitattributes`
     /// (repeatable, comma-delimited).
@@ -1126,11 +1126,11 @@ pub struct MigrateInfoArgs {
     /// Restrict the scan to commits reachable from these refs.
     /// Repeatable.
     #[arg(long = "include-ref")]
-    pub include_ref: Vec<String>,
+    pub include_ref: Vec<OsString>,
 
     /// Exclude commits reachable from these refs. Repeatable.
     #[arg(long = "exclude-ref")]
-    pub exclude_ref: Vec<String>,
+    pub exclude_ref: Vec<OsString>,
 
     /// Consider all commits reachable from any local or remote ref.
     #[arg(long)]
@@ -1359,7 +1359,7 @@ pub struct PruneArgs {
 #[derive(Args)]
 pub struct FsckArgs {
     /// Ref or range to scan. Defaults to HEAD and the index.
-    pub refspec: Option<String>,
+    pub refspec: Option<OsString>,
 
     /// Check that each object matches its expected hash and exists on
     /// disk.
@@ -1579,7 +1579,7 @@ pub struct LsFilesArgs {
     /// Ref to list, and optionally a second ref to list the changes up
     /// to. Defaults to HEAD.
     #[arg(num_args = 0..=2, value_name = "REF")]
-    pub refs: Vec<String>,
+    pub refs: Vec<OsString>,
 
     /// Show the entire 64-character OID, instead of just the first
     /// 10.

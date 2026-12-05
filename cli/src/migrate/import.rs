@@ -13,7 +13,7 @@
 //! Every mode refuses to run with uncommitted changes unless `--yes` is
 //! given.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -33,7 +33,7 @@ pub struct ImportOptions {
     pub above: u64,
     pub no_rewrite: bool,
     pub message: Option<String>,
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
     pub fixup: bool,
     pub object_map: Option<std::path::PathBuf>,
     pub verbose: bool,
@@ -240,7 +240,7 @@ fn import_no_rewrite(
             repo.cwd().join(raw)
         };
         if !abs.is_file() {
-            return Err(MigrateError::NotAFile(raw.to_string()));
+            return Err(MigrateError::NotAFile(raw.to_string_lossy().into_owned()));
         }
         // Resolve `..` and symlinks first, so a path like `../x` that
         // leaves the repository isn't taken for one inside it.
@@ -248,13 +248,13 @@ fn import_no_rewrite(
 
         let rel = abs
             .strip_prefix(&repo_root)
-            .map_err(|_| MigrateError::OutsideRepo(raw.to_string()))?;
+            .map_err(|_| MigrateError::OutsideRepo(raw.to_string_lossy().into_owned()))?;
         let rel_str = rel
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
 
         if !attrs.is_lfs_tracked(&rel_str) {
-            return Err(MigrateError::NotTracked(raw.to_string()));
+            return Err(MigrateError::NotTracked(raw.to_string_lossy().into_owned()));
         }
         files.push(abs);
     }
@@ -284,11 +284,16 @@ fn import_no_rewrite(
         return Ok(stats);
     }
 
-    // `-m ""` gives an empty message, not the default.
-    let message = opts
-        .message
-        .clone()
-        .unwrap_or_else(|| format!("{}: convert to Git LFS", opts.paths.join(",")));
+    // `-m ""` gives an empty message, not the default. The default has
+    // the paths' bytes, as upstream's does.
+    let message = match &opts.message {
+        Some(message) => OsString::from(message),
+        None => {
+            let mut message = opts.paths.join(OsStr::new(","));
+            message.push(": convert to Git LFS");
+            message
+        }
+    };
 
     let mut add = Command::new("git");
     add.arg("-C").arg(repo.cwd()).arg("add");
@@ -326,7 +331,8 @@ fn import_no_rewrite(
     commit
         .arg("-C")
         .arg(repo.cwd())
-        .args(["commit", "-q", "--allow-empty-message", "-m", &message])
+        .args(["commit", "-q", "--allow-empty-message", "-m"])
+        .arg(&message)
         .args(["--only", "--"])
         .args(&opts.paths);
     let commit_out = commit

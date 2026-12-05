@@ -778,3 +778,18 @@ fn ls_files_into_a_closed_pipe_dies_of_sigpipe() {
     let run = repo.command("sh").args(["-c", &script]).run();
     assert_eq!(run.stderr(), "status 141\n", "{run}");
 }
+
+/// A ref given whose name isn't UTF-8 is listed, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn ls_files_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = tracked(&t, "repo-ref-not-utf8");
+    repo.branch_not_utf8("b.dat", "b\n");
+    repo.lfs([OsStr::new("ls-files"), OsStr::from_bytes(b"\xffb")])
+        .ok()
+        .has("b.dat");
+}

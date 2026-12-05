@@ -1944,3 +1944,28 @@ fn migrate_import_progress_in_a_bare_repository() {
         ],
     );
 }
+
+/// A branch given whose name isn't UTF-8 is rewritten under its own name,
+/// as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("import-arg-not-utf8");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    let before = repo.branch_not_utf8("b.txt", "b\n");
+    repo.lfs([
+        OsStr::new("migrate"),
+        OsStr::new("import"),
+        OsStr::new("--include=*.txt"),
+        OsStr::from_bytes(b"\xffb"),
+    ])
+    .ok();
+    let after = repo.not_utf8_branch();
+    assert_ne!(after, before);
+    repo.assert_pointer(&after, "b.txt", &oid("b\n"), 2);
+}

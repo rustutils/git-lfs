@@ -212,12 +212,12 @@ impl MigrateError {
 /// with `--everything`.
 #[derive(Debug, Clone, Default)]
 pub struct RefSelection {
-    pub branches: Vec<String>,
+    pub branches: Vec<OsString>,
     pub everything: bool,
     /// `--include-ref`.
-    pub include_ref: Vec<String>,
+    pub include_ref: Vec<OsString>,
     /// `--exclude-ref`.
-    pub exclude_ref: Vec<String>,
+    pub exclude_ref: Vec<OsString>,
     /// `--skip-fetch`: don't fetch the remotes before leaving out what
     /// they have.
     pub skip_fetch: bool,
@@ -235,14 +235,14 @@ impl RefSelection {
         repo: &git_lfs_git::Repo,
     ) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
         let (mut include_refs, mut exclude_refs) = resolve_refs(repo, self)?;
-        for r in self.include_ref.iter().map(OsString::from) {
-            if !include_refs.contains(&r) {
-                include_refs.push(r);
+        for r in &self.include_ref {
+            if !include_refs.contains(r) {
+                include_refs.push(r.clone());
             }
         }
-        for r in self.exclude_ref.iter().map(OsString::from) {
-            if !exclude_refs.contains(&r) {
-                exclude_refs.push(r);
+        for r in &self.exclude_ref {
+            if !exclude_refs.contains(r) {
+                exclude_refs.push(r.clone());
             }
         }
         validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
@@ -301,10 +301,12 @@ fn resolve_refs(
     let mut include = Vec::new();
     let mut exclude = Vec::new();
     for arg in &sel.branches {
-        if let Some(rest) = arg.strip_prefix('^') {
-            exclude.push(full_ref_name(repo.cwd(), rest).into());
-        } else {
-            include.push(full_ref_name(repo.cwd(), arg).into());
+        match arg.as_encoded_bytes().strip_prefix(b"^") {
+            Some(rest) => {
+                let rest = crate::ref_args::from_bytes(rest);
+                exclude.push(full_ref_name(repo.cwd(), &rest));
+            }
+            None => include.push(full_ref_name(repo.cwd(), arg)),
         }
     }
     Ok((include, exclude))
@@ -317,29 +319,36 @@ fn resolve_refs(
 /// and the rewritten ref is written under the name given. Git picks the
 /// ref, so a tag wins over a branch of the same name. Anything that isn't
 /// a ref, such as a commit ID, is returned as it is.
-fn full_ref_name(cwd: &Path, name: &str) -> String {
+fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["rev-parse", "--symbolic-full-name", name, "--"])
+        .args(["rev-parse", "--symbolic-full-name"])
+        .arg(name)
+        .arg("--")
         .output();
     if let Ok(o) = out
         && o.status.success()
-        && let Some(full) = String::from_utf8_lossy(&o.stdout).lines().next()
-        && full.starts_with("refs/")
+        && let Some(full) = o.stdout.split(|&b| b == b'\n').next()
+        && full.starts_with(b"refs/")
     {
-        return full.to_owned();
+        return crate::ref_args::from_bytes(full);
     }
     // Git prints no name when several refs match. Take the first in the
     // order Git itself looks them up.
     ["refs/", "refs/tags/", "refs/heads/", "refs/remotes/"]
         .iter()
-        .map(|prefix| format!("{prefix}{name}"))
+        .map(|prefix| {
+            let mut candidate = OsString::from(prefix);
+            candidate.push(name);
+            candidate
+        })
         .find(|candidate| {
             Command::new("git")
                 .arg("-C")
                 .arg(cwd)
-                .args(["show-ref", "--verify", "--quiet", candidate])
+                .args(["show-ref", "--verify", "--quiet"])
+                .arg(candidate)
                 .status()
                 .is_ok_and(|s| s.success())
         })

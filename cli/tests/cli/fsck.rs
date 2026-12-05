@@ -522,3 +522,23 @@ fn fsck_symmetric_range() {
         .ok()
         .has("Git LFS fsck OK");
 }
+
+/// A ref given whose name isn't UTF-8 is checked, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn fsck_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = two_files(&t, "fsck-not-utf8");
+    let branch = repo.branch_not_utf8("b.dat", "b\n");
+    repo.lfs([OsStr::new("fsck"), OsStr::from_bytes(b"\xffb")])
+        .ok()
+        .has("Git LFS fsck OK");
+    corrupt(&repo, &oid("b\n"));
+    repo.lfs([OsStr::new("fsck"), OsStr::from_bytes(b"\xffb")])
+        .fails()
+        .has("b.dat");
+    assert_eq!(repo.not_utf8_branch(), branch);
+}

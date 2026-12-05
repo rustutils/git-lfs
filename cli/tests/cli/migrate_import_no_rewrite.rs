@@ -261,3 +261,43 @@ fn migrate_import_no_rewrite_with_a_missing_or_outside_path_fails() {
         "a.txt converted"
     );
 }
+
+/// A file whose name isn't UTF-8 is converted and committed, as in
+/// upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_no_rewrite_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("no-rewrite-not-utf8");
+    let name = OsStr::from_bytes(b"\xffb.txt");
+    std::fs::write(repo.path().join(name), "b\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "initial commit"]).ok();
+    repo.write(
+        ".gitattributes",
+        "*.txt filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "track *.txt"]).ok();
+    let prev = repo.rev_parse("HEAD");
+
+    repo.lfs_command()
+        .args([OsStr::new("migrate"), OsStr::new("import")])
+        .args(["--no-rewrite", "--yes"])
+        .args([name])
+        .run()
+        .ok();
+
+    assert_new_commit(&repo, &prev);
+    let pointer = repo
+        .git([
+            OsStr::new("cat-file"),
+            OsStr::new("-p"),
+            OsStr::from_bytes(b"HEAD:\xffb.txt"),
+        ])
+        .ok();
+    assert!(pointer.stdout().contains(&oid("b\n")), "{pointer}");
+}

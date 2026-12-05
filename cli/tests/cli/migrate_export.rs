@@ -688,3 +688,26 @@ fn migrate_export_prints_upstream_progress() {
         ],
     );
 }
+
+/// A branch given whose name isn't UTF-8 is rewritten under its own name,
+/// as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_export_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let before = repo.branch_not_utf8("b.txt", "b\n");
+    repo.lfs([
+        OsStr::new("migrate"),
+        OsStr::new("export"),
+        OsStr::new("--include=*.txt"),
+        OsStr::from_bytes(b"\xffb"),
+    ])
+    .ok();
+    let after = repo.not_utf8_branch();
+    assert_ne!(after, before);
+    assert_eq!(repo.blob(&after, "b.txt").as_deref(), Some("b\n"));
+}

@@ -96,6 +96,11 @@ come from reading the code.
   `GIT_LFS_FORCE_PROGRESS`, and then lists each ref it moved. `git lfs
   migrate export` prunes as upstream's does, but doesn't print the verbose
   output of `git lfs prune` that upstream's prints on stdout.
+- The commit `git lfs migrate import --no-rewrite` makes for a file whose
+  name isn't UTF-8 has the name's bytes read as Latin-1 in its default
+  message, such as `ÿb.txt` for `\xffb.txt`. `git commit` converts a
+  message that isn't UTF-8 that way. Upstream writes the commit itself,
+  with the bytes.
 
 ## Deliberate differences from upstream
 

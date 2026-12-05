@@ -18,6 +18,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   lines on stderr, such as `Rewriting commits: 100% (2/2), done.`, and
   nothing on stdout but `info`'s table. They printed the old ref values and
   a summary of what they converted instead.
+- `git lfs ls-files`, `git lfs fsck` and `git lfs migrate` accept refs whose
+  names aren't UTF-8, as arguments and with `--include-ref` and
+  `--exclude-ref`, as upstream does. `git lfs migrate import --no-rewrite`
+  accepts such file names. They refused them as invalid UTF-8.
 
 ## [0.16.0] - 2026-12-05
 

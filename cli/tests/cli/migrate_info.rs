@@ -789,3 +789,32 @@ fn migrate_info_prints_upstream_progress() {
         );
     }
 }
+
+/// A branch given whose name isn't UTF-8, as an argument or with
+/// `--include-ref`, is examined, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_info_a_branch_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("info-arg-not-utf8");
+    repo.write("a.txt", "a\n");
+    repo.commit_all("a");
+    repo.branch_not_utf8("b.bin", "b\n");
+    repo.lfs([
+        OsStr::new("migrate"),
+        OsStr::new("info"),
+        OsStr::from_bytes(b"\xffb"),
+    ])
+    .ok()
+    .has("*.bin");
+    repo.lfs([
+        OsStr::new("migrate"),
+        OsStr::new("info"),
+        OsStr::from_bytes(b"--include-ref=refs/heads/\xffb"),
+    ])
+    .ok()
+    .has("*.bin");
+}
