@@ -1418,7 +1418,7 @@ pub struct LockArgs {
     /// Paths to lock. Repo-relative or absolute; must resolve inside
     /// the working tree. Upstream's CLI accepts a single path; ours
     /// accepts multiple (additive extension).
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
 
     /// Specify the Git LFS server to use. Ignored if the `lfs.url`
     /// config key is set.
@@ -1529,7 +1529,7 @@ pub struct UnlockArgs {
     /// Paths to unlock. Upstream's CLI accepts a single path; ours
     /// accepts multiple (additive extension). Mutually exclusive
     /// with `--id`.
-    pub paths: Vec<String>,
+    pub paths: Vec<OsString>,
 
     /// Specify the Git LFS server to use. Ignored if the `lfs.url`
     /// config key is set.

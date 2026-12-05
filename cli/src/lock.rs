@@ -7,6 +7,7 @@
 //! keep up to date. `git lfs locks --cached` reads the results of the last
 //! search without filters or a limit, which `locks` saves there.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -87,7 +88,7 @@ pub struct UnlockOptions {
 
 pub fn lock(
     repo: &git_lfs_git::Repo,
-    paths: &[String],
+    paths: &[OsString],
     opts: &LockOptions,
 ) -> Result<bool, LockCommandError> {
     // Without paths there's nothing to do, even outside a repository, as
@@ -106,7 +107,7 @@ pub fn lock(
     let mut success = true;
     let mut locks: Vec<Lock> = Vec::new();
     for raw in paths {
-        let path = match resolve_lock_path(repo.cwd(), &root, raw) {
+        let (path, local) = match resolve_lock_path_os(repo.cwd(), &root, raw) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("{e}");
@@ -117,11 +118,11 @@ pub fn lock(
         match client.create_lock(&path, refspec.as_deref()) {
             Ok(lock) => {
                 if !opts.json {
-                    println!("Locked {path} ({})", lock.id);
+                    print_with_path("Locked", &local, &format!(" ({})", lock.id));
                 }
                 // A lockable file may have been made read-only by a hook.
                 // A failed chmod doesn't fail the lock.
-                let _ = lockable::force_writable(&root, &path);
+                let _ = lockable::force_writable(&root, &local);
                 lock_cache::add(repo, &lock);
                 locks.push(lock);
             }
@@ -382,7 +383,7 @@ struct UnlockJsonEntry {
 
 pub fn unlock(
     repo: &git_lfs_git::Repo,
-    paths: &[String],
+    paths: &[OsString],
     opts: &UnlockOptions,
 ) -> Result<bool, LockCommandError> {
     let has_path = !paths.is_empty();
@@ -437,12 +438,14 @@ pub fn unlock(
     } else {
         let attrs = git_lfs_git::AttrSet::from_workdir(&root).ok();
         for raw in paths {
-            let path = match resolve_lock_path(repo.cwd(), &root, raw) {
+            let (path, local) = match resolve_lock_path_os(repo.cwd(), &root, raw) {
                 Ok(p) => p,
                 Err(e) if opts.force => {
                     // With `--force`, upstream sends the path as given.
                     eprintln!("git-lfs: warning: {e} (continuing because --force)");
-                    raw.replace('\\', "/").trim_start_matches("./").to_owned()
+                    let name = raw.to_string_lossy().replace('\\', "/");
+                    let name = name.trim_start_matches("./").to_owned();
+                    (name, PathBuf::from(raw))
                 }
                 Err(e) => {
                     // Upstream's wording.
@@ -452,7 +455,7 @@ pub fn unlock(
                     if opts.json {
                         report.push(UnlockJsonEntry {
                             id: None,
-                            path: Some(raw.clone()),
+                            path: Some(raw.to_string_lossy().into_owned()),
                             unlocked: false,
                             reason: Some(reason),
                         });
@@ -461,7 +464,7 @@ pub fn unlock(
                 }
             };
 
-            if has_uncommitted_changes(&root, &path) {
+            if has_uncommitted_changes(&root, &local) {
                 if opts.force {
                     eprintln!("warning: unlocking with uncommitted changes");
                 } else {
@@ -523,10 +526,10 @@ pub fn unlock(
             match client.delete_lock(&id, refspec.as_deref(), opts.force) {
                 Ok(_) => {
                     if !opts.json {
-                        println!("Unlocked {path}");
+                        print_with_path("Unlocked", &local, "");
                     }
                     if lockable_readonly && let Some(attrs) = attrs.as_ref() {
-                        let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &path);
+                        let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &local);
                     }
                     lock_cache::remove_by_id(repo, &id);
                     lock_cache::remove_by_path(repo, &path);
@@ -633,11 +636,12 @@ pub enum LockPathError {
 /// That includes staged and unstaged changes and an untracked file, as in
 /// upstream's `IsFileModified`. If `git status` fails, the file counts as
 /// unchanged.
-fn has_uncommitted_changes(root: &Path, path: &str) -> bool {
+fn has_uncommitted_changes(root: &Path, path: &Path) -> bool {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["status", "--porcelain", "--", path])
+        .args(["status", "--porcelain", "--"])
+        .arg(path)
         .output();
     match out {
         Ok(o) if o.status.success() => !o.stdout.is_empty(),
@@ -655,6 +659,19 @@ fn has_uncommitted_changes(root: &Path, path: &str) -> bool {
 /// goes through a symlink like macOS's `/var`. Directories, the root, and
 /// paths outside the repository are rejected.
 fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String, LockPathError> {
+    resolve_lock_path_os(cwd, repo_root, OsStr::new(file)).map(|(name, _)| name)
+}
+
+/// [`resolve_lock_path`] for a path that may not be UTF-8: the name for
+/// the locking API, and the path relative to the root with its bytes.
+///
+/// The name is matched as text, with the bytes that aren't UTF-8
+/// replaced, as upstream's JSON has them.
+fn resolve_lock_path_os(
+    cwd: &Path,
+    repo_root: &Path,
+    file: &OsStr,
+) -> Result<(String, PathBuf), LockPathError> {
     let file_path = Path::new(file);
     let abs = if file_path.is_absolute() {
         canonicalize_lenient(file_path)
@@ -663,17 +680,29 @@ fn resolve_lock_path(cwd: &Path, repo_root: &Path, file: &str) -> Result<String,
     };
     let cleaned = lexical_clean(&abs);
     let root_cleaned = lexical_clean(repo_root);
+    let shown = || file.to_string_lossy().into_owned();
 
     let rel = cleaned
         .strip_prefix(&root_cleaned)
-        .map_err(|_| LockPathError::Outside(file.to_owned()))?;
+        .map_err(|_| LockPathError::Outside(shown()))?;
     let s = rel.to_string_lossy().replace('\\', "/");
     // `t-lock.sh` greps for this message. The root is a directory too.
     if s.is_empty() || cleaned.is_dir() {
-        return Err(LockPathError::Directory(file.to_owned()));
+        return Err(LockPathError::Directory(shown()));
     }
 
-    Ok(s)
+    Ok((s, rel.to_path_buf()))
+}
+
+/// Print `verb`, a space, `path` with its bytes, and `after`, as upstream
+/// prints the paths it locks and unlocks.
+fn print_with_path(verb: &str, path: &Path, after: &str) {
+    let mut line = format!("{verb} ").into_bytes();
+    let bytes = path.as_os_str().as_encoded_bytes();
+    line.extend(bytes.iter().map(|&b| if b == b'\\' { b'/' } else { b }));
+    line.extend_from_slice(after.as_bytes());
+    line.push(b'\n');
+    crate::stdio::write_stdout_bytes(&line);
 }
 
 /// Resolve the symlinks in `path`. When it doesn't exist, as when unlocking

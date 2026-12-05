@@ -28,8 +28,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   name as upstream does.
 - `git lfs ls-files` prints a file name that isn't UTF-8 with its bytes, as
   upstream does, except in `--json`. It replaced them with U+FFFD.
-- `git lfs checkout` accepts a path that isn't UTF-8, also with `--to`, as
-  upstream does. It refused it as invalid UTF-8.
+- `git lfs checkout`, `git lfs lock` and `git lfs unlock` accept a path
+  that isn't UTF-8, as upstream does, and `lock` and `unlock` print it with
+  its bytes. They refused it as invalid UTF-8.
 
 ## [0.16.0] - 2026-12-05
 

@@ -443,3 +443,30 @@ fn lock_on_a_detached_head_sends_no_ref() {
     assert_eq!(run.code(), Some(2), "{run}");
     run.has(r#"Expected ref "refs/heads/main", got """#);
 }
+
+/// A file whose name isn't UTF-8 is locked and unlocked, and named with its
+/// bytes, as in upstream. The lockable file is writable once locked.
+#[cfg(target_os = "linux")]
+#[test]
+fn lock_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let name = "lock-not-utf8";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "--lockable", "*.dat"]).ok();
+    let file = OsStr::from_bytes(b"\xffa.dat");
+    std::fs::write(repo.path().join(file), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+    repo.git(["push", "origin", "main"]).ok();
+
+    let run = repo.lfs([OsStr::new("lock"), file]).ok();
+    assert!(run.stdout_bytes().starts_with(b"Locked \xffa.dat"), "{run}");
+    if !t.is_root() {
+        repo.assert_writeable(file);
+    }
+    let run = repo.lfs([OsStr::new("unlock"), file]).ok();
+    assert_eq!(run.stdout_bytes(), b"Unlocked \xffa.dat\n", "{run}");
+}

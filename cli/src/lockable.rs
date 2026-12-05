@@ -129,11 +129,16 @@ pub fn force_writable(cwd: &Path, path: impl AsRef<Path>) -> io::Result<()> {
 }
 
 /// Make `path` read-only if it's lockable. `git lfs unlock` calls this.
-pub fn enforce_readonly_if_lockable(cwd: &Path, attrs: &AttrSet, path: &str) -> io::Result<()> {
-    if !attrs.is_lockable(path) {
+pub fn enforce_readonly_if_lockable(
+    cwd: &Path,
+    attrs: &AttrSet,
+    path: impl AsRef<Path>,
+) -> io::Result<()> {
+    let path = path.as_ref();
+    if !attrs.is_lockable(&path.to_string_lossy()) {
         return Ok(());
     }
-    chmod_writable(cwd, Path::new(path), false)
+    chmod_writable(cwd, path, false)
 }
 
 /// Set the mode of every lockable file in the index.
