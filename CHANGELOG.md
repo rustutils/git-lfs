@@ -48,6 +48,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   They failed with "no resolvable refs to migrate".
 - `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
   upstream does. It exited 2.
+- When `git clone` fails, `git lfs clone` says "`git clone` failed: exit
+  status N", as upstream does.
 - `git lfs locks --verify --limit <n>` prints at most n locks, as upstream
   does. It printed all of them.
 - `git lfs lock .` and `git lfs unlock` with a directory use upstream's

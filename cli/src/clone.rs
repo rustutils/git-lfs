@@ -20,7 +20,7 @@ use crate::pull;
 pub enum CloneError {
     #[error("missing repository URL")]
     MissingRepo,
-    #[error("`git clone` failed (exit {0})")]
+    #[error("`git clone` failed: exit status {0}")]
     CloneFailed(i32),
     #[error("Unable to find clone dir at {0:?}")]
     MissingCloneDir(String),

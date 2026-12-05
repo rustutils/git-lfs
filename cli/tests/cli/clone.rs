@@ -665,3 +665,53 @@ fn clone_with_a_hook_from_a_template() {
         "#!/bin/sh\necho mine\n"
     );
 }
+
+/// With `--skip-repo`, a hook from a template that isn't ours is left
+/// alone and the clone succeeds. `--include=` and `--exclude=` pick the
+/// objects, and the repository can follow `--`.
+#[test]
+fn clone_with_skip_repo_and_options_in_equals_form() {
+    let t = Test::new();
+    let name = "clone-skip-repo";
+    let repo = ab_setup(&t, name, &[]);
+    repo.git(["push", "origin", "main"]).ok();
+    let hooks = t.dir().join("template/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-push");
+    std::fs::write(&hook, "#!/bin/sh\necho mine\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let template = format!("--template={}", t.dir().join("template").display());
+    lfs_clone(
+        &t,
+        &[
+            &template,
+            "--skip-repo",
+            "--include=*.dat",
+            "--exclude=b.dat",
+            "--",
+            &t.remote_url(name),
+            "clone",
+        ],
+    )
+    .ok();
+    let clone = t.repo("clone");
+    assert_eq!(
+        std::fs::read_to_string(clone.git_dir().join("hooks/pre-push")).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+    assert_eq!(clone.read("a.dat"), "a");
+    assert_eq!(clone.read("b.dat"), pointer(&oid("b"), 1));
+}
+
+/// When `git clone` fails, so does `git lfs clone`, with exit code 2 and
+/// Git's exit status.
+#[test]
+fn clone_when_git_clone_fails() {
+    let t = Test::new();
+    let run = lfs_clone(&t, &["--", "--not-an-option", "clone"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("error: unknown option `not-an-option'")
+        .has("`git clone` failed: exit status 129");
+    assert!(!t.dir().join("clone").exists());
+}
