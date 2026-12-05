@@ -20,6 +20,38 @@ fn logs() {
     assert_eq!(last.trim_end(), log.trim_end());
 }
 
+/// `logs` lists the log files by name and skips directories, `logs last`
+/// prints the last by name, and `logs clear` removes the log directory.
+/// With no logs, `logs` prints nothing and `logs last` says so.
+#[test]
+fn logs_list_last_and_clear() {
+    let t = Test::new();
+    let repo = t.init("logs-list");
+    let no_logs = |repo: &crate::harness::Repo| {
+        assert_eq!(repo.lfs(["logs"]).ok().stdout(), "");
+        assert_eq!(
+            repo.lfs(["logs", "last"]).ok().stdout(),
+            "No logs to show\n"
+        );
+    };
+    no_logs(&repo);
+
+    let dir = repo.git_dir().join("lfs/logs");
+    // Neither the order they're written in nor its reverse is sorted.
+    std::fs::create_dir_all(dir.join("d.log")).unwrap();
+    std::fs::write(dir.join("b.log"), "second\n").unwrap();
+    std::fs::write(dir.join("a.log"), "first\n").unwrap();
+    std::fs::write(dir.join("c.log"), "third\n").unwrap();
+    assert_eq!(repo.lfs(["logs"]).ok().stdout(), "a.log\nb.log\nc.log\n");
+    assert_eq!(repo.lfs(["logs", "last"]).ok().stdout(), "third\n");
+    assert_eq!(repo.lfs(["logs", "show", "a.log"]).ok().stdout(), "first\n");
+
+    let clear = repo.lfs(["logs", "clear"]).ok();
+    assert_eq!(clear.stdout(), format!("Cleared {}\n", dir.display()));
+    assert!(!dir.exists());
+    no_logs(&repo);
+}
+
 /// A log that doesn't exist is an error with exit code 2.
 #[test]
 fn logs_show_missing_log() {
