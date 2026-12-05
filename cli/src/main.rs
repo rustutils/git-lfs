@@ -1324,10 +1324,16 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
             let outcome = track::untrack(&attrs_dir, config, &patterns)?;
             for p in &outcome.removed {
-                println!("Untracking \"{p}\"");
+                println!(
+                    "Untracking {}",
+                    crate::env::go_quote_bytes(p.as_encoded_bytes())
+                );
             }
             for p in &outcome.missing {
-                println!("\"{p}\" was not tracked");
+                println!(
+                    "{} was not tracked",
+                    crate::env::go_quote_bytes(p.as_encoded_bytes())
+                );
             }
         }
     }

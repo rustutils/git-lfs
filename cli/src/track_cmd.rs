@@ -4,12 +4,13 @@
 //! repository, skips patterns that are already tracked, touches the files
 //! a new pattern matches, and sets lockable files read-only or writable.
 
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
 use serde::Serialize;
 
-use crate::env::{go_quote, go_quote_bytes};
+use crate::env::go_quote_bytes;
 use crate::install;
 use crate::lockable::{self, HeldLocks};
 use crate::track::{
@@ -36,7 +37,7 @@ pub enum TrackCommandError {
 
 pub struct Args<'a> {
     pub repo: &'a git_lfs_git::Repo,
-    pub patterns: &'a [String],
+    pub patterns: &'a [OsString],
     pub lockable: bool,
     pub not_lockable: bool,
     pub dry_run: bool,
@@ -95,7 +96,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     let cwd_prefix = git_rev_parse_show_prefix(args.repo.cwd()).unwrap_or_default();
     // The work tree's root isn't always next to the Git directory: not in
     // a linked worktree or a submodule.
-    let known_full: Vec<(String, bool)> = match args
+    let known_full: Vec<(Vec<u8>, bool)> = match args
         .repo
         .work_tree()
         .ok()
@@ -108,13 +109,13 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         None => Vec::new(),
     };
     let lockable_unchanged = matches!(lockable, LockableMode::Default);
-    let mut already_supported: Vec<String> = Vec::new();
-    let mut to_track: Vec<String> = Vec::new();
+    let mut already_supported: Vec<OsString> = Vec::new();
+    let mut to_track: Vec<OsString> = Vec::new();
     if args.no_modify_attrs {
         to_track.extend(args.patterns.iter().cloned());
     } else {
         for pat in args.patterns {
-            let full = join_repo_relative(&cwd_prefix, pat);
+            let full = join_repo_relative(&cwd_prefix, pat.as_encoded_bytes());
             let already = known_full.iter().any(|(p, lockable_flag)| {
                 *p == full
                     && (lockable_unchanged
@@ -133,9 +134,10 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     // upstream, and the others are tracked. The refusal comes after the
     // `Tracking` lines. t-track.sh greps stdout for it.
     let mut refusals: Vec<String> = Vec::new();
-    let mut refused: Vec<String> = Vec::new();
+    let mut refused: Vec<OsString> = Vec::new();
     to_track.retain(|pat| {
         let forbidden = track::forbidden_matches(args.repo.cwd(), pat);
+        let pat = pat.to_string_lossy();
         for file in &forbidden {
             refusals.push(format!(
                 "Pattern '{pat}' matches forbidden file '{file}'. If you would like \
@@ -145,7 +147,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         if forbidden.is_empty() {
             true
         } else {
-            refused.push(pat.clone());
+            refused.push(pat.as_ref().into());
             false
         }
     });
@@ -161,7 +163,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
             patterns: to_track
                 .iter()
                 .map(|pat| track::TrackedPattern {
-                    pattern: pat.clone(),
+                    pattern: pat.as_encoded_bytes().to_vec(),
                     result: track::TrackResult::Added,
                 })
                 .collect(),
@@ -175,12 +177,15 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     let mut tracked_iter = outcome.patterns.iter();
     for pat in args.patterns {
         if already_supported.iter().any(|p| p == pat) {
-            println!("{} already supported", go_quote(pat));
+            println!(
+                "{} already supported",
+                go_quote_bytes(pat.as_encoded_bytes())
+            );
             continue;
         }
         if refused.iter().any(|p| p == pat) {
             let display = unescape_attr_pattern(&track::normalize_pattern(pat, args.filename));
-            println!("Tracking {}", go_quote(&display));
+            println!("Tracking {}", go_quote_bytes(&display));
             continue;
         }
         let Some(p) = tracked_iter.next() else {
@@ -189,10 +194,10 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         let display = unescape_attr_pattern(&p.pattern);
         match p.result {
             TrackResult::Added | TrackResult::Replaced => {
-                println!("Tracking {}", go_quote(&display));
+                println!("Tracking {}", go_quote_bytes(&display));
             }
             TrackResult::AlreadyTracked => {
-                println!("{} already supported", go_quote(&display));
+                println!("{} already supported", go_quote_bytes(&display));
             }
         }
     }
@@ -216,13 +221,14 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
 
     for p in &outcome.patterns {
         let restage = !matches!(p.result, TrackResult::AlreadyTracked);
-        let matches = lockable::ls_files_matching(args.repo.cwd(), &p.pattern)?;
+        let pattern = crate::ref_args::from_bytes(&p.pattern);
+        let matches = lockable::ls_files_matching(args.repo.cwd(), &pattern)?;
         if restage {
             if args.verbose {
                 println!(
                     "Found {} files previously added to Git matching pattern: {}",
                     matches.len(),
-                    p.pattern
+                    pattern.to_string_lossy()
                 );
             }
             for path in &matches {
@@ -320,12 +326,19 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
     if listing.patterns.is_empty() {
         return Ok(0);
     }
+    // A pattern is printed with its bytes, as upstream prints it.
+    let print = |p: &git_lfs_git::attr::PatternEntry, tag: &str| {
+        let mut line = b"    ".to_vec();
+        line.extend_from_slice(&p.pattern_bytes);
+        line.extend_from_slice(format!("{tag} ({})\n", p.source).as_bytes());
+        crate::stdio::write_stdout_bytes(&line);
+    };
     println!("Listing tracked patterns");
     for p in &listing.patterns {
         if p.lockable {
-            println!("    {} [lockable] ({})", p.pattern, p.source);
+            print(p, " [lockable]");
         } else if p.tracked {
-            println!("    {} ({})", p.pattern, p.source);
+            print(p, "");
         }
     }
     if !no_excluded {
@@ -335,7 +348,7 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
             .iter()
             .filter(|p| !p.tracked && !p.lockable)
         {
-            println!("    {} ({})", p.pattern, p.source);
+            print(p, "");
         }
     }
     Ok(0)
@@ -384,28 +397,27 @@ fn git_bool(cwd: &Path, flag: &str) -> Option<bool> {
 
 /// A pattern joined to the directory of the `.gitattributes` it came
 /// from, so `x` in `a/.gitattributes` gives `a/x`.
-fn full_pattern_path(entry: &git_lfs_git::attr::PatternEntry) -> String {
+fn full_pattern_path(entry: &git_lfs_git::attr::PatternEntry) -> Vec<u8> {
     let source_dir = std::path::Path::new(&entry.source)
         .parent()
         .map(|d| d.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();
-    let pat = entry.pattern.trim_start_matches('/');
-    if source_dir.is_empty() {
-        pat.to_owned()
-    } else {
-        format!("{source_dir}/{pat}")
+    let mut pat = entry.pattern_bytes.as_slice();
+    while let Some(rest) = pat.strip_prefix(b"/") {
+        pat = rest;
     }
+    join_repo_relative(&source_dir, pat)
 }
 
 /// Join a pattern argument, minus any leading `./`, to the current
 /// directory's prefix from [`git_rev_parse_show_prefix`].
-fn join_repo_relative(cwd_prefix: &str, pattern: &str) -> String {
-    let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
+fn join_repo_relative(cwd_prefix: &str, pattern: &[u8]) -> Vec<u8> {
+    let trimmed = pattern.strip_prefix(b"./").unwrap_or(pattern);
     let prefix = cwd_prefix.trim_end_matches('/');
     if prefix.is_empty() {
-        trimmed.to_owned()
+        trimmed.to_vec()
     } else {
-        format!("{prefix}/{trimmed}")
+        [prefix.as_bytes(), b"/", trimmed].concat()
     }
 }
 

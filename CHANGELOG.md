@@ -34,6 +34,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `--include` and `--exclude` patterns that aren't UTF-8 are accepted by
   `git lfs fetch`, `pull`, `ls-files` and `migrate`, as upstream does, and
   match the files they name.
+- `git lfs track` and `git lfs untrack` accept a pattern that isn't UTF-8,
+  as upstream does. It's written to `.gitattributes` with its bytes, and
+  `git lfs track` lists such patterns with their bytes. `git lfs untrack`
+  quotes a pattern as upstream does.
 
 ## [0.16.0] - 2026-12-05
 

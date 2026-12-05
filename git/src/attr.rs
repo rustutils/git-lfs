@@ -272,8 +272,11 @@ impl AttrSet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PatternEntry {
-    /// The pattern, exactly as written in the file.
+    /// The pattern, exactly as written in the file, with any bytes that
+    /// aren't UTF-8 replaced.
     pub pattern: String,
+    /// The pattern's bytes, exactly as written in the file.
+    pub pattern_bytes: Vec<u8>,
     /// The file the line came from.
     ///
     /// Working tree files are relative to the repository root with `/`
@@ -596,7 +599,7 @@ fn scan_attr_lines(
 ) {
     for raw in bytes.split(|&b| b == b'\n') {
         let line = String::from_utf8_lossy(raw);
-        let (pattern, attrs) = match AttrLine::parse(&line) {
+        let (written, pattern, attrs) = match AttrLine::parse(&line) {
             None => continue,
             Some(AttrLine::Macro { name, attrs }) => {
                 if allow_macros {
@@ -604,7 +607,11 @@ fn scan_attr_lines(
                 }
                 continue;
             }
-            Some(AttrLine::Pattern { pattern, attrs, .. }) => (pattern, attrs),
+            Some(AttrLine::Pattern {
+                raw: written,
+                pattern,
+                attrs,
+            }) => (written, pattern, attrs),
         };
         let mut filter: Option<bool> = None;
         let mut lockable = false;
@@ -621,8 +628,22 @@ fn scan_attr_lines(
         // As upstream, a line that sets the filter, to anything, or that
         // makes files lockable is listed.
         if filter.is_some() || lockable {
+            // A line that isn't UTF-8 was parsed with its bytes replaced.
+            // An unquoted pattern's bytes are its first word.
+            let pattern_bytes = match &line {
+                std::borrow::Cow::Owned(_) if !written.starts_with('"') => {
+                    let body = raw.trim_ascii_start();
+                    let end = body
+                        .iter()
+                        .position(u8::is_ascii_whitespace)
+                        .unwrap_or(body.len());
+                    body[..end].to_vec()
+                }
+                _ => pattern.as_bytes().to_vec(),
+            };
             listing.patterns.push(PatternEntry {
                 pattern: pattern.into_owned(),
+                pattern_bytes,
                 source: source.to_owned(),
                 tracked: filter == Some(true),
                 lockable,
@@ -1036,6 +1057,21 @@ mod tests {
         let tracked: Vec<&PatternEntry> = listing.tracked().collect();
         assert_eq!(tracked.len(), 1);
         assert_eq!(tracked[0].pattern, "*.bin");
+    }
+
+    #[test]
+    fn list_lfs_patterns_keeps_the_bytes_of_a_pattern() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join(".gitattributes"),
+            b"  \xff*.bin filter=lfs -text\n*.dat filter=lfs\n",
+        )
+        .unwrap();
+        let listing = list_lfs_patterns(tmp.path(), &Config::load(tmp.path()).unwrap()).unwrap();
+        let tracked: Vec<&PatternEntry> = listing.tracked().collect();
+        assert_eq!(tracked[0].pattern, "\u{fffd}*.bin");
+        assert_eq!(tracked[0].pattern_bytes, b"\xff*.bin");
+        assert_eq!(tracked[1].pattern_bytes, b"*.dat");
     }
 
     #[test]

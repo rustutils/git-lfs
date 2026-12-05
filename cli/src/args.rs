@@ -290,7 +290,7 @@ pub struct UninstallArgs {
 #[derive(Args)]
 pub struct TrackArgs {
     /// File patterns to track (e.g. `*.jpg`, `data/*.bin`).
-    pub patterns: Vec<String>,
+    pub patterns: Vec<OsString>,
 
     /// Log files which `git lfs track` will touch. Disabled by default.
     #[arg(short, long)]
@@ -351,7 +351,7 @@ pub struct TrackArgs {
 #[derive(Args)]
 pub struct UntrackArgs {
     /// Paths or glob patterns to stop tracking.
-    pub patterns: Vec<String>,
+    pub patterns: Vec<OsString>,
 }
 
 /// Git filter process that converts between pointer and actual content

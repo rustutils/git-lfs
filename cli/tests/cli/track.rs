@@ -986,3 +986,35 @@ fn track_a_file_that_is_not_utf8() {
     repo.lfs(["track", "--not-lockable", "*.bin"]).ok();
     repo.assert_writeable(name);
 }
+
+/// A pattern that isn't UTF-8 is written to `.gitattributes` with its
+/// bytes, listed with them, and untracked, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn track_a_pattern_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("track-pattern-not-utf8");
+    let pattern = OsStr::from_bytes(b"\xff*.dat");
+
+    let run = repo.lfs([OsStr::new("track"), pattern]).ok();
+    assert_eq!(run.stdout_bytes(), b"Tracking \"\\xff*.dat\"\n", "{run}");
+    let attrs = std::fs::read(repo.path().join(".gitattributes")).unwrap();
+    assert_eq!(attrs, b"\xff*.dat filter=lfs diff=lfs merge=lfs -text\n");
+
+    let run = repo.lfs(["track"]).ok();
+    let listed = b"    \xff*.dat (.gitattributes)\n";
+    assert!(
+        run.stdout_bytes()
+            .windows(listed.len())
+            .any(|w| w == listed),
+        "{run}"
+    );
+
+    let run = repo.lfs([OsStr::new("untrack"), pattern]).ok();
+    assert_eq!(run.stdout_bytes(), b"Untracking \"\\xff*.dat\"\n", "{run}");
+    let attrs = std::fs::read(repo.path().join(".gitattributes")).unwrap();
+    assert_eq!(attrs, b"");
+}

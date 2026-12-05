@@ -6,6 +6,7 @@
 //! removes all write bits.
 
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -226,17 +227,21 @@ pub fn ls_files(cwd: &Path) -> io::Result<Vec<PathBuf>> {
 ///
 /// `git lfs track` uses this to find the files whose lockable state it
 /// just changed.
-pub fn ls_files_matching(cwd: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
+pub fn ls_files_matching(cwd: &Path, pattern: &OsStr) -> io::Result<Vec<PathBuf>> {
     // A leading `/` anchors a `.gitattributes` pattern at the root, but in
     // a pathspec it's an absolute path that git rejects, so it's dropped.
-    let stripped = pattern
-        .strip_prefix('/')
+    let bytes = pattern.as_encoded_bytes();
+    let stripped = bytes
+        .strip_prefix(b"/")
         .filter(|s| !s.is_empty())
-        .unwrap_or(pattern);
-    ls_files_inner(cwd, &["--", stripped])
+        .unwrap_or(bytes);
+    ls_files_inner(
+        cwd,
+        &["--".as_ref(), &crate::ref_args::from_bytes(stripped)],
+    )
 }
 
-fn ls_files_inner(cwd: &Path, extra: &[&str]) -> io::Result<Vec<PathBuf>> {
+fn ls_files_inner(cwd: &Path, extra: &[&OsStr]) -> io::Result<Vec<PathBuf>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(["ls-files", "-z"]);
     for a in extra {

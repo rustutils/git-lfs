@@ -1,6 +1,7 @@
 //! Reading and writing the LFS patterns in a `.gitattributes` file, for
 //! `git lfs track` and `git lfs untrack`.
 
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -64,7 +65,8 @@ pub enum TrackResult {
 }
 
 pub struct TrackedPattern {
-    pub pattern: String,
+    /// The pattern as written to `.gitattributes`, with its bytes.
+    pub pattern: Vec<u8>,
     pub result: TrackResult,
 }
 
@@ -175,16 +177,10 @@ impl Attributes {
         self.eol
     }
 
-    fn find_lfs_line(&self, pattern: &str) -> Option<usize> {
+    fn find_lfs_line(&self, pattern: &[u8]) -> Option<usize> {
         self.lines.iter().position(|line| {
-            let Some(body) = uncommented(line) else {
-                return false;
-            };
-            let mut tokens = body.split_whitespace();
-            let Some(first) = tokens.next() else {
-                return false;
-            };
-            first == pattern && tokens.any(|t| t == "filter=lfs")
+            let mut tokens = words(line.as_bytes());
+            tokens.next() == Some(pattern) && tokens.any(|t| t == b"filter=lfs")
         })
     }
 
@@ -195,30 +191,32 @@ impl Attributes {
         body.split_whitespace().any(|t| t == "lockable")
     }
 
-    fn build_line(pattern: &str, lockable: bool) -> String {
+    fn build_line(pattern: &[u8], lockable: bool) -> Line {
+        let mut line = pattern.to_vec();
+        line.push(b' ');
+        line.extend_from_slice(LFS_FILTER_TAIL.as_bytes());
         if lockable {
-            format!("{pattern} {LFS_FILTER_TAIL} lockable")
-        } else {
-            format!("{pattern} {LFS_FILTER_TAIL}")
+            line.extend_from_slice(b" lockable");
         }
+        Line::from_bytes(&line)
     }
 
     /// Add or update the line for `pattern`, which is already escaped.
-    pub fn track(&mut self, pattern: &str, lockable: LockableMode) -> TrackResult {
+    pub fn track(&mut self, pattern: &[u8], lockable: LockableMode) -> TrackResult {
         let existing = self.find_lfs_line(pattern);
         match (existing, lockable) {
             (Some(idx), LockableMode::Yes) if !self.line_is_lockable(idx) => {
-                self.lines[idx] = Self::build_line(pattern, true).into();
+                self.lines[idx] = Self::build_line(pattern, true);
                 TrackResult::Replaced
             }
             (Some(idx), LockableMode::No) if self.line_is_lockable(idx) => {
-                self.lines[idx] = Self::build_line(pattern, false).into();
+                self.lines[idx] = Self::build_line(pattern, false);
                 TrackResult::Replaced
             }
             (Some(_), _) => TrackResult::AlreadyTracked,
             (None, mode) => {
                 let lockable = matches!(mode, LockableMode::Yes);
-                self.lines.push(Self::build_line(pattern, lockable).into());
+                self.lines.push(Self::build_line(pattern, lockable));
                 TrackResult::Added
             }
         }
@@ -228,18 +226,15 @@ impl Attributes {
     ///
     /// Returns whether any line was removed. Both sides are compared with
     /// [`canonical_attr_pattern`], so `a b` matches `./a[[:space:]]b`.
-    pub fn untrack(&mut self, pattern: &str) -> bool {
+    pub fn untrack(&mut self, pattern: &[u8]) -> bool {
         let want = canonical_attr_pattern(pattern);
         let before = self.lines.len();
         self.lines.retain(|line| {
-            let Some(body) = uncommented(line) else {
-                return true;
-            };
-            let mut tokens = body.split_whitespace();
+            let mut tokens = words(line.as_bytes());
             let Some(first) = tokens.next() else {
                 return true;
             };
-            let is_lfs = tokens.any(|t| t == "filter=lfs");
+            let is_lfs = tokens.any(|t| t == b"filter=lfs");
             !(is_lfs && canonical_attr_pattern(first) == want)
         });
         self.lines.len() != before
@@ -326,6 +321,15 @@ fn sets_filter_or_lockable(line: &str) -> bool {
     })
 }
 
+/// The words of an attributes line, split at ASCII whitespace as Git
+/// splits them. None for a comment.
+fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let body = line.trim_ascii();
+    let comment = body.starts_with(b"#");
+    body.split(u8::is_ascii_whitespace)
+        .filter(move |w| !comment && !w.is_empty())
+}
+
 /// The trimmed line, or `None` for a blank line or comment.
 ///
 /// A comment starts with `#`, so an escaped `\#` pattern isn't one.
@@ -351,22 +355,13 @@ fn git_autocrlf(config: &git_lfs_git::Config) -> Option<String> {
 /// stay, since the pattern is a glob. On Windows, upstream turns
 /// backslashes into slashes instead. This doesn't.
 pub fn escape_attr_pattern(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    for c in pattern.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            ' ' => out.push_str("[[:space:]]"),
-            '#' => out.push_str("\\#"),
-            _ => out.push(c),
-        }
-    }
-    out
+    escaped_text(escape_bytes(pattern.as_bytes(), false))
 }
 
 /// A pattern without a leading `./` and with [`unescape_attr_pattern`]
 /// applied, for comparing a pattern argument with a file's.
-fn canonical_attr_pattern(pattern: &str) -> String {
-    let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
+fn canonical_attr_pattern(pattern: &[u8]) -> Vec<u8> {
+    let trimmed = pattern.strip_prefix(b"./").unwrap_or(pattern);
     unescape_attr_pattern(trimmed)
 }
 
@@ -374,12 +369,25 @@ fn canonical_attr_pattern(pattern: &str) -> String {
 ///
 /// Turns `[[:space:]]` into a space, `\#` into `#`, and `\\` into `\`.
 /// Escaped glob characters such as `\*` are kept.
-pub fn unescape_attr_pattern(escaped: &str) -> String {
-    // Undo the doubled backslashes last, or `\\#` would become `#`.
-    let mut s = escaped.replace("[[:space:]]", " ");
-    s = s.replace("\\#", "#");
-    s = s.replace("\\\\", "\\");
-    s
+pub fn unescape_attr_pattern(escaped: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(escaped.len());
+    let mut rest = escaped;
+    while let Some((&b, tail)) = rest.split_first() {
+        if let Some(tail) = rest.strip_prefix(b"[[:space:]]") {
+            out.push(b' ');
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix(b"\\#") {
+            out.push(b'#');
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix(b"\\\\") {
+            out.push(b'\\');
+            rest = tail;
+        } else {
+            out.push(b);
+            rest = tail;
+        }
+    }
+    out
 }
 
 /// Escape a file name for `.gitattributes`, for `track --filename`.
@@ -387,20 +395,29 @@ pub fn unescape_attr_pattern(escaped: &str) -> String {
 /// Like [`escape_attr_pattern`], and `*`, `?`, `[`, and `]` get a
 /// backslash too, so they stand for themselves.
 pub fn escape_glob_characters(pattern: &str) -> String {
-    let mut out = String::with_capacity(pattern.len());
-    for c in pattern.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '*' | '?' | '[' | ']' => {
-                out.push('\\');
-                out.push(c);
-            }
-            ' ' => out.push_str("[[:space:]]"),
-            '#' => out.push_str("\\#"),
-            _ => out.push(c),
+    escaped_text(escape_bytes(pattern.as_bytes(), true))
+}
+
+/// [`escape_attr_pattern`], or with `glob` [`escape_glob_characters`],
+/// for a pattern's bytes. Only ASCII is escaped.
+fn escape_bytes(pattern: &[u8], glob: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pattern.len());
+    for &b in pattern {
+        match b {
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'*' | b'?' | b'[' | b']' if glob => out.extend_from_slice(&[b'\\', b]),
+            b' ' => out.extend_from_slice(b"[[:space:]]"),
+            b'#' => out.extend_from_slice(b"\\#"),
+            _ => out.push(b),
         }
     }
     out
+}
+
+/// Escaped text as a `String`. Escaping adds only ASCII, so text stays
+/// UTF-8.
+fn escaped_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).expect("escaping keeps UTF-8")
 }
 
 /// The files in the index that `pattern` matches and whose names start
@@ -409,13 +426,15 @@ pub fn escape_glob_characters(pattern: &str) -> String {
 /// Like upstream's `blocklistItem`, this checks files Git lists for the
 /// pattern, not the pattern's text, so `*` is fine until such a file is
 /// added.
-pub fn forbidden_matches(cwd: &Path, pattern: &str) -> Vec<String> {
+pub fn forbidden_matches(cwd: &Path, pattern: &OsStr) -> Vec<String> {
     // `git ls-files -x` doesn't handle a leading `/`.
-    let safe = pattern.strip_prefix('/').unwrap_or(pattern);
+    let bytes = pattern.as_encoded_bytes();
+    let safe = crate::ref_args::from_bytes(bytes.strip_prefix(b"/").unwrap_or(bytes));
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .args(["ls-files", "--ignored", "--cached", "-z", "-x", safe])
+        .args(["ls-files", "--ignored", "--cached", "-z", "-x"])
+        .arg(safe)
         .output();
     let Ok(out) = out else {
         return Vec::new();
@@ -439,13 +458,10 @@ pub fn forbidden_matches(cwd: &Path, pattern: &str) -> Vec<String> {
 /// A pattern argument as [`track`] writes it to `.gitattributes`: without
 /// a leading `./`, and escaped. With `literal_filename`, glob characters
 /// are escaped too.
-pub fn normalize_pattern(pattern: &str, literal_filename: bool) -> String {
-    let trimmed = pattern.strip_prefix("./").unwrap_or(pattern);
-    if literal_filename {
-        escape_glob_characters(trimmed)
-    } else {
-        escape_attr_pattern(trimmed)
-    }
+pub fn normalize_pattern(pattern: &OsStr, literal_filename: bool) -> Vec<u8> {
+    let bytes = pattern.as_encoded_bytes();
+    let trimmed = bytes.strip_prefix(b"./").unwrap_or(bytes);
+    escape_bytes(trimmed, literal_filename)
 }
 
 /// Add a line for each pattern to `cwd/.gitattributes`.
@@ -455,7 +471,7 @@ pub fn normalize_pattern(pattern: &str, literal_filename: bool) -> String {
 pub fn track(
     cwd: &Path,
     config: &git_lfs_git::Config,
-    patterns: &[String],
+    patterns: &[OsString],
     opts: TrackOptions,
 ) -> Result<TrackOutcome, TrackError> {
     let mut attrs = Attributes::read(cwd)?;
@@ -468,7 +484,7 @@ pub fn track(
             // The escaped form. The caller unescapes it for display,
             // which keeps escaped glob characters as upstream does, and
             // passes it to `git ls-files` as is.
-            pattern: normalized.clone(),
+            pattern: normalized,
             result,
         });
     }
@@ -483,15 +499,15 @@ pub fn track(
 
 /// Outcome of an [`untrack`] call.
 pub struct UntrackOutcome {
-    pub removed: Vec<String>,
-    pub missing: Vec<String>,
+    pub removed: Vec<OsString>,
+    pub missing: Vec<OsString>,
 }
 
 /// Remove the lines for each pattern from `cwd/.gitattributes`.
 pub fn untrack(
     cwd: &Path,
     config: &git_lfs_git::Config,
-    patterns: &[String],
+    patterns: &[OsString],
 ) -> Result<UntrackOutcome, TrackError> {
     let mut attrs = Attributes::read(cwd)?;
     let eol = detect_eol(config, &attrs);
@@ -499,7 +515,7 @@ pub fn untrack(
     let mut missing = Vec::new();
     for pattern in patterns {
         // Not escaped: `Attributes::untrack` unescapes both sides.
-        if attrs.untrack(pattern) {
+        if attrs.untrack(pattern.as_encoded_bytes()) {
             removed.push(pattern.clone());
         } else {
             missing.push(pattern.clone());
@@ -700,9 +716,10 @@ mod tests {
         assert_eq!(escape_attr_pattern("foo#bar"), "foo\\#bar");
         assert_eq!(escape_attr_pattern("a\\b"), "a\\\\b");
         for pattern in ["a\\b #c", "\\#", "*.d\\at"] {
+            let escaped = escape_attr_pattern(pattern);
             assert_eq!(
-                unescape_attr_pattern(&escape_attr_pattern(pattern)),
-                pattern
+                unescape_attr_pattern(escaped.as_bytes()),
+                pattern.as_bytes()
             );
         }
         assert_eq!(escape_glob_characters("a#b\\c"), "a\\#b\\\\c");
@@ -726,11 +743,13 @@ mod tests {
 
     #[test]
     fn unescape_attr_pattern_reverses_space_hash_and_double_backslash() {
-        assert_eq!(unescape_attr_pattern("foo[[:space:]]bar"), "foo bar");
-        assert_eq!(unescape_attr_pattern("\\#foo"), "#foo");
-        assert_eq!(unescape_attr_pattern("a\\\\b"), "a\\b");
+        assert_eq!(unescape_attr_pattern(b"foo[[:space:]]bar"), b"foo bar");
+        assert_eq!(unescape_attr_pattern(b"\\#foo"), b"#foo");
+        assert_eq!(unescape_attr_pattern(b"a\\\\b"), b"a\\b");
         // Escaped glob characters are kept.
-        assert_eq!(unescape_attr_pattern("\\[foo\\]"), "\\[foo\\]");
+        assert_eq!(unescape_attr_pattern(b"\\[foo\\]"), b"\\[foo\\]");
+        // Bytes that aren't UTF-8 are kept.
+        assert_eq!(unescape_attr_pattern(b"\xff[[:space:]]"), b"\xff ");
     }
 
     #[test]
@@ -740,7 +759,7 @@ mod tests {
         let attrs = Attributes::read(tmp.path()).unwrap();
         assert_eq!(attrs.eol(), Some(Eol::Crlf));
         let mut attrs = attrs;
-        attrs.track("*.gif", LockableMode::Default);
+        attrs.track(b"*.gif", LockableMode::Default);
         attrs.write(tmp.path(), Eol::Crlf).unwrap();
         let bytes = fs::read(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
         assert_eq!(
@@ -775,7 +794,7 @@ mod tests {
         let mut attrs = Attributes::read(tmp.path()).unwrap();
         // The only line has no line ending.
         assert_eq!(attrs.eol(), None);
-        attrs.track("*.gif", LockableMode::Default);
+        attrs.track(b"*.gif", LockableMode::Default);
         attrs.write(tmp.path(), Eol::Lf).unwrap();
         let bytes = fs::read(tmp.path().join(ATTRIBUTES_FILE)).unwrap();
         assert_eq!(
