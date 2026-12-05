@@ -118,6 +118,23 @@ fn honors_core_sharedrepository() {
     assert_eq!(object_mode(&repo, WHO_CARES), 0o660);
 }
 
+/// `core.sharedRepository` set to a true value other than `true`, such as
+/// `yes`, means `group`, and an octal mode with bits above `0777` is used
+/// for its permission bits, as upstream reads them.
+#[test]
+fn honors_core_sharedrepository_spellings() {
+    let t = Test::new();
+    let repo = t.init("shared-repo-spellings");
+
+    repo.git(["config", "core.sharedRepository", "yes"]).ok();
+    clean(&repo, "027", "whatever\n");
+    assert_eq!(object_mode(&repo, WHATEVER), 0o660);
+
+    repo.git(["config", "core.sharedRepository", "02640"]).ok();
+    clean(&repo, "007", "random\n");
+    assert_eq!(object_mode(&repo, RANDOM), 0o640);
+}
+
 #[test]
 fn honors_core_sharedrepository_for_directories() {
     let t = Test::new();

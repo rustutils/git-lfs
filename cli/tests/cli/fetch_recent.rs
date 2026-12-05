@@ -337,3 +337,30 @@ fn fetch_recent_with_a_branch_that_is_not_utf8() {
 
     assert_objects(&clone, &[2, 3, 4, 5], &[0, 1]);
 }
+
+/// A lightweight tag on a recent commit counts as a recent ref, so its
+/// tip is fetched without the branch or remote refs.
+#[test]
+fn fetch_recent_lightweight_tag() {
+    let t = Test::new();
+    let clone = without_local_branch(&t);
+    clone.git(["tag", "light", "origin/other_branch"]).ok();
+
+    clone.lfs(["fetch", "--recent", "origin"]).ok();
+
+    assert_objects(&clone, &[2, 3, 4], &[0, 1]);
+}
+
+/// An annotated tag doesn't count, as upstream: it has no commit date.
+#[test]
+fn fetch_recent_annotated_tag() {
+    let t = Test::new();
+    let clone = without_local_branch(&t);
+    clone
+        .git(["tag", "-a", "-m", "heavy", "heavy", "origin/other_branch"])
+        .ok();
+
+    clone.lfs(["fetch", "--recent", "origin"]).ok();
+
+    assert_objects(&clone, &[2, 3], &[0, 1, 4]);
+}

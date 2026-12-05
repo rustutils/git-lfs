@@ -47,3 +47,11 @@ impl ExtensionCommands {
             .collect()
     }
 }
+
+/// How an extension that failed ended, from its exit code.
+pub(crate) fn exit_text(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("exited with code {code}"),
+        None => "was killed by a signal".to_owned(),
+    }
+}

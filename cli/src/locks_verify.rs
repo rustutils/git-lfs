@@ -84,7 +84,7 @@ pub fn run(
     if matches!(setting, Setting::Unset) {
         eprintln!(
             "Locking support detected on remote \"{remote_label}\". \
-             Consider enabling it with: "
+             Consider enabling it with:"
         );
         eprintln!("  $ git config {} true", setting_key(endpoint));
     }

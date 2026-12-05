@@ -194,6 +194,9 @@ come from reading the code.
   whose tip it rewrote. `git lfs migrate info` reports on HEAD in both.
 - **`git lfs status` on a detached HEAD prints `HEAD detached at <commit>`**,
   as `git status` does. Upstream prints `On branch HEAD`.
+- **On a detached HEAD, lock requests carry no ref.** The locking API's
+  ref is a fully qualified ref on the server, and HEAD has none. Upstream
+  sends `HEAD`.
 - **An invalid pattern fails `fetch`, `pull`, `checkout` and `ls-files`**,
   such as `[abc` in `-I`, `-X` or a `checkout` argument, so a typo isn't
   taken as a pattern that matches nothing. Upstream matches nothing and

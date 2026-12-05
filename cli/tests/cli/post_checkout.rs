@@ -176,6 +176,35 @@ fn post_checkout_with_an_invalid_attribute_pattern() {
     }
 }
 
+/// A pattern with a backslash that escapes nothing, which upstream reads as
+/// a slash, is valid. An invalid pattern in `info/attributes` is reported
+/// for that file.
+#[test]
+fn post_checkout_with_backslashes_and_info_attributes() {
+    let t = Test::new();
+    let repo = t.init("post-checkout-backslash-pattern");
+    let post_checkout = || {
+        let zero = "0".repeat(40);
+        repo.lfs_command()
+            .args(["post-checkout", &zero, &zero, "1"])
+            .env("GIT_TRACE", "1")
+            .merged()
+            .run()
+            .ok()
+    };
+
+    repo.write(".gitattributes", "trailing\\ lockable\nx[a\\ lockable\n");
+    post_checkout().lacks("invalid attribute pattern");
+
+    let pattern = "a[[:space]]";
+    repo.write(".git/info/attributes", format!("{pattern} lockable\n"));
+    post_checkout()
+        .has("/info/attributes: invalid attribute pattern")
+        .has(&format!(
+            "invalid attribute pattern \"{pattern}\": unclosed character class"
+        ));
+}
+
 /// When the lockable files can't be checked, `git checkout` still succeeds.
 /// Ours warns. Upstream reads the attributes another way and has nothing to
 /// warn about here.

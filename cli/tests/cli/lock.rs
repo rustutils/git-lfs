@@ -429,3 +429,17 @@ fn locking_the_root_and_a_path_through_a_parent() {
         "a.dat",
     );
 }
+
+/// On a detached HEAD, a lock request carries no ref, so a server that
+/// needs one refuses it. Upstream sends `HEAD`, as NOTES.md records.
+#[test]
+fn lock_on_a_detached_head_sends_no_ref() {
+    let t = Test::new();
+    let name = "lock-detached-main-branch-required";
+    t.remote_with_file(name, "a.dat");
+    let repo = t.clone(name, name);
+    repo.git(["checkout", "--detach"]).ok();
+    let run = repo.lfs(["lock", "a.dat"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has(r#"Expected ref "refs/heads/main", got """#);
+}

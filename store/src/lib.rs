@@ -74,23 +74,22 @@ impl ModePolicy {
 
     /// Parse a `core.sharedRepository` value.
     ///
-    /// `group` (or `true`, `1`) makes files group-writable, and `all` (or
-    /// `world`, `everybody`, `2`) also makes them world-readable. An octal
-    /// mode such as `0660` is used as given. Anything else, including
-    /// `umask`, uses the process umask.
+    /// `group`, or a true value such as `true` or `yes`, makes files
+    /// group-writable, and `all` (or `world`, `everybody`, `2`) also makes
+    /// them world-readable. An octal mode such as `0660` is used as given.
+    /// Anything else, including `umask`, uses the process umask. As
+    /// upstream, a mode may have bits above `0777`, which are ignored.
     fn from_shared_repository(value: &str) -> Self {
         let v = value.trim().to_ascii_lowercase();
         let mask = match v.as_str() {
-            "group" | "true" | "1" => 0o007,
+            "group" | "true" | "1" | "on" | "yes" | "t" => 0o007,
             "all" | "world" | "everybody" | "2" => 0o002,
             "umask" | "false" | "0" | "" => process_umask(),
-            other => {
-                // Parse as octal, like upstream's strconv.ParseInt(v, 8, ...).
-                match u32::from_str_radix(other.trim_start_matches('0'), 8) {
-                    Ok(mode) if mode <= 0o777 => 0o666 & !mode,
-                    _ => process_umask(),
-                }
-            }
+            // Octal, as upstream's strconv.ParseInt(v, 8, 16).
+            other => match i16::from_str_radix(other, 8) {
+                Ok(mode) => (0o666 & !i32::from(mode)) as u32,
+                Err(_) => process_umask(),
+            },
         };
         Self { mask: mask & 0o777 }
     }
@@ -1049,5 +1048,68 @@ mod tests {
         let name = format!("€{}-x", "a".repeat(61));
         std::fs::write(store.tmp_dir().join(name), b"x").unwrap();
         store.cleanup_tmp_objects();
+    }
+
+    /// The file and directory modes for each kind of
+    /// `core.sharedRepository` value, as upstream reads them.
+    #[test]
+    fn shared_repository_modes() {
+        let umask = ModePolicy::from_umask().file_mode();
+        for (value, file, dir) in [
+            ("group", 0o660, 0o770),
+            ("yes", 0o660, 0o770),
+            ("On", 0o660, 0o770),
+            ("everybody", 0o664, 0o775),
+            ("0640", 0o640, 0o750),
+            ("02770", 0o660, 0o770),
+        ] {
+            let policy = ModePolicy::from_shared_repository(value);
+            assert_eq!(policy.file_mode(), file, "{value}");
+            assert_eq!(policy.dir_mode(), dir, "{value}");
+        }
+        for value in ["umask", "no", "bogus", "0999", "", "200000"] {
+            let policy = ModePolicy::from_shared_repository(value);
+            assert_eq!(policy.file_mode(), umask, "{value}");
+        }
+    }
+
+    /// An object missing from the first reference, or there with the
+    /// wrong size, is taken from the next.
+    #[test]
+    fn a_later_reference_is_used_when_an_earlier_one_lacks_the_object() {
+        let tmp = TempDir::new().unwrap();
+        let empty = Store::new(tmp.path().join("empty/lfs"));
+        let wrong = tmp.path().join("wrong/lfs/objects");
+        let source = Store::new(tmp.path().join("src/lfs"));
+        let (oid, _) = source.insert(&mut b"abc".as_slice()).unwrap();
+        let hex = oid.to_string();
+        let wrong_path = wrong.join(&hex[0..2]).join(&hex[2..4]).join(&hex);
+        std::fs::create_dir_all(wrong_path.parent().unwrap()).unwrap();
+        std::fs::write(&wrong_path, b"abcd").unwrap();
+        let store = Store::new(tmp.path().join("shared/lfs")).with_references([
+            empty.root().join("objects"),
+            wrong,
+            source.root().join("objects"),
+        ]);
+
+        assert!(store.contains_with_size(oid, 3));
+        assert_eq!(std::fs::read(store.object_path(oid)).unwrap(), b"abc");
+    }
+
+    /// Files where a shard directory belongs, and a directory named like
+    /// an object, aren't listed as objects.
+    #[test]
+    fn each_object_skips_stray_entries_at_every_level() {
+        let (_tmp, store) = fixture();
+        let (oid, _) = store.insert(&mut b"hi".as_slice()).unwrap();
+        let objects = store.root().join("objects");
+        let hex = oid.to_string();
+        std::fs::write(objects.join("stray"), b"x").unwrap();
+        std::fs::write(objects.join(&hex[0..2]).join("stray"), b"x").unwrap();
+        let other = abc_oid().to_string();
+        let dir = objects.join(&other[0..2]).join(&other[2..4]).join(&other);
+        std::fs::create_dir_all(dir).unwrap();
+
+        assert_eq!(store.each_object().unwrap(), [(oid, 2)]);
     }
 }

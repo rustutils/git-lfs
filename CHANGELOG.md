@@ -73,6 +73,16 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs migrate import --no-rewrite` refuses a path outside the
   repository before converting anything. It converted the file there, then
   failed. Its errors use upstream's wording.
+- `core.sharedRepository` set to `yes`, `on` or `t` makes objects
+  group-writable, as `true` does, and an octal mode with bits above `0777`
+  is used for its permission bits, as upstream reads them. Both used the
+  umask.
+- A `.gitattributes` pattern with a backslash that escapes nothing, such as
+  a trailing one, no longer makes Git LFS ignore the whole file. Upstream
+  reads such a backslash as a slash.
+- A pointer extension that exits non-zero is reported as "exited with code
+  N". The message showed `Some(N)`.
+- The hint to turn on lock verification no longer ends with a space.
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

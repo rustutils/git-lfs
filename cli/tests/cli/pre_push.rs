@@ -928,3 +928,19 @@ fn pre_push_with_a_branch_that_is_not_utf8() {
         .ok();
     t.assert_server_objects(name, &[&oid("hi\n")], &[]);
 }
+
+/// With `locksverify` unset and a server that supports locking, the push
+/// suggests turning verification on, in upstream's words.
+#[test]
+fn pre_push_suggests_lock_verification_when_unset() {
+    let t = Test::new();
+    let name = "lock-unset-verify-supported";
+    let repo = lock_verify_setup(&t, name, None);
+    let run = repo.git(["push", "origin", "main"]).ok();
+    let expected = format!(
+        "Locking support detected on remote \"origin\". Consider enabling it with:\n  \
+         $ git config {} true\n",
+        locksverify_key(&t, name)
+    );
+    assert!(run.stderr().contains(&expected), "{run}");
+}

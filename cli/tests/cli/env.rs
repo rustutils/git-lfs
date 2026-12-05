@@ -922,3 +922,45 @@ fn env_with_a_closed_stdout() {
     assert_eq!(run.signal(), Some(13), "{run}");
     run.lacks("panicked");
 }
+
+/// The `Endpoint` lines of `git lfs env` in `repo`.
+fn endpoints(repo: &Repo) -> Vec<String> {
+    let run = repo.lfs(["env"]).ok();
+    run.stdout()
+        .lines()
+        .filter(|l| l.starts_with("Endpoint"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// An `lfs.url` that's a path to a repository becomes a `file://` URL: an
+/// absolute path, or a relative one from the current directory, and a
+/// working tree's `.git`. A path that doesn't exist stays as it is.
+#[test]
+fn env_with_lfs_url_as_a_local_path() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    t.repo("").git(["init", "--bare", "other.git"]).ok();
+    t.init("work");
+    let url = |name: &str| {
+        format!(
+            "Endpoint=file://{} (auth=none)",
+            t.dir().join(name).display()
+        )
+    };
+    for (value, expected) in [
+        (
+            t.dir().join("other.git").display().to_string(),
+            url("other.git"),
+        ),
+        ("../other.git".to_owned(), url("other.git")),
+        ("../work".to_owned(), url("work/.git")),
+        (
+            "../nope.git".to_owned(),
+            "Endpoint=../nope.git (auth=none)".to_owned(),
+        ),
+    ] {
+        repo.git(["config", "lfs.url", &value]).ok();
+        assert_eq!(endpoints(&repo), [expected], "{value}");
+    }
+}

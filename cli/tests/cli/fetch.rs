@@ -1052,3 +1052,24 @@ fn fetch_that_cannot_save_a_download_says_why() {
     );
     assert!(lines[at + 2].starts_with("  -> Is a directory"), "{run}");
 }
+
+/// On a branch that tracks a local branch, whose remote is `.`, `git lfs
+/// fetch` fetches from `origin`.
+#[test]
+fn fetch_on_a_branch_tracking_a_local_branch() {
+    let t = Test::new();
+    let name = "fetch-dot-remote";
+    t.remote_with_file(name, "a.dat");
+    let repo = t.clone(name, name);
+    repo.git(["checkout", "-b", "feature", "--track", "main"])
+        .ok();
+    assert_eq!(
+        repo.git(["config", "branch.feature.remote"]).ok().stdout(),
+        ".\n"
+    );
+    repo.remove_local_objects();
+
+    repo.lfs(["fetch"]).ok();
+
+    repo.assert_local_object(&oid("a.dat\n"), 6);
+}

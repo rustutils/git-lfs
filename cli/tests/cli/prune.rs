@@ -1126,3 +1126,54 @@ fn prune_verify_remote_with_the_server_down() {
     assert_ne!(run.code(), Some(0), "{run}");
     assert_kept(&repo, &old);
 }
+
+/// A lightweight tag on a recent commit keeps that commit's objects, as a
+/// recent branch would. An annotated tag doesn't, as upstream: it has no
+/// commit date.
+#[test]
+fn prune_keeps_the_objects_of_a_recent_lightweight_tag() {
+    let t = Test::new();
+    for (name, args, kept) in [
+        ("prune_light_tag", &["tag", "t", "side"][..], true),
+        (
+            "prune_heavy_tag",
+            &["tag", "-a", "-m", "t", "t", "side"],
+            false,
+        ),
+    ] {
+        let repo = prune_setup(&t, name);
+        let side = format!("{name} side tip");
+        repo.add_commits(&[
+            Commit::new().days_ago(30).file("file.dat", "old"),
+            Commit::new()
+                .days_ago(2)
+                .new_branch("side")
+                .file("file.dat", &side),
+            Commit::new()
+                .days_ago(1)
+                .on("main")
+                .file("file.dat", "head"),
+        ]);
+        configure(
+            &repo,
+            &[
+                ("fetchrecentrefsdays", "5"),
+                ("fetchrecentremoterefs", "false"),
+                ("fetchrecentcommitsdays", "0"),
+                ("pruneoffsetdays", "0"),
+            ],
+        );
+        repo.git(["push", "origin", "main", "side"]).ok();
+        repo.git(args).ok();
+        repo.git(["branch", "-D", "side"]).ok();
+
+        prune_run(&repo, &[]).ok();
+
+        assert_kept(&repo, &["head"]);
+        if kept {
+            assert_kept(&repo, &[&side]);
+        } else {
+            assert_pruned(&repo, &[&side]);
+        }
+    }
+}

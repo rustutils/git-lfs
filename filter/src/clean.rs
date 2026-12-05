@@ -77,7 +77,7 @@ pub enum CleanError {
         source: io::Error,
     },
     /// An extension exited with a non-zero status.
-    #[error("extension {name:?} exited with status {status:?}")]
+    #[error("extension {name:?} {}", crate::extension::exit_text(*status))]
     ExtensionFailed { name: String, status: Option<i32> },
 }
 

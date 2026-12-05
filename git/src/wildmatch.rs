@@ -7,7 +7,30 @@
 
 /// The error upstream gives for `pattern`, or `None` if it parses.
 pub(crate) fn pattern_error(pattern: &str) -> Option<String> {
-    pattern.split('/').find_map(component_error)
+    slash_escape(pattern).split('/').find_map(component_error)
+}
+
+/// Turn each backslash that doesn't escape one of `\[]*?#` into a slash,
+/// as upstream does before parsing.
+///
+/// So every backslash left starts an escape with a character after it.
+fn slash_escape(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next_if(|n| "\\[]*?#".contains(*n)) {
+            Some(escaped) => {
+                out.push(c);
+                out.push(escaped);
+            }
+            None => out.push('/'),
+        }
+    }
+    out
 }
 
 /// The POSIX classes upstream knows, as in `[[:alpha:]]`.
@@ -22,9 +45,6 @@ fn component_error(s: &str) -> Option<String> {
     let mut i = 0;
     while i < b.len() {
         match b[i] {
-            b'\\' if i + 1 >= b.len() => {
-                return Some("wildmatch: unclosed escape sequence".into());
-            }
             b'\\' => i += 2,
             b'[' => match group_len(&s[i..]) {
                 Ok(len) => i += len,
@@ -69,7 +89,6 @@ fn group_len(s: &str) -> Result<usize, String> {
                 ));
             }
             b'-' => i += 2,
-            b'\\' if i + 1 >= b.len() => return Err("wildmatch: unclosed escape".into()),
             b'\\' => i += 2,
             b']' => return Ok(i + 1),
             _ => i += 1,
@@ -107,14 +126,44 @@ mod tests {
             pattern_error("file[[:space:]]with[[:invalid:]]class").as_deref(),
             Some("wildmatch: unknown class: \"invalid\"")
         );
-        assert_eq!(
-            pattern_error("trailing\\").as_deref(),
-            Some("wildmatch: unclosed escape sequence")
-        );
-        assert_eq!(
-            pattern_error("x[a\\").as_deref(),
-            Some("wildmatch: unclosed escape")
-        );
+    }
+
+    /// Patterns checked against upstream's library, with the options it
+    /// uses for attributes, and the panic each gives, if any.
+    #[test]
+    fn matches_upstream_on_edge_cases() {
+        for (pattern, error) in [
+            (
+                "x[a-",
+                Some("runtime error: index out of range [3] with length 3"),
+            ),
+            (
+                "x[[:alpha:]-",
+                Some("runtime error: index out of range [11] with length 11"),
+            ),
+            ("x[[:alpha", Some("unclosed character class")),
+            (
+                "a/[[:bogus:]]/b",
+                Some("wildmatch: unknown class: \"bogus\""),
+            ),
+            ("[a-]b", None),
+            ("a[[:]b", None),
+            ("[]a]", None),
+            ("[!]", None),
+            ("x[\\", None),
+            ("x[a\\]", None),
+            ("trailing\\", None),
+            // A backslash that escapes nothing is a slash.
+            (
+                "a\\b[[:bogus:]]",
+                Some("wildmatch: unknown class: \"bogus\""),
+            ),
+            ("x\\[[:bogus:]]", None),
+            ("[a\\b-", None),
+            ("\\\\[[:space]]", Some("unclosed character class")),
+        ] {
+            assert_eq!(pattern_error(pattern).as_deref(), error, "{pattern}");
+        }
     }
 
     #[test]

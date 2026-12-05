@@ -192,3 +192,34 @@ fn progress_log_unknown_initial_size_fetch_pull() {
     let run = logged(&repo, &log, &git_lfs.to_string_lossy(), &["pull"]);
     assert_logged_final_size(&run, &log);
 }
+
+/// A relative `GIT_LFS_PROGRESS` is reported, and smudge writes the file
+/// without a progress log. Upstream writes nothing, as NOTES.md records.
+#[test]
+fn progress_log_relative_path() {
+    let t = Test::new();
+    let repo = t.init("progress-relative");
+    let pointer = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("contents\n")
+        .run()
+        .ok()
+        .stdout();
+
+    let run = repo
+        .lfs_command()
+        .args(["smudge", "a.dat"])
+        .stdin(pointer)
+        .env("GIT_LFS_PROGRESS", "progress.log")
+        .run()
+        .ok();
+
+    assert_eq!(run.stdout(), "contents\n");
+    assert!(
+        run.stderr()
+            .contains("Error creating progress logger: GIT_LFS_PROGRESS must be an absolute path"),
+        "{run}"
+    );
+    assert!(!repo.path().join("progress.log").exists());
+}
