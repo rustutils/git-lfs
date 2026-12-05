@@ -1183,3 +1183,83 @@ fn push_to_a_server_that_is_down_says_why() {
         "{run}"
     );
 }
+
+/// A push where every object is corrupt uploads nothing, lists them, and
+/// says why it was rejected. `lfs.allowincompletepush` doesn't let it
+/// through, so the hint doesn't suggest it. Upstream lets it through, as
+/// NOTES.md records.
+#[test]
+fn push_with_every_object_corrupt_fails() {
+    let t = Test::new();
+    let name = "push-every-object-corrupt";
+    let repo = object_id_setup(&t, name, "repo");
+    repo.write("b.dat", "push b\n");
+    repo.commit_all("add b.dat");
+    let a = oid("push a\n");
+    let b = oid("push b\n");
+    repo.corrupt_local_object(&a);
+    repo.corrupt_local_object(&b);
+
+    let run = repo.lfs(["push", "origin", "main"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Git LFS upload failed:")
+        .has(&format!("  (corrupt) a.dat ({a})"))
+        .has(&format!("  (corrupt) b.dat ({b})"))
+        .has("hint: Your push was rejected due to missing or corrupt local objects.");
+    t.assert_server_objects(name, &[], &[&a, &b]);
+
+    repo.git(["config", "lfs.allowincompletepush", "true"]).ok();
+    let run = repo.lfs(["push", "origin", "main"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Git LFS upload failed:")
+        .lacks("lfs.allowincompletepush");
+    t.assert_server_objects(name, &[], &[&a, &b]);
+}
+
+/// `push --object-id` with an object ID that isn't in the store, or isn't
+/// one, fails with exit code 2, naming it, and uploads nothing.
+#[test]
+fn push_object_id_not_in_store_fails() {
+    let t = Test::new();
+    let name = "push-object-id-absent";
+    let repo = object_id_setup(&t, name, "repo");
+    let a = oid("push a\n");
+    let absent = oid("absent\n");
+    let not_hex = format!("{}g", &a[..63]);
+    for bad in [absent.as_str(), &not_hex] {
+        let run = repo.lfs(["push", "--object-id", "origin", &a, bad]);
+        assert_eq!(run.code(), Some(2), "{run}");
+        run.has(bad);
+    }
+    t.assert_server_objects(name, &[], &[&a]);
+}
+
+/// `push --object-id` to an LFS server nothing listens on prints the
+/// progress line, then fails with the batch error and exit code 2.
+#[test]
+fn push_object_id_to_a_server_that_is_down_fails() {
+    let t = Test::new();
+    let repo = object_id_setup(&t, "push-object-id-down", "repo");
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
+        .ok();
+
+    let run = repo.lfs(["push", "--object-id", "origin", &oid("push a\n")]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(
+        run.stdout()
+            .contains("Uploading LFS objects:   0% (0/1), 0 B"),
+        "{run}"
+    );
+    assert!(
+        run.stderr()
+            .lines()
+            .any(|l| l.contains("batch response: ") && l.contains(&format!("127.0.0.1:{port}"))),
+        "{run}"
+    );
+}

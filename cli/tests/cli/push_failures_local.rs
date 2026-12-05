@@ -75,7 +75,7 @@ fn allow_missing_object(name: &str, transport: Transport) {
 
     push(&repo, transport)
         .ok()
-        .has("LFS upload missing objects")
+        .has("Git LFS upload missing objects:")
         .has(&format!("  (missing) missing.dat ({})", oid("missing")));
     assert_remote(&t, name, transport, true, "missing");
 }
@@ -105,8 +105,10 @@ fn reject_missing_object(name: &str, transport: Transport, allow_incomplete: Opt
     run.has(&format!(
         "tq: stopping batched queue, object \"{missing}\" missing locally and on remote"
     ))
-    .has("LFS upload failed:")
-    .has(&format!("  (missing) missing.dat ({missing})"));
+    .has("Git LFS upload failed:")
+    .has(&format!("  (missing) missing.dat ({missing})"))
+    .has("hint: Your push was rejected due to missing or corrupt local objects.")
+    .has("hint: You can disable this check with: `git config lfs.allowincompletepush true`");
     assert_remote(&t, name, transport, false, "missing");
 }
 
@@ -147,7 +149,7 @@ fn reject_corrupt_object(name: &str, transport: Transport) {
 
     let run = push(&repo, transport);
     assert_eq!(run.code(), Some(1), "{run}");
-    run.has("LFS upload failed:")
+    run.has("Git LFS upload failed:")
         .has(&format!("  (corrupt) corrupt.dat ({corrupt})"));
     assert_remote(&t, name, transport, true, "corrupt");
 }

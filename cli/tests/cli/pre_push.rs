@@ -249,7 +249,7 @@ fn pre_push_reject_missing_object() {
 
     let run = run_pre_push(&repo, &["origin", &url], MAIN);
     assert_eq!(run.code(), Some(2), "{run}");
-    run.has("LFS upload failed:")
+    run.has("Git LFS upload failed:")
         .has(&format!("  (missing) new.dat ({new})"));
     t.assert_server_objects(name, &[], &[&new]);
 }
@@ -300,7 +300,7 @@ fn pre_push_allow_missing_object_lfs_allowincompletepush_true() {
 
     run_pre_push(&repo, &["origin", &url], MAIN)
         .ok()
-        .has("LFS upload missing objects")
+        .has("Git LFS upload missing objects:")
         .has(&format!("  (missing) missing.dat ({})", oid("missing")));
     t.assert_server_objects(name, &[&oid("present")], &[&oid("missing")]);
 }
@@ -323,7 +323,7 @@ fn pre_push_reject_missing_object_lfs_allowincompletepush_default() {
     run.has(&format!(
         "tq: stopping batched queue, object \"{missing}\" missing locally and on remote"
     ))
-    .has("LFS upload failed:")
+    .has("Git LFS upload failed:")
     .has(&format!("  (missing) missing.dat ({missing})"));
     t.assert_server_objects(name, &[], &[&oid("present"), &missing]);
 }

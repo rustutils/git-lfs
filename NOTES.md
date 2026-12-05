@@ -139,8 +139,9 @@ come from reading the code.
   them, and the output of `git lfs env` is often pasted into bug reports.
 - **Progress goes to stderr**, as Git's own does: the `Downloading`,
   `Checking out` and `Uploading LFS objects` lines of `fetch`, `pull`,
-  `checkout`, `prune` and `push`. Upstream writes them to stdout. That
-  keeps stdout for output a script reads.
+  `checkout`, `prune` and `push`, and so does the list of objects a push
+  leaves out. Upstream writes them to stdout. That keeps stdout for
+  output a script reads.
 - **An `http.sslVerify` that isn't a boolean leaves verification on**,
   with a warning. Upstream reads a value it doesn't know, such as `ture`,
   as false, and turns verification off.
@@ -202,6 +203,10 @@ come from reading the code.
 - **`git lfs checkout --to` downloads the object of the stage it writes**
   when it isn't local, as the smudge filter would. Upstream fails, so
   during a merge the other branch's object has to be fetched first.
+- **A corrupt object fails a push even with `lfs.allowincompletepush`**,
+  which only lets objects missing locally through. Upstream leaves corrupt
+  objects out too and pushes the commits, so the remote has commits whose
+  objects no one can download.
 - **`git lfs merge-driver` fails when it can't download an input's
   object**, and leaves the output alone. Upstream ignores the error and
   merges as if that input were empty, so its result has the object's

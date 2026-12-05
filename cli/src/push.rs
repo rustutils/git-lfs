@@ -549,41 +549,20 @@ pub(crate) fn upload_in_range_with_args(
                     spec.oid,
                 );
             }
-            eprintln!("LFS upload failed:");
-            for (spec, path) in &truly_missing {
-                let path_str = path
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                eprintln!("  (missing) {path_str} ({})", spec.oid);
-            }
+            report_left_out(&truly_missing, &corrupt, false);
             return Ok(PushOutcome {
                 report: Report::default(),
                 aborted: true,
             });
         } else {
-            eprintln!("LFS upload missing objects");
-            for (spec, path) in &truly_missing {
-                let path_str = path
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                eprintln!("  (missing) {path_str} ({})", spec.oid);
-            }
+            report_left_out(&truly_missing, &[], true);
         }
     }
 
     let to_upload_count: usize = groups.iter().map(|g| g.to_upload.len()).sum();
     if to_upload_count == 0 && already_on_server.is_empty() {
         if !corrupt.is_empty() {
-            eprintln!("LFS upload failed:");
-            for (spec, path) in &corrupt {
-                let path_str = path
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default();
-                eprintln!("  (corrupt) {path_str} ({})", spec.oid);
-            }
+            report_left_out(&[], &corrupt, false);
             return Ok(PushOutcome {
                 report: Report::default(),
                 aborted: true,
@@ -662,17 +641,45 @@ pub(crate) fn upload_in_range_with_args(
     // healthy objects on the server, like upstream.
     let aborted = !corrupt.is_empty() || !report.failed.is_empty();
     if !corrupt.is_empty() {
-        eprintln!("LFS upload failed:");
-        for (spec, path) in &corrupt {
-            let path_str = path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            eprintln!("  (corrupt) {path_str} ({})", spec.oid);
-        }
+        report_left_out(&[], &corrupt, false);
     }
 
     Ok(PushOutcome { report, aborted })
+}
+
+/// Print the objects a push leaves out, as upstream does.
+///
+/// `allowed` is whether `lfs.allowincompletepush` lets the push go on
+/// without them. If not, the hints say why the push was rejected, and
+/// how to allow it when the setting would help: corrupt objects fail the
+/// push either way.
+fn report_left_out(
+    missing: &[(ObjectSpec, Option<PathBuf>)],
+    corrupt: &[(ObjectSpec, Option<PathBuf>)],
+    allowed: bool,
+) {
+    if allowed {
+        eprintln!("Git LFS upload missing objects:");
+    } else {
+        eprintln!("Git LFS upload failed:");
+    }
+    for (kind, objects) in [("missing", missing), ("corrupt", corrupt)] {
+        for (spec, path) in objects {
+            let path = path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            eprintln!("  ({kind}) {path} ({})", spec.oid);
+        }
+    }
+    if !allowed {
+        eprintln!("hint: Your push was rejected due to missing or corrupt local objects.");
+        if corrupt.is_empty() {
+            eprintln!(
+                "hint: You can disable this check with: `git config lfs.allowincompletepush true`"
+            );
+        }
+    }
 }
 
 /// Every path changed by a commit reachable from `includes` but not from

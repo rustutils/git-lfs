@@ -48,6 +48,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   They failed with "no resolvable refs to migrate".
 - `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
   upstream does. It exited 2.
+- A push that leaves out missing or corrupt objects lists them under
+  upstream's "Git LFS upload failed:" heading, with its hints when the push
+  is rejected. The heading lacked "Git", and there were no hints.
 - `git lfs merge-driver` with an empty `--ancestor`, `--current`, `--other`
   or `--output` says the four are needed, as upstream does. It failed with
   "No such file or directory".
