@@ -960,3 +960,29 @@ fn track_lists_a_macro_through_another_macro() {
     let attr = repo.git(["check-attr", "filter", "--", "a.bin"]).ok();
     assert_eq!(attr.stdout(), "a.bin: filter: lfs\n");
 }
+
+/// A file whose name isn't UTF-8 that a new pattern matches is touched,
+/// and made read-only with `--lockable`, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn track_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("track-not-utf8");
+    let name = OsStr::from_bytes(b"\xffa.bin");
+    std::fs::write(repo.path().join(name), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+
+    let run = repo.lfs(["track", "*.bin"]).ok();
+    assert_eq!(run.stderr(), "", "{run}");
+    if t.is_root() {
+        return;
+    }
+    repo.lfs(["track", "--lockable", "*.bin"]).ok();
+    repo.refute_writeable(name);
+    repo.lfs(["track", "--not-lockable", "*.bin"]).ok();
+    repo.assert_writeable(name);
+}

@@ -351,3 +351,28 @@ fn post_checkout_after_switching_from_upstream_with_the_server_down() {
     repo.git(["checkout", "file1.dat"]).ok().lacks("warning:");
     repo.assert_writeable("file1.dat");
 }
+
+/// A lockable file whose name isn't UTF-8 is made read-only by a checkout,
+/// as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn post_checkout_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("post-checkout-not-utf8");
+    repo.lfs(["track", "--lockable", "*.bin"]).ok();
+    repo.commit_all("lockable *.bin");
+    let name = OsStr::from_bytes(b"\xffa.bin");
+    repo.git(["checkout", "-q", "-b", "other"]).ok();
+    std::fs::write(repo.path().join(name), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+    repo.git(["checkout", "-q", "main"]).ok();
+    repo.git(["checkout", "-q", "other"]).ok();
+    repo.refute_writeable(name);
+}

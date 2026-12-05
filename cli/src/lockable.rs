@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git_lfs_git::AttrSet;
@@ -107,13 +107,15 @@ pub fn our_locks_from_server(
 /// read-only otherwise.
 pub fn apply_modes<I>(cwd: &Path, paths: I, attrs: &AttrSet, held: &HeldLocks) -> io::Result<()>
 where
-    I: IntoIterator<Item = String>,
+    I: IntoIterator<Item = PathBuf>,
 {
     for path in paths {
-        if !attrs.is_lockable(&path) {
+        // Patterns and lock paths are matched as text.
+        let name = path.to_string_lossy();
+        if !attrs.is_lockable(&name) {
             continue;
         }
-        chmod_writable(cwd, &path, held.contains(&path))?;
+        chmod_writable(cwd, &path, held.contains(&name))?;
     }
     Ok(())
 }
@@ -122,8 +124,8 @@ where
 ///
 /// `git lfs lock` calls this after taking a lock, and `git lfs track
 /// --not-lockable` to undo an earlier read-only mode.
-pub fn force_writable(cwd: &Path, path: &str) -> io::Result<()> {
-    chmod_writable(cwd, path, true)
+pub fn force_writable(cwd: &Path, path: impl AsRef<Path>) -> io::Result<()> {
+    chmod_writable(cwd, path.as_ref(), true)
 }
 
 /// Make `path` read-only if it's lockable. `git lfs unlock` calls this.
@@ -131,7 +133,7 @@ pub fn enforce_readonly_if_lockable(cwd: &Path, attrs: &AttrSet, path: &str) -> 
     if !attrs.is_lockable(path) {
         return Ok(());
     }
-    chmod_writable(cwd, path, false)
+    chmod_writable(cwd, Path::new(path), false)
 }
 
 /// Set the mode of every lockable file in the index.
@@ -150,12 +152,15 @@ pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
 /// the work tree's root.
 ///
 /// The locks are only looked up if some file is lockable.
-pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<String>) -> io::Result<()> {
+pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<PathBuf>) -> io::Result<()> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
     let attrs = AttrSet::from_workdir(repo.cwd()).map_err(io::Error::other)?;
-    if !files.iter().any(|f| attrs.is_lockable(f)) {
+    if !files
+        .iter()
+        .any(|f| attrs.is_lockable(&f.to_string_lossy()))
+    {
         return Ok(());
     }
     let held = HeldLocks::load(repo);
@@ -179,7 +184,7 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
 /// `GetFilesChanged`.
 ///
 /// Unlike upstream, a root commit lists all of its files.
-pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec<String>> {
+pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec<PathBuf>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args([
         "diff-tree",
@@ -207,7 +212,7 @@ pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec
 ///
 /// A submodule is listed as its own path, without its contents. A failed
 /// `git ls-files` gives an empty list.
-pub fn ls_files(cwd: &Path) -> io::Result<Vec<String>> {
+pub fn ls_files(cwd: &Path) -> io::Result<Vec<PathBuf>> {
     ls_files_inner(cwd, &[])
 }
 
@@ -216,7 +221,7 @@ pub fn ls_files(cwd: &Path) -> io::Result<Vec<String>> {
 ///
 /// `git lfs track` uses this to find the files whose lockable state it
 /// just changed.
-pub fn ls_files_matching(cwd: &Path, pattern: &str) -> io::Result<Vec<String>> {
+pub fn ls_files_matching(cwd: &Path, pattern: &str) -> io::Result<Vec<PathBuf>> {
     // A leading `/` anchors a `.gitattributes` pattern at the root, but in
     // a pathspec it's an absolute path that git rejects, so it's dropped.
     let stripped = pattern
@@ -226,7 +231,7 @@ pub fn ls_files_matching(cwd: &Path, pattern: &str) -> io::Result<Vec<String>> {
     ls_files_inner(cwd, &["--", stripped])
 }
 
-fn ls_files_inner(cwd: &Path, extra: &[&str]) -> io::Result<Vec<String>> {
+fn ls_files_inner(cwd: &Path, extra: &[&str]) -> io::Result<Vec<PathBuf>> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(["ls-files", "-z"]);
     for a in extra {
@@ -239,17 +244,17 @@ fn ls_files_inner(cwd: &Path, extra: &[&str]) -> io::Result<Vec<String>> {
     Ok(split_paths(&out.stdout))
 }
 
-/// The paths in NUL-separated Git output.
-fn split_paths(output: &[u8]) -> Vec<String> {
+/// The paths in NUL-separated Git output, with their bytes kept on Unix.
+fn split_paths(output: &[u8]) -> Vec<PathBuf> {
     output
         .split(|&b| b == 0)
         .filter(|c| !c.is_empty())
-        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .map(|b| crate::ref_args::from_bytes(b).into())
         .collect()
 }
 
 #[cfg(unix)]
-fn chmod_writable(cwd: &Path, path: &str, writable: bool) -> io::Result<()> {
+fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let full = cwd.join(path);
     let meta = match fs::metadata(&full) {
@@ -275,7 +280,7 @@ fn chmod_writable(cwd: &Path, path: &str, writable: bool) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn chmod_writable(cwd: &Path, path: &str, writable: bool) -> io::Result<()> {
+fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
     let full = cwd.join(path);
     let meta = match fs::metadata(&full) {
         Ok(m) => m,
@@ -318,7 +323,7 @@ mod tests {
         let attrs = AttrSet::from_workdir(tmp.path()).unwrap();
         apply_modes(
             tmp.path(),
-            ["foo.dat".to_string()],
+            [PathBuf::from("foo.dat")],
             &attrs,
             &HeldLocks::Empty,
         )
@@ -343,7 +348,7 @@ mod tests {
         held_set.insert("foo.dat".to_string());
         apply_modes(
             tmp.path(),
-            ["foo.dat".to_string()],
+            [PathBuf::from("foo.dat")],
             &attrs,
             &HeldLocks::Paths(held_set),
         )
@@ -371,7 +376,7 @@ mod tests {
         let attrs = AttrSet::from_workdir(tmp.path()).unwrap(); // empty
         apply_modes(
             tmp.path(),
-            ["foo.bin".to_string()],
+            [PathBuf::from("foo.bin")],
             &attrs,
             &HeldLocks::Empty,
         )

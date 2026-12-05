@@ -129,7 +129,25 @@ fn warn_clashes(config: &Config) {
 
 /// Quote `s` like Go's `%q`, which upstream prints config values with.
 pub(crate) fn go_quote(s: &str) -> String {
+    go_quote_bytes(s.as_bytes())
+}
+
+/// Quote `bytes` like Go's `%q`, which escapes each byte that isn't part
+/// of valid UTF-8 as `\xNN`. Upstream prints file names this way.
+pub(crate) fn go_quote_bytes(bytes: &[u8]) -> String {
     let mut out = String::from("\"");
+    for chunk in bytes.utf8_chunks() {
+        quote_chars(&mut out, chunk.valid());
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Append `s` to `out` with Go's `%q` escapes, without the quotes.
+fn quote_chars(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -152,8 +170,6 @@ pub(crate) fn go_quote(s: &str) -> String {
             c => out.push(c),
         }
     }
-    out.push('"');
-    out
 }
 
 /// `url` with any password removed, for display.
@@ -467,6 +483,7 @@ mod tests {
     #[test]
     fn go_quote_escapes_like_go() {
         assert_eq!(go_quote("http://a"), r#""http://a""#);
+        assert_eq!(go_quote_bytes(b"\xffa\xc3.bin"), r#""\xffa\xc3.bin""#);
         assert_eq!(go_quote("a\"b\\c\nd\u{7}\u{1}é"), r#""a\"b\\c\nd\a\x01é""#);
         assert_eq!(
             go_quote("\r\t\u{8}\u{b}\u{c}\u{7f}\u{85}😀"),

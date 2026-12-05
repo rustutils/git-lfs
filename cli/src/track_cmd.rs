@@ -9,7 +9,7 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use crate::env::go_quote;
+use crate::env::{go_quote, go_quote_bytes};
 use crate::install;
 use crate::lockable::{self, HeldLocks};
 use crate::track::{
@@ -226,13 +226,14 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
                 );
             }
             for path in &matches {
+                let quoted = go_quote_bytes(path.as_os_str().as_encoded_bytes());
                 if args.verbose || args.dry_run {
-                    println!("Touching \"{path}\"");
+                    println!("Touching {quoted}");
                 }
                 if !args.dry_run
                     && let Err(e) = touch_mtime(args.repo.cwd(), path)
                 {
-                    eprintln!("Error marking {} modified: {e}", go_quote(path));
+                    eprintln!("Error marking {quoted} modified: {e}");
                     saw_error = true;
                 }
             }
@@ -429,7 +430,7 @@ fn git_rev_parse_show_prefix(cwd: &Path) -> Option<String> {
 /// A read-only file, such as a lockable one, is fine: on Unix its owner
 /// can set the time through a handle opened for reading. Windows needs
 /// one opened for writing, which is tried next.
-fn touch_mtime(cwd: &Path, path: &str) -> std::io::Result<()> {
+fn touch_mtime(cwd: &Path, path: &Path) -> std::io::Result<()> {
     let full = cwd.join(path);
     let now = std::time::SystemTime::now();
     let touched = std::fs::File::open(&full).and_then(|f| f.set_modified(now));

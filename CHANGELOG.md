@@ -22,6 +22,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   names aren't UTF-8, as arguments and with `--include-ref` and
   `--exclude-ref`, as upstream does. `git lfs migrate import --no-rewrite`
   accepts such file names. They refused them as invalid UTF-8.
+- A lockable file whose name isn't UTF-8 is made read-only by the hooks and
+  `git lfs track --lockable`, as upstream does. `git lfs track` no longer
+  fails with "Error marking ... modified" for such a file, and quotes its
+  name as upstream does.
 
 ## [0.16.0] - 2026-12-05
 

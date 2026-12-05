@@ -576,20 +576,22 @@ impl Repo<'_> {
     }
 
     /// Whether the owner can write to `path`.
-    pub fn is_writeable(&self, path: &str) -> bool {
+    pub fn is_writeable(&self, path: impl AsRef<Path>) -> bool {
         use std::os::unix::fs::PermissionsExt;
         let meta = std::fs::metadata(self.dir.join(path)).unwrap();
         meta.permissions().mode() & 0o200 != 0
     }
 
     #[track_caller]
-    pub fn assert_writeable(&self, path: &str) {
-        assert!(self.is_writeable(path), "{path} is read-only");
+    pub fn assert_writeable(&self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
+        assert!(self.is_writeable(path), "{path:?} is read-only");
     }
 
     #[track_caller]
-    pub fn refute_writeable(&self, path: &str) {
-        assert!(!self.is_writeable(path), "{path} is writeable");
+    pub fn refute_writeable(&self, path: impl AsRef<Path>) {
+        let path = path.as_ref();
+        assert!(!self.is_writeable(path), "{path:?} is writeable");
     }
 
     /// Stage everything and commit it.
