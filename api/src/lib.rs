@@ -93,10 +93,10 @@ pub use locks::{
     VerifyLocksRequest, VerifyLocksResponse,
 };
 pub use models::{Lock, Owner, Ref};
-pub use redirect::{http_client, user_agent};
 #[doc(hidden)]
 pub use redirect::{
-    is_credential_header, redirect_keeps_credentials, send_with_redirects, trace_request,
-    trace_response,
+    MAX_REDIRECTS, is_credential_header, redirect_keeps_credentials, send_with_redirects,
+    trace_request, trace_response,
 };
+pub use redirect::{http_client, user_agent};
 pub use ssh::{SharedSshResolver, SshAuth, SshResolver};

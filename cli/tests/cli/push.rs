@@ -1263,3 +1263,50 @@ fn push_object_id_to_a_server_that_is_down_fails() {
         "{run}"
     );
 }
+
+/// Batch requests and uploads follow ten redirects.
+#[test]
+fn push_follows_ten_redirects() {
+    let t = Test::new();
+    let repo = push_redirected(&t, "push-redirects", 10, 10);
+    repo.lfs(["push", "origin", "main"]).ok();
+}
+
+/// An eleventh redirect fails a batch request or an upload. Upstream
+/// follows any number, as NOTES.md records.
+#[test]
+fn push_fails_on_an_eleventh_redirect() {
+    let t = Test::new();
+    for (name, batch, upload) in [
+        ("push-redirects-batch", 11, 1),
+        ("push-redirects-upload", 1, 11),
+    ] {
+        let repo = push_redirected(&t, name, batch, upload);
+        repo.lfs(["push", "origin", "main"])
+            .fails()
+            .has("too many redirects");
+    }
+}
+
+/// A repository for `push_repo_setup` whose batch requests are
+/// redirected `batch` times and uploads `upload` times.
+fn push_redirected<'a>(t: &'a Test, name: &str, batch: usize, upload: usize) -> Repo<'a> {
+    let repo = push_repo_setup(t, name);
+    let url = t.server().url();
+    let chain = "redirect307/rel/".repeat(batch);
+    let lfs_url = format!("{url}/{chain}{name}.git/info/lfs");
+    repo.git(["config", "lfs.url", &lfs_url]).ok();
+    let key = format!("lfs.{lfs_url}.locksverify");
+    repo.git(["config", &key, "false"]).ok();
+    // Storage URLs go through `redirect307/objects`, which redirects once.
+    repo.git(["config", "lfs.transfer.enablehrefrewrite", "true"])
+        .ok();
+    let chain = "redirect307/rel/".repeat(upload - 1);
+    repo.git([
+        "config",
+        &format!("url.{url}/{chain}redirect307/objects/.insteadOf"),
+        &format!("{url}/storage/"),
+    ])
+    .ok();
+    repo
+}

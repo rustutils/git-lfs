@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use git_lfs_api::{
-    Action, Actions, ApiError, is_credential_header, send_with_redirects, trace_request,
-    trace_response, verbose_header_line,
+    Action, Actions, ApiError, RedirectError, is_credential_header, send_with_redirects,
+    trace_request, trace_response, verbose_header_line,
 };
 use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
@@ -533,7 +533,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     // to the new URL, even on another host.
     let mut href = upload_action.href.clone();
     let mut verbose_logged = false;
-    let mut redirects = 0u32;
+    let mut redirects = 0;
     // Cleared once a redirect leaves the original origin.
     let mut send_credentials = true;
     // Looked up for the action URL and kept across redirects, like upstream.
@@ -616,9 +616,10 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         trace_request(&request);
         let resp = http.execute(request).await?;
         trace_response(&resp);
-        if redirects < 10
-            && let Some(new_href) = follow_redirect(&resp, &href)
-        {
+        if let Some(new_href) = follow_redirect(&resp, &href) {
+            if redirects == git_lfs_api::MAX_REDIRECTS {
+                return Err(RedirectError::TooMany.into());
+            }
             if !redirect_keeps_credentials(&href, &new_href)? {
                 send_credentials = false;
             }

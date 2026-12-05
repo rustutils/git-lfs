@@ -157,7 +157,7 @@ pub enum TransferError {
     },
 
     /// A download or verify request was redirected from HTTPS to HTTP, or
-    /// too many times.
+    /// a request was redirected too many times.
     #[error(transparent)]
     Redirect(#[from] RedirectError),
 
@@ -473,6 +473,24 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Storage statuses use upstream's `defaultError` wording, with
+    /// `Fatal error:` for the 5xx statuses upstream treats as fatal.
+    #[test]
+    fn storage_status_messages() {
+        let url = "https://s/o";
+        for (status, message) in [
+            (400, "LFS: Client error: https://s/o"),
+            (418, "LFS: Client error https://s/o from HTTP 418"),
+            (500, "Fatal error: Server error: https://s/o"),
+            (501, "LFS: Not Implemented: https://s/o"),
+            (502, "Fatal error: Server error https://s/o from HTTP 502"),
+            (507, "LFS: Insufficient server storage: https://s/o"),
+            (509, "LFS: Bandwidth limit exceeded: https://s/o"),
+        ] {
+            assert_eq!(format_action_status(status, url), message, "{status}");
+        }
+    }
 
     #[test]
     fn ssh_statuses_are_retried_as_upstream() {

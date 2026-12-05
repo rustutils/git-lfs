@@ -10,9 +10,12 @@ use reqwest::{Client, Request, Response, StatusCode, Url};
 
 use crate::error::{ApiError, RedirectError};
 
-/// How many redirects one request may follow, as in upstream's
-/// `DoWithRedirect`.
-const MAX_REDIRECTS: usize = 2;
+/// How many redirects one request may follow, as with Go's and reqwest's
+/// own clients.
+///
+/// Upstream means to stop after two, but its check never trips, so it
+/// follows any number.
+pub const MAX_REDIRECTS: usize = 10;
 
 /// The `User-Agent` of every request, such as
 /// `git-lfs-rs/1.2.3 (linux x86_64)`.

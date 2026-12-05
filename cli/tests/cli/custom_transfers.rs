@@ -410,3 +410,65 @@ fn standalone_agent_without_custom_group_ignored_basic_transfers_not_ssh() {
 fn standalone_agent_without_custom_group_ignored_ssh_transfers() {
     standalone_agent_ignored("custom-transfer-standalone-ignored-ssh", "ssh", true);
 }
+
+/// A repository whose server offers `testcustom`, with the adapter
+/// configured and `.gitattributes` committed.
+fn custom_repo<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = t.remote_and_clone(name);
+    repo.git([
+        "config",
+        "lfs.customtransfer.testcustom.path",
+        "lfstest-customadapter",
+    ])
+    .ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.git(["add", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "Tracking"]).ok();
+    add_objects(&repo);
+    repo
+}
+
+/// With `lfs.basictransfersonly`, a configured custom adapter isn't used.
+#[test]
+fn custom_transfer_with_basic_transfers_only() {
+    let t = Test::new();
+    let repo = custom_repo(&t, "custom-transfer-basic-only");
+    repo.git(["config", "lfs.basictransfersonly", "true"]).ok();
+
+    traced(&repo, &["push", "origin", "main"])
+        .run()
+        .ok()
+        .lacks("started custom adapter process")
+        .has("Uploading LFS objects: 100% (12/12)");
+    repo.remove_local_objects();
+    traced(&repo, &["lfs", "fetch", "--all"])
+        .run()
+        .ok()
+        .lacks("started custom adapter process");
+    assert_local_objects(&repo, 12);
+}
+
+/// An adapter with `direction=download` is used for downloads only.
+#[test]
+fn custom_transfer_for_downloads_only() {
+    let t = Test::new();
+    let repo = custom_repo(&t, "custom-transfer-download-only");
+    repo.git([
+        "config",
+        "lfs.customtransfer.testcustom.direction",
+        "download",
+    ])
+    .ok();
+
+    traced(&repo, &["push", "origin", "main"])
+        .run()
+        .ok()
+        .lacks("started custom adapter process")
+        .has("Uploading LFS objects: 100% (12/12)");
+    repo.remove_local_objects();
+    traced(&repo, &["lfs", "fetch", "--all"])
+        .run()
+        .ok()
+        .has("started custom adapter process");
+    assert_local_objects(&repo, 12);
+}

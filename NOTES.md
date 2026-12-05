@@ -168,6 +168,9 @@ come from reading the code.
   like object transfers. Upstream only retries a 429 and fails at once on a
   5xx from the batch API, although it retries a 5xx from storage. A 502 or
   503 from a proxy is often gone in seconds.
+- **A request follows at most ten redirects**, then fails with `too many
+  redirects`. Upstream means to stop after two, but its check never trips,
+  so it follows a redirect loop forever.
 - **Retries after the first wait a random part of the backoff**, between
   half and all of it. Upstream waits the whole backoff every time, so
   clients that failed together retry together.

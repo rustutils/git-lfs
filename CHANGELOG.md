@@ -89,6 +89,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   for `git lfs ext list`, as upstream.
 - `git lfs env` shows an endpoint it can't resolve, such as one for
   `ssh:///repo`, as `<unknown>`, as upstream does. It left the line out.
+- Batch, lock, download and verify requests follow up to ten redirects.
+  They failed after two, where upstream follows any number.
 - `git lfs track` with no patterns lists what upstream lists: a line that
   sets another filter, such as `filter=git-crypt`, as excluded, and a
   lockable line under the tracked patterns. A line or macro whose last

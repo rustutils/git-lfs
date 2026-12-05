@@ -1177,3 +1177,367 @@ async fn failed_retry_round_keeps_what_succeeded() {
     assert_eq!(report.succeeded, vec![ABC_OID.to_owned()]);
     assert!(store.contains(Oid::from_hex(ABC_OID).unwrap()));
 }
+
+// ---------- response edge cases --------------------------------------------
+
+/// Mount a batch endpoint on `server` that answers with `objects`.
+async fn mount_batch(server: &MockServer, transfer: &str, objects: serde_json::Value) {
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "transfer": transfer, "objects": objects })),
+        )
+        .mount(server)
+        .await;
+}
+
+/// Upload `abc` against `server` with `config`, and return the report.
+async fn upload_abc(server: &MockServer, config: TransferConfig) -> git_lfs_transfer::Report {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::new(tmp.path().join("lfs"));
+    store.insert(&mut &ABC_BYTES[..]).unwrap();
+    let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
+    Transfer::new(api, store, config)
+        .upload(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
+        .await
+        .unwrap()
+}
+
+/// The one failure in `report`, as text.
+fn only_failure(report: &git_lfs_transfer::Report) -> String {
+    assert!(report.succeeded.is_empty(), "{report:?}");
+    assert_eq!(report.failed.len(), 1, "{report:?}");
+    report.failed[0].1.to_string()
+}
+
+/// A response with `size: 0` takes the size from the request, which the
+/// verify request then carries.
+#[tokio::test]
+async fn response_without_a_size_uses_the_requested_one() {
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "basic",
+        json!([{ "oid": ABC_OID, "size": 0, "actions": {
+            "upload": { "href": format!("{}/storage", server.uri()) },
+            "verify": { "href": format!("{}/verify", server.uri()) },
+        } }]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/storage"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/verify"))
+        .and(body_json(json!({ "oid": ABC_OID, "size": 3 })))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let report = upload_abc(&server, fast_config()).await;
+    assert!(report.is_complete_success(), "{:?}", report.failed);
+}
+
+/// A download object with neither actions nor an error fails.
+#[tokio::test]
+async fn download_without_actions_or_error_fails() {
+    let server = MockServer::start().await;
+    mount_batch(&server, "basic", json!([{ "oid": ABC_OID, "size": 3 }])).await;
+
+    let (_tmp, _store, transfer) = make_transfer(&server);
+    let report = transfer
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        only_failure(&report),
+        "server returned no download action for object"
+    );
+}
+
+/// The URL rewriter applies to the verify action too.
+#[tokio::test]
+async fn verify_href_is_rewritten() {
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "basic",
+        json!([{ "oid": ABC_OID, "size": 3, "actions": {
+            "upload": { "href": format!("{}/storage", server.uri()) },
+            "verify": { "href": "rewrite://verify" },
+        } }]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/storage"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/verify"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut config = fast_config();
+    let base = server.uri();
+    config.url_rewriter = Some(Arc::new(move |href: &str| {
+        href.replace("rewrite://", &format!("{base}/"))
+    }));
+    let report = upload_abc(&server, config).await;
+    assert!(report.is_complete_success(), "{:?}", report.failed);
+}
+
+/// A `Content-Type` in the upload action wins over the detected type.
+#[tokio::test]
+async fn upload_action_content_type_wins() {
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "basic",
+        json!([{ "oid": ABC_OID, "size": 3, "actions": { "upload": {
+            "href": format!("{}/storage", server.uri()),
+            "header": { "Content-Type": "application/x-test" },
+        } } }]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/storage"))
+        .and(wiremock::matchers::header(
+            "Content-Type",
+            "application/x-test",
+        ))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut config = fast_config();
+    config.detect_content_type = true;
+    let report = upload_abc(&server, config).await;
+    assert!(report.is_complete_success(), "{:?}", report.failed);
+    let put = &server.received_requests().await.unwrap()[1];
+    assert_eq!(put.headers.get_all("content-type").iter().count(), 1);
+}
+
+/// A failing verify request is sent `max_verifies` times, then the
+/// upload fails.
+#[tokio::test]
+async fn verify_is_tried_max_verifies_times() {
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "basic",
+        json!([{ "oid": ABC_OID, "size": 3, "actions": {
+            "upload": { "href": format!("{}/storage", server.uri()) },
+            "verify": { "href": format!("{}/verify", server.uri()) },
+        } }]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(path("/storage"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/verify"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(5)
+        .mount(&server)
+        .await;
+
+    let mut config = fast_config();
+    config.max_verifies = 5;
+    let report = upload_abc(&server, config).await;
+    only_failure(&report);
+}
+
+/// An upload follows ten redirects, and fails on an eleventh.
+#[tokio::test]
+async fn upload_follows_at_most_ten_redirects() {
+    for (hops, ok) in [(10, true), (11, false)] {
+        let server = MockServer::start().await;
+        mount_batch(
+            &server,
+            "basic",
+            json!([{ "oid": ABC_OID, "size": 3, "actions": { "upload": {
+                "href": format!("{}/hop/0", server.uri()),
+            } } }]),
+        )
+        .await;
+        for hop in 0..hops {
+            Mock::given(method("PUT"))
+                .and(path(format!("/hop/{hop}")))
+                .respond_with(
+                    ResponseTemplate::new(307)
+                        .insert_header("Location", format!("/hop/{}", hop + 1)),
+                )
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("PUT"))
+            .and(path(format!("/hop/{hops}")))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let report = upload_abc(&server, fast_config()).await;
+        if ok {
+            assert!(report.is_complete_success(), "{:?}", report.failed);
+        } else {
+            assert_eq!(only_failure(&report), "too many redirects");
+        }
+    }
+}
+
+/// Upload `abc` with tus, against a server whose HEAD answers with
+/// `upload_offset`, and return the report. No `PATCH` is expected.
+async fn tus_upload_with_offset(upload_offset: Option<&str>) -> git_lfs_transfer::Report {
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "tus",
+        json!([{ "oid": ABC_OID, "size": 3, "actions": { "upload": {
+            "href": format!("{}/storage", server.uri()),
+        } } }]),
+    )
+    .await;
+    let mut head = ResponseTemplate::new(200);
+    if let Some(offset) = upload_offset {
+        head = head.insert_header("Upload-Offset", offset);
+    }
+    Mock::given(method("HEAD"))
+        .and(path("/storage"))
+        .respond_with(head)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let mut config = fast_config();
+    config.tus = true;
+    upload_abc(&server, config).await
+}
+
+/// A tus.io server that has every byte, or more, gets no `PATCH`. A
+/// missing or invalid `Upload-Offset` fails the upload.
+#[tokio::test]
+async fn tus_upload_offsets() {
+    for offset in ["3", "4"] {
+        let report = tus_upload_with_offset(Some(offset)).await;
+        assert!(
+            report.is_complete_success(),
+            "{offset}: {:?}",
+            report.failed
+        );
+    }
+    let err = only_failure(&tus_upload_with_offset(None).await);
+    assert!(err.starts_with("missing Upload-Offset header"), "{err}");
+    let err = only_failure(&tus_upload_with_offset(Some("x")).await);
+    assert!(err.contains("\"x\""), "{err}");
+}
+
+// ---------- custom adapters ------------------------------------------------
+
+/// Download `abc` through a custom adapter, a shell script that answers
+/// `init` with `init` and the download request with the lines of `replies`,
+/// and return the failure. `{dir}` in a reply is the script's directory.
+#[cfg(unix)]
+async fn custom_download_failure(init: &str, replies: &[&str]) -> String {
+    use std::os::unix::fs::PermissionsExt;
+
+    let server = MockServer::start().await;
+    mount_batch(
+        &server,
+        "sh",
+        json!([{ "oid": ABC_OID, "size": 3, "actions": { "download": {
+            "href": format!("{}/storage", server.uri()),
+        } } }]),
+    )
+    .await;
+
+    let dir = TempDir::new().unwrap();
+    std::fs::write(dir.path().join("wrong"), "xyz").unwrap();
+    let mut script = format!("#!/bin/sh\nread line\necho '{init}'\nread line\n");
+    for reply in replies {
+        let reply = reply.replace("{dir}", dir.path().to_str().unwrap());
+        script.push_str(&format!("echo '{reply}'\n"));
+    }
+    script.push_str("read line\n");
+    let adapter = dir.path().join("adapter");
+    std::fs::write(&adapter, script).unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (_tmp, store, _) = make_transfer(&server);
+    let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
+    let mut config = fast_config();
+    config.custom_adapters = vec![git_lfs_transfer::CustomAdapter::new(
+        "sh",
+        adapter.to_str().unwrap(),
+    )];
+    let report = Transfer::new(api, store.clone(), config)
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
+        .await
+        .unwrap();
+    assert!(!store.contains(Oid::from_hex(ABC_OID).unwrap()));
+    only_failure(&report)
+}
+
+/// Each way a custom adapter can break the protocol fails the download
+/// with its own message.
+#[cfg(unix)]
+#[tokio::test]
+async fn custom_adapter_protocol_errors() {
+    let complete = |rest: &str| format!(r#"{{"event":"complete","oid":"{ABC_OID}"{rest}}}"#);
+    let cases: Vec<(&str, Vec<String>, String)> = vec![
+        (
+            r#"{"error":{"code":32,"message":"no init"}}"#,
+            vec![],
+            "error initializing custom adapter \"sh\" worker 0".into(),
+        ),
+        (
+            "{}",
+            vec![complete("")],
+            format!("sent no path for {ABC_OID}"),
+        ),
+        (
+            "{}",
+            vec![complete(r#","path":"{dir}/wrong""#)],
+            "downloaded file failed checks".into(),
+        ),
+        (
+            "{}",
+            vec![complete(r#","error":{"code":2,"message":"boom"}"#)],
+            format!("error transferring \"{ABC_OID}\""),
+        ),
+        (
+            "{}",
+            vec![r#"{"event":"progress","oid":"abc","bytesSoFar":1}"#.into()],
+            format!("unexpected OID \"abc\" in response, expecting \"{ABC_OID}\""),
+        ),
+        (
+            "{}",
+            vec![format!(r#"{{"event":"bogus","oid":"{ABC_OID}"}}"#)],
+            "invalid message \"bogus\" from custom adapter \"sh\"".into(),
+        ),
+        (
+            "{}",
+            vec!["not json".into()],
+            "the custom adapter sent a message that isn't valid JSON".into(),
+        ),
+    ];
+    for (init, replies, expected) in cases {
+        let replies: Vec<&str> = replies.iter().map(String::as_str).collect();
+        let err = custom_download_failure(init, &replies).await;
+        assert!(err.contains(&expected), "{replies:?}: {err}");
+    }
+}

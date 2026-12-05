@@ -651,7 +651,10 @@ pub(crate) fn redirect307(state: &State, req: &Request) -> Resp {
     let rest = parts.get(3..).unwrap_or(&[]).join("/");
     let mut stage = "batch-source";
     let location = match parts[2] {
-        "rel" => format!("/{rest}"),
+        // The query is kept, so that redirects can be chained in front of
+        // a route that reads it.
+        "rel" if req.query.is_empty() => format!("/{rest}"),
+        "rel" => format!("/{rest}?{}", req.query),
         "abs" => format!("{}/{rest}", state.url),
         "ssl" => format!("https://{}/{rest}", req.header("Host")),
         "objects" => {
