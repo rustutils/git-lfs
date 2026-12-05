@@ -179,39 +179,43 @@ fn emit(
     }
 }
 
-fn emit_default_line(p: &PointerEntry, cwd: &Path, opts: &Options) {
-    let name = p
-        .path
+/// The entry's path as its bytes, as upstream prints it.
+fn name_bytes(p: &PointerEntry) -> &[u8] {
+    p.path
         .as_deref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .unwrap_or_default()
+}
+
+/// Print `before`, the name's bytes, then `after` and a newline.
+fn print_with_name(before: &str, name: &[u8], after: &str) {
+    let mut line = before.as_bytes().to_vec();
+    line.extend_from_slice(name);
+    line.extend_from_slice(after.as_bytes());
+    line.push(b'\n');
+    crate::stdio::write_stdout_bytes(&line);
+}
+
+fn emit_default_line(p: &PointerEntry, cwd: &Path, opts: &Options) {
+    let name = name_bytes(p);
+    let size = if opts.show_size {
+        format!(" ({})", format_bytes(p.size))
+    } else {
+        String::new()
+    };
     if opts.name_only {
-        if opts.show_size {
-            println!("{} ({})", name, format_bytes(p.size));
-        } else {
-            println!("{name}");
-        }
+        print_with_name("", name, &size);
         return;
     }
 
     let oid = p.oid.to_string();
     let oid_short: &str = if opts.long { &oid } else { &oid[..10] };
     let marker = if file_present(cwd, p) { '*' } else { '-' };
-
-    if opts.show_size {
-        println!("{oid_short} {marker} {name} ({})", format_bytes(p.size));
-    } else {
-        println!("{oid_short} {marker} {name}");
-    }
+    print_with_name(&format!("{oid_short} {marker} "), name, &size);
 }
 
 fn emit_debug_block(p: &PointerEntry, store: &Store, cwd: &Path) {
-    let name = p
-        .path
-        .as_deref()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    println!("filepath: {name}");
+    print_with_name("filepath: ", name_bytes(p), "");
     println!("    size: {}", p.size);
     println!("checkout: {}", file_present(cwd, p));
     println!("download: {}", store.contains_with_size(p.oid, p.size));

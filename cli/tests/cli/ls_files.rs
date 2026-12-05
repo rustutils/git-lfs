@@ -793,3 +793,24 @@ fn ls_files_a_branch_that_is_not_utf8() {
         .ok()
         .has("b.dat");
 }
+
+/// A file whose name isn't UTF-8 is listed with its bytes, in each format
+/// but JSON, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn ls_files_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = tracked(&t, "repo-name-not-utf8");
+    std::fs::write(repo.path().join(OsStr::from_bytes(b"\xffa.dat")), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+
+    for args in [&[][..], &["--name-only"], &["--debug"], &["HEAD"]] {
+        let run = repo.lfs_command().args(["ls-files"]).args(args).run().ok();
+        let out = run.stdout_bytes();
+        assert!(out.windows(6).any(|w| w == b"\xffa.dat"), "{args:?}: {run}");
+    }
+}

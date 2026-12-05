@@ -26,6 +26,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `git lfs track --lockable`, as upstream does. `git lfs track` no longer
   fails with "Error marking ... modified" for such a file, and quotes its
   name as upstream does.
+- `git lfs ls-files` prints a file name that isn't UTF-8 with its bytes, as
+  upstream does, except in `--json`. It replaced them with U+FFFD.
 
 ## [0.16.0] - 2026-12-05
 
