@@ -229,6 +229,11 @@ come from reading the code.
   whose tip it rewrote. `git lfs migrate info` reports on HEAD in both.
 - **`git lfs status` on a detached HEAD prints `HEAD detached at <commit>`**,
   as `git status` does. Upstream prints `On branch HEAD`.
+- **`git lfs status` finds the working tree file of a name Git quotes**,
+  such as `"\377a.dat"` for `\xffa.dat`. Upstream looks for a file with
+  the quoted name, so it shows the file as deleted. Below the root, ours
+  makes the path relative before quoting it, as `git status` does, where
+  upstream joins `../` to the quoted name.
 - **On a detached HEAD, lock requests carry no ref.** The locking API's
   ref is a fully qualified ref on the server, and HEAD has none. Upstream
   sends `HEAD`.

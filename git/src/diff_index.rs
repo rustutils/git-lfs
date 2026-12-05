@@ -23,10 +23,16 @@ pub struct DiffEntry {
     pub status: char,
     /// Similarity score in percent, for a rename or copy.
     pub similarity: Option<u16>,
-    /// Path on the commit side.
+    /// Path on the commit side, with any bytes that aren't UTF-8
+    /// replaced.
     pub src_name: String,
-    /// New path, for a rename or copy.
+    /// New path, for a rename or copy, with any bytes that aren't UTF-8
+    /// replaced.
     pub dst_name: Option<String>,
+    /// [`src_name`](Self::src_name) with its bytes.
+    pub src_name_bytes: Vec<u8>,
+    /// [`dst_name`](Self::dst_name) with its bytes.
+    pub dst_name_bytes: Option<Vec<u8>>,
 }
 
 impl DiffEntry {
@@ -34,6 +40,13 @@ impl DiffEntry {
     /// or copy, [`src_name`](Self::src_name) otherwise.
     pub fn path(&self) -> &str {
         self.dst_name.as_deref().unwrap_or(&self.src_name)
+    }
+
+    /// [`path`](Self::path) with its bytes.
+    pub fn path_bytes(&self) -> &[u8] {
+        self.dst_name_bytes
+            .as_deref()
+            .unwrap_or(&self.src_name_bytes)
     }
 }
 
@@ -159,9 +172,6 @@ pub(crate) fn parse_raw(bytes: &[u8]) -> Result<Vec<RawEntry<'_>>, String> {
 }
 
 /// Parse `git diff-index -z` output.
-///
-/// Names are for display, so one that isn't UTF-8 has its other bytes
-/// replaced.
 fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, String> {
     let lossy = |name: &[u8]| String::from_utf8_lossy(name).into_owned();
     Ok(parse_raw(bytes)?
@@ -173,6 +183,8 @@ fn parse(bytes: &[u8]) -> Result<Vec<DiffEntry>, String> {
             similarity: raw.similarity,
             src_name: lossy(raw.src_name),
             dst_name: raw.dst_name.map(lossy),
+            src_name_bytes: raw.src_name.to_vec(),
+            dst_name_bytes: raw.dst_name.map(<[u8]>::to_vec),
         })
         .collect())
 }

@@ -16,6 +16,8 @@ use git_lfs_git::scanner::{PointerEntry, scan_pointers};
 use git_lfs_pointer::{Oid, Pointer};
 use serde::Serialize;
 
+use crate::env::git_quote;
+
 #[derive(Debug, thiserror::Error)]
 pub enum StatusError {
     #[error(transparent)]
@@ -117,7 +119,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
 
     match format {
         Format::Default => emit_default(
-            cwd,
+            repo,
             repo_root,
             refname,
             has_head,
@@ -125,8 +127,8 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
             &unstaged,
             push.as_ref(),
         ),
-        Format::Porcelain => emit_porcelain(&staged, &unstaged),
-        Format::Json => emit_json(repo_root, &staged, &unstaged),
+        Format::Porcelain => emit_porcelain(&staged, &unstaged, quote_path(repo)),
+        Format::Json => emit_json(repo_root, &staged, &unstaged, quote_path(repo)),
     }
 }
 
@@ -168,7 +170,7 @@ fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
 }
 
 fn emit_default(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     repo_root: &Path,
     refname: &str,
     has_head: bool,
@@ -176,6 +178,8 @@ fn emit_default(
     unstaged: &[DiffEntry],
     push: Option<&(String, Vec<PointerEntry>)>,
 ) -> Result<(), StatusError> {
+    let cwd = repo.cwd();
+    let quote_path = quote_path(repo);
     // Like upstream, there's no header line before the first commit.
     if has_head {
         if let Some(branch) = current_branch(cwd) {
@@ -205,26 +209,34 @@ fn emit_default(
     println!("Objects to be committed:");
     println!();
     for e in staged {
-        println!("\t{}", format_entry_line(cwd, repo_root, &mut batch, e)?);
+        print_entry_line(cwd, repo_root, &mut batch, e, quote_path)?;
     }
 
     println!();
     println!("Objects not staged for commit:");
     println!();
     for e in unstaged {
-        println!("\t{}", format_entry_line(cwd, repo_root, &mut batch, e)?);
+        print_entry_line(cwd, repo_root, &mut batch, e, quote_path)?;
     }
     // Upstream ends with a blank line.
     println!();
     Ok(())
 }
 
-fn format_entry_line(
+/// Whether names are quoted when they have bytes above 0x7f, as Git
+/// quotes them. Names are printed as Git prints them, as upstream prints
+/// them.
+fn quote_path(repo: &git_lfs_git::Repo) -> bool {
+    repo.config().bool("core.quotepath", true)
+}
+
+fn print_entry_line(
     cwd: &Path,
     repo_root: &Path,
     batch: &mut CatFileBatch,
     e: &DiffEntry,
-) -> Result<String, StatusError> {
+    quote_path: bool,
+) -> Result<(), StatusError> {
     let from = blob_info_from(repo_root, batch, e)?;
     let to = blob_info_to(repo_root, batch, e)?;
 
@@ -240,16 +252,17 @@ fn format_entry_line(
     };
 
     // diff-index paths are repo-relative. Show them relative to `cwd`.
-    let display_src = display_path(cwd, repo_root, &e.src_name);
-    let path_part = match e.status {
-        'R' | 'C' => format!(
-            "{} -> {}",
-            display_src,
-            display_path(cwd, repo_root, e.dst_name.as_deref().unwrap_or(&e.src_name))
-        ),
-        _ => display_src,
-    };
-    Ok(format!("{path_part} {info}"))
+    let show =
+        |name: &[u8]| git_quote(&display_path(cwd, repo_root, name), quote_path).into_owned();
+    let mut line = b"\t".to_vec();
+    line.extend_from_slice(&show(&e.src_name_bytes));
+    if matches!(e.status, 'R' | 'C') {
+        line.extend_from_slice(b" -> ");
+        line.extend_from_slice(&show(e.path_bytes()));
+    }
+    line.extend_from_slice(format!(" {info}\n").as_bytes());
+    crate::stdio::write_stdout_bytes(&line);
+    Ok(())
 }
 
 fn render_blob(b: &BlobInfo) -> String {
@@ -259,31 +272,38 @@ fn render_blob(b: &BlobInfo) -> String {
     }
 }
 
-fn emit_porcelain(staged: &[DiffEntry], unstaged: &[DiffEntry]) -> Result<(), StatusError> {
+fn emit_porcelain(
+    staged: &[DiffEntry],
+    unstaged: &[DiffEntry],
+    quote_path: bool,
+) -> Result<(), StatusError> {
     // Like upstream, a path that is both staged and unstaged is shown
     // with its unstaged change.
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<&[u8]> = HashSet::new();
     for e in unstaged.iter().chain(staged.iter()) {
-        let name = e.dst_name.as_deref().unwrap_or(&e.src_name).to_owned();
-        if !seen.insert(name) {
+        if !seen.insert(e.path_bytes()) {
             continue;
         }
-        println!("{}", porcelain_line(e));
+        let mut line = porcelain_line(e, quote_path);
+        line.push(b'\n');
+        crate::stdio::write_stdout_bytes(&line);
     }
     Ok(())
 }
 
-fn porcelain_line(e: &DiffEntry) -> String {
-    match e.status {
-        'R' | 'C' => format!(
-            "{}  {} -> {}",
-            e.status,
-            e.src_name,
-            e.dst_name.as_deref().unwrap_or(&e.src_name)
-        ),
-        'M' => format!(" {} {}", e.status, e.src_name),
-        _ => format!("{}  {}", e.status, e.src_name),
+fn porcelain_line(e: &DiffEntry, quote_path: bool) -> Vec<u8> {
+    let src = git_quote(&e.src_name_bytes, quote_path);
+    let mut line = match e.status {
+        'M' => format!(" {} ", e.status),
+        _ => format!("{}  ", e.status),
     }
+    .into_bytes();
+    line.extend_from_slice(&src);
+    if matches!(e.status, 'R' | 'C') {
+        line.extend_from_slice(b" -> ");
+        line.extend_from_slice(&git_quote(e.path_bytes(), quote_path));
+    }
+    line
 }
 
 #[derive(Debug, Serialize)]
@@ -302,7 +322,11 @@ fn emit_json(
     repo_root: &Path,
     staged: &[DiffEntry],
     unstaged: &[DiffEntry],
+    quote_path: bool,
 ) -> Result<(), StatusError> {
+    // JSON holds text, so a name left unquoted with `core.quotepath` off
+    // has the bytes that aren't UTF-8 replaced.
+    let show = |name: &[u8]| String::from_utf8_lossy(&git_quote(name, quote_path)).into_owned();
     let mut batch = CatFileBatch::spawn(repo_root)?;
     let mut files = std::collections::BTreeMap::new();
     for e in unstaged.iter().chain(staged.iter()) {
@@ -310,11 +334,11 @@ fn emit_json(
         if from.kind != BlobKind::Lfs {
             continue;
         }
-        let key = e.dst_name.as_deref().unwrap_or(&e.src_name).to_owned();
+        let key = show(e.path_bytes());
         let entry = match e.status {
             'R' | 'C' => JsonEntry {
                 status: e.status.to_string(),
-                from: Some(e.src_name.clone()),
+                from: Some(show(&e.src_name_bytes)),
             },
             _ => JsonEntry {
                 status: e.status.to_string(),
@@ -331,14 +355,11 @@ fn emit_json(
 /// path, as upstream does.
 fn subtract(a: &[DiffEntry], b: &[DiffEntry]) -> Vec<DiffEntry> {
     let key = |e: &DiffEntry| {
-        format!(
-            "{}:{}:{}",
-            e.src_sha,
-            e.dst_sha,
-            e.dst_name.as_deref().unwrap_or(&e.src_name)
-        )
+        let mut key = format!("{}:{}:", e.src_sha, e.dst_sha).into_bytes();
+        key.extend_from_slice(e.path_bytes());
+        key
     };
-    let exclude: HashSet<String> = b.iter().map(key).collect();
+    let exclude: HashSet<Vec<u8>> = b.iter().map(key).collect();
     a.iter()
         .filter(|e| !exclude.contains(&key(e)))
         .cloned()
@@ -352,31 +373,31 @@ fn subtract(a: &[DiffEntry], b: &[DiffEntry]) -> Vec<DiffEntry> {
 /// above `cwd` becomes a `..`. From `sub/deep`, `sub/deep/a` shows as `a`
 /// and `sub/b` as `../b`. Falls back to the repo-relative path if either
 /// directory can't be canonicalized.
-fn display_path(cwd: &Path, repo_root: &Path, repo_rel: &str) -> String {
+fn display_path(cwd: &Path, repo_root: &Path, repo_rel: &[u8]) -> Vec<u8> {
     let (Ok(cwd_abs), Ok(root_abs)) = (cwd.canonicalize(), repo_root.canonicalize()) else {
-        return repo_rel.to_owned();
+        return repo_rel.to_vec();
     };
     let Ok(rel_in_repo) = cwd_abs.strip_prefix(&root_abs) else {
-        return repo_rel.to_owned();
+        return repo_rel.to_vec();
     };
-    let from: Vec<String> = rel_in_repo
+    let from: Vec<&[u8]> = rel_in_repo
         .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .map(|c| c.as_os_str().as_encoded_bytes())
         .collect();
     relativize(&from, repo_rel)
 }
 
 /// The path `to` as seen from the directory with the components `from`,
 /// both relative to the same directory.
-fn relativize(from: &[String], to: &str) -> String {
-    let to: Vec<&str> = to.split('/').collect();
+fn relativize(from: &[&[u8]], to: &[u8]) -> Vec<u8> {
+    let to: Vec<&[u8]> = to.split(|&b| b == b'/').collect();
     let shared = from
         .iter()
         .zip(&to)
         .take_while(|(from, to)| from == to)
         .count();
-    let mut out = "../".repeat(from.len() - shared);
-    out.push_str(&to[shared..].join("/"));
+    let mut out = b"../".repeat(from.len() - shared);
+    out.extend_from_slice(&to[shared..].join(&b'/'));
     out
 }
 
@@ -422,7 +443,7 @@ fn blob_info_from(
     } else {
         &e.src_sha
     };
-    blob_info(repo_root, batch, blob_sha, &e.src_name)
+    blob_info(repo_root, batch, blob_sha, &e.src_name_bytes)
 }
 
 /// Classify the destination side of a change.
@@ -433,15 +454,14 @@ fn blob_info_to(
     batch: &mut CatFileBatch,
     e: &DiffEntry,
 ) -> Result<BlobInfo, StatusError> {
-    let name = e.dst_name.as_deref().unwrap_or(&e.src_name);
-    blob_info(repo_root, batch, &e.dst_sha, name)
+    blob_info(repo_root, batch, &e.dst_sha, e.path_bytes())
 }
 
 fn blob_info(
     repo_root: &Path,
     batch: &mut CatFileBatch,
     sha: &str,
-    name: &str,
+    name: &[u8],
 ) -> Result<BlobInfo, StatusError> {
     if !is_zero_sha(sha) {
         let Some(blob) = batch.read(sha)? else {
@@ -465,7 +485,7 @@ fn blob_info(
     }
 
     // An all-zero ID means the working-tree file.
-    let path = repo_root.join(name);
+    let path = repo_root.join(crate::ref_args::from_bytes(name));
     // Hashed as it's read, so a large file isn't held in memory.
     let hashed = std::fs::File::open(&path).and_then(|mut file| {
         git_lfs_pointer::copy_and_hash(&mut file, &mut std::io::sink())
@@ -514,8 +534,8 @@ mod tests {
         e.src_sha = "a".into();
         e.dst_sha = "b".into();
         e.status = 'M';
-        e.src_name = "f.txt".into();
-        assert_eq!(porcelain_line(&e), " M f.txt");
+        e.src_name_bytes = b"f.txt".into();
+        assert_eq!(porcelain_line(&e, true), b" M f.txt");
     }
 
     #[test]
@@ -525,9 +545,10 @@ mod tests {
         e.dst_sha = "b".into();
         e.status = 'R';
         e.similarity = Some(86);
-        e.src_name = "old".into();
-        e.dst_name = Some("new".into());
-        assert_eq!(porcelain_line(&e), "R  old -> new");
+        e.src_name_bytes = b"old".into();
+        e.dst_name_bytes = Some(b"n\xffw".into());
+        assert_eq!(porcelain_line(&e, true), b"R  old -> \"n\\377w\"");
+        assert_eq!(porcelain_line(&e, false), b"R  old -> n\xffw");
     }
 
     #[test]
@@ -538,6 +559,7 @@ mod tests {
             e.dst_sha = "dst".into();
             e.status = status;
             e.src_name = src.into();
+            e.src_name_bytes = src.into();
             e
         };
         let a = vec![mk('M', "a"), mk('M', "b"), mk('M', "c")];
@@ -550,10 +572,10 @@ mod tests {
 
     #[test]
     fn relativize_drops_shared_directories() {
-        let from = |dir: &str| -> Vec<String> {
+        let from = |dir: &'static str| -> Vec<&'static [u8]> {
             dir.split('/')
                 .filter(|c| !c.is_empty())
-                .map(str::to_owned)
+                .map(str::as_bytes)
                 .collect()
         };
         for (dir, path, shown) in [
@@ -568,7 +590,8 @@ mod tests {
             ("sub/deep", "other/a.dat", "../../other/a.dat"),
             ("sub/deep", "subx/a.dat", "../../subx/a.dat"),
         ] {
-            assert_eq!(relativize(&from(dir), path), shown, "{path} from {dir:?}");
+            let shown_now = relativize(&from(dir), path.as_bytes());
+            assert_eq!(shown_now, shown.as_bytes(), "{path} from {dir:?}");
         }
     }
 }

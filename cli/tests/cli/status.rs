@@ -527,3 +527,37 @@ fn status_staged_rename() {
         serde_json::json!({ "files": { "sub/b.dat": { "status": "R", "from": "a.dat" } } })
     );
 }
+
+/// A file whose name isn't ASCII is quoted as Git quotes it, as in
+/// upstream, which takes the names Git prints. With `core.quotepath` off,
+/// the name is printed with its bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn status_a_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = tracked(&t, "status-not-utf8");
+    let name = OsStr::from_bytes(b"\xffa.dat");
+    std::fs::write(repo.path().join(name), "a\n").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+    std::fs::write(repo.path().join(name), "b\n").unwrap();
+    repo.git(["add", "."]).ok();
+
+    let run = repo.lfs(["status"]).ok();
+    run.has(&format!("\t\"\\377a.dat\" (LFS: {} -> LFS: ", short("a\n")));
+    let run = repo.lfs(["status", "--porcelain"]).ok();
+    assert_eq!(run.stdout(), " M \"\\377a.dat\"\n", "{run}");
+    let run = repo.lfs(["status", "--json"]).ok();
+    assert_eq!(
+        run.stdout(),
+        "{\"files\":{\"\\\"\\\\377a.dat\\\"\":{\"status\":\"M\"}}}\n",
+        "{run}"
+    );
+    let run = repo
+        .git(["-c", "core.quotepath=false", "lfs", "status", "--porcelain"])
+        .ok();
+    assert_eq!(run.stdout_bytes(), b" M \xffa.dat\n", "{run}");
+}

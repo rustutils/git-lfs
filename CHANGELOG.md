@@ -41,6 +41,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs fsck` prints a file name that isn't UTF-8 with its bytes in a
   corrupt object's line, and `fsck` and `git lfs checkout` quote names as
   upstream does where they quote them. They replaced such bytes with U+FFFD.
+- `git lfs status` quotes file names as Git does, as upstream does, so a
+  name with bytes above 0x7f, such as `café.dat`, prints as
+  `"caf\303\251.dat"`. Set `core.quotepath` to false to print the bytes.
 
 ## [0.16.0] - 2026-12-05
 
