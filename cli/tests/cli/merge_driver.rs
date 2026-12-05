@@ -229,3 +229,66 @@ fn merge_driver_outside_git_repository() {
     assert_eq!(run.code(), Some(128), "{run}");
     assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
 }
+
+/// `merge-driver` without one of its four file options, or with an empty
+/// one, says they're all needed and exits 2.
+#[test]
+fn merge_driver_without_all_options_fails() {
+    let t = Test::new();
+    let repo = t.init("merge-driver-options");
+    let mut args = vec!["merge-driver"];
+    for opt in ["--ancestor", "--current", "--other", "--output"] {
+        for run_args in [args.clone(), [&args[..], &[opt, ""]].concat()] {
+            let run = repo.lfs(&run_args);
+            assert_eq!(run.code(), Some(2), "{run}");
+            assert_eq!(
+                run.stderr(),
+                "the --ancestor, --current, --other, and --output options are mandatory\n",
+                "{run}"
+            );
+        }
+        args.extend([opt, "x"]);
+    }
+}
+
+/// `merge-driver` with an input whose object it can't download fails with
+/// the download error and leaves the output alone. Upstream merges as if
+/// the input were empty, as NOTES.md records.
+#[test]
+fn merge_driver_with_a_failing_fetch_fails() {
+    let t = Test::new();
+    let repo = t.init("merge-driver-fetch");
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
+        .ok();
+    repo.write("ancestor", "one\n");
+    let current = crate::harness::oid("one\ntwo\n");
+    repo.write("current.ptr", crate::harness::pointer(&current, 8));
+    repo.write("other", "zero\none\n");
+    repo.write("output", "untouched\n");
+
+    let run = repo.lfs([
+        "merge-driver",
+        "--ancestor",
+        "ancestor",
+        "--current",
+        "current.ptr",
+        "--other",
+        "other",
+        "--output",
+        "output",
+    ]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(
+        run.stderr()
+            .lines()
+            .any(|l| l.contains("batch response: ") && l.contains(&format!("127.0.0.1:{port}"))),
+        "{run}"
+    );
+    assert_eq!(repo.read("output"), "untouched\n");
+}

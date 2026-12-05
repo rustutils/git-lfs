@@ -202,6 +202,10 @@ come from reading the code.
 - **`git lfs checkout --to` downloads the object of the stage it writes**
   when it isn't local, as the smudge filter would. Upstream fails, so
   during a merge the other branch's object has to be fetched first.
+- **`git lfs merge-driver` fails when it can't download an input's
+  object**, and leaves the output alone. Upstream ignores the error and
+  merges as if that input were empty, so its result has the object's
+  content missing or in conflict.
 
 ## Deferred improvements
 

@@ -48,6 +48,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   They failed with "no resolvable refs to migrate".
 - `git lfs pointer` with both `--pointer` and `--stdin` exits 1, as
   upstream does. It exited 2.
+- `git lfs merge-driver` with an empty `--ancestor`, `--current`, `--other`
+  or `--output` says the four are needed, as upstream does. It failed with
+  "No such file or directory".
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

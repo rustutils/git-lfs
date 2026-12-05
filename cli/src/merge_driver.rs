@@ -52,12 +52,21 @@ pub struct MergeDriverOpts<'a> {
     pub marker_size: u32,
 }
 
-pub fn run(repo: &git_lfs_git::Repo, opts: &MergeDriverOpts<'_>) -> Result<u8, MergeDriverError> {
-    let (ancestor, current, other, output) =
-        match (opts.ancestor, opts.current, opts.other, opts.output) {
-            (Some(o), Some(a), Some(b), Some(out)) => (o, a, b, out),
-            _ => return Err(MergeDriverError::MissingOptions),
-        };
+pub fn run<'a>(
+    repo: &git_lfs_git::Repo,
+    opts: &MergeDriverOpts<'a>,
+) -> Result<u8, MergeDriverError> {
+    // An empty value counts as missing, as in upstream.
+    let given = |v: Option<&'a str>| v.filter(|v| !v.is_empty());
+    let (ancestor, current, other, output) = match (
+        given(opts.ancestor),
+        given(opts.current),
+        given(opts.other),
+        given(opts.output),
+    ) {
+        (Some(o), Some(a), Some(b), Some(out)) => (o, a, b, out),
+        _ => return Err(MergeDriverError::MissingOptions),
+    };
 
     let store = crate::open_store_with_alternates(repo)?;
     let extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
