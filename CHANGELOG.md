@@ -8,6 +8,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- Each release has a `SHA256SUMS` file with the checksums of its files, and
+  `SHA256SUMS.asc`, its signature with the key that signs the APT and RPM
+  repositories. The README says how to check a download.
+
 ### Fixed
 
 - The commands that work on a repository refuse one whose

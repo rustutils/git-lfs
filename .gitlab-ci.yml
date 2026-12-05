@@ -38,13 +38,6 @@ variables:
       paths:
         - .cargo/registry/cache
         - .cargo/registry/index
-    - &cache-bin
-      key:
-        files: [.gitlab-ci.yml]
-      paths:
-        - .cargo/bin
-        - .cargo/.crates.toml
-        - .cargo/.crates2.json
     # One per job, so jobs don't overwrite each other's entries.
     - &cache-sccache
       key: sccache-$CI_JOB_NAME
@@ -209,32 +202,99 @@ test-windows:
     - cargo test --locked --no-fail-fast -p git-lfs-pointer -p git-lfs-store -p git-lfs-git
       -p git-lfs-creds -p git-lfs-api -p git-lfs-transfer -p git-lfs-filter
 
-package:
-  extends: .rust
-  stage: package
-  cache:
-    - *cache-registry
-    - *cache-bin
-    - *cache-sccache
+# The package jobs run on tags. To try them on a branch, run a pipeline for
+# it with the variable PACKAGE set to 1.
+.package-rules:
   rules:
-    - if: $CI_COMMIT_TAG
-      when: on_success
-    # Lets you test packaging on a branch without tagging.
-    - when: manual
-      allow_failure: true
+    - if: $CI_COMMIT_TAG || $PACKAGE == "1"
+
+.package-build:
+  extends: [.rust, .package-rules]
+  stage: package
   before_script:
     - !reference [.rust, before_script]
     - apk add --no-cache zig zstd just zip tar cargo-zigbuild
-    - cargo install --locked --version "$CARGO_DEB_VERSION" cargo-deb
-    - cargo install --locked --version "$CARGO_GENERATE_RPM_VERSION" cargo-generate-rpm
-  script:
     # Rust newer than 1.94 passes --fix-cortex-a53-843419 when linking for
     # aarch64 musl, which zig rejects. Build with the rust-version from
     # Cargo.toml until cargo-zigbuild filters it out.
     - export RUSTUP_TOOLCHAIN=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-    - just package
+  artifacts:
+    paths:
+      - target/dist/
+    # The package job collects these.
+    expire_in: 1 day
+
+# One job per target, so they build in parallel.
+package-target:
+  extends: .package-build
+  parallel:
+    matrix:
+      - TARGET:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-gnullvm
+          - aarch64-pc-windows-gnullvm
+  cache:
+    - *cache-registry
+    - key: sccache-package-$TARGET
+      paths:
+        - .sccache
+    # Per target, since only the Linux jobs install cargo-deb and
+    # cargo-generate-rpm.
+    - key:
+        files: [.gitlab-ci.yml]
+        prefix: bin-$TARGET
+      paths:
+        - .cargo/bin
+        - .cargo/.crates.toml
+        - .cargo/.crates2.json
+  script:
+    - |
+      case $TARGET in
+        *-linux-musl)
+          cargo install --locked --version "$CARGO_DEB_VERSION" cargo-deb
+          cargo install --locked --version "$CARGO_GENERATE_RPM_VERSION" cargo-generate-rpm
+          ;;
+      esac
+    - just package-target "$TARGET"
     - sccache --show-stats || true
+
+package-source:
+  extends: .package-build
+  script:
+    - just package-source
+    - sccache --show-stats || true
+
+# Collects the files of the jobs above, adds SHA256SUMS and signs it with
+# the key in the SIGNING_KEY file variable, as the packages project does. The
+# release jobs link to this job's artifacts by its name.
+package:
+  extends: .package-rules
+  stage: package
+  image: alpine:$ALPINE_VERSION
+  needs:
+    - job: package-target
+      artifacts: true
+    - job: package-source
+      artifacts: true
+  script:
+    - apk add --no-cache bash coreutils gnupg just
+    - just package-checksums
+    - |
+      if [ -n "${SIGNING_KEY:-}" ]; then
+        gpg --batch --import "$SIGNING_KEY"
+        cd target/dist
+        gpg --batch --armor --detach-sign -o SHA256SUMS.asc SHA256SUMS
+        gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+        cd "$CI_PROJECT_DIR"
+      elif [ -n "${CI_COMMIT_TAG:-}" ]; then
+        echo "SIGNING_KEY isn't set, so SHA256SUMS can't be signed" >&2
+        exit 1
+      fi
+    - cat target/dist/SHA256SUMS
   artifacts:
     paths:
       - target/dist/

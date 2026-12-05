@@ -29,7 +29,7 @@ gen:
 # (x86_64, aarch64), and windows-gnullvm (x86_64, aarch64) using
 # cargo-zigbuild, then bundles per-target tarballs (and zips for
 # windows). Linux musl targets additionally produce .deb and .rpm
-# packages via cargo-deb / cargo-generate-rpm.
+# packages via cargo-deb and cargo-generate-rpm.
 #
 # Each bundle ships the binary plus the generated man pages, LICENSE.md,
 # and README.md, laid out under bin/ and share/ so it untars cleanly
@@ -37,34 +37,47 @@ gen:
 #
 # Requires: cargo-zigbuild, zig, zstd, zip, cargo-deb, cargo-generate-rpm.
 
+targets := (
+    "x86_64-unknown-linux-musl aarch64-unknown-linux-musl " +
+    "x86_64-apple-darwin aarch64-apple-darwin " +
+    "x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm"
+)
+
 # Build release artifacts (binaries, .deb, .rpm) into target/dist/.
 package:
-    #!/usr/bin/env bash
-    set -euo pipefail
     rm -rf target/dist
-    mkdir -p target/dist
+    just package-source
+    for target in {{ targets }}; do just package-target "$target"; done
+    just package-checksums
 
-    # Generate man pages once; same files ship with every per-target bundle.
+# Generate the man pages every bundle ships into target/man.
+package-man:
     cargo run -p xtask --release --locked -- gen-man target/man
 
-    build() {
-        local target=$1
-        rustup target add "$target"
-        cargo zigbuild -p git-lfs --release --locked --target "$target"
-    }
+# Bundle the source with the man pages into target/dist/.
+package-source: package-man
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target/dist
+    version=$(cargo pkgid --locked -p git-lfs | awk -F'@' '{print $NF}')
+    name="git-lfs-$version"
+    out="target/dist/$name.tar"
+    git archive --prefix="$name/" -o "$out" HEAD
+    tar -rf "$out" --transform "s|^target/man|$name/man|" target/man/git-lfs*.1
+    zstd --force --rm "$out"
 
-    bundle_source() {
-        local version=$(cargo pkgid --locked -p git-lfs | awk -F'@' '{print $NF}')
-        local name="git-lfs-$version"
-        local out="target/dist/$name.tar"
-
-        git archive --prefix="$name/" -o "$out" HEAD
-        tar -rf "$out" --transform "s|^target/man|$name/man|" target/man/git-lfs*.1
-        zstd --force --rm "$out"
-    }
+# Build and bundle one target into target/dist/.
+package-target TARGET: package-man
+    #!/usr/bin/env bash
+    set -euo pipefail
+    target={{ TARGET }}
+    arch=${target%%-*}
+    mkdir -p target/dist
+    rustup target add "$target"
+    cargo zigbuild -p git-lfs --release --locked --target "$target"
 
     bundle_unix() {
-        local target=$1 arch=$2 os=$3
+        local os=$1
         local name="git-lfs-$arch-$os"
         local stage="target/dist/.stage-$name"
         rm -rf "$stage"
@@ -75,15 +88,14 @@ package:
         cp target/man/git-lfs*.1            "$stage/$name/share/man/man1/"
         cp LICENSE.md README.md             "$stage/$name/share/doc/git-lfs/"
         tar -C "$stage" -cf "target/dist/$name.tar" "$name"
-        zstd --rm "target/dist/$name.tar"
+        zstd --force --rm "target/dist/$name.tar"
         rm -rf "$stage"
     }
 
     bundle_windows() {
-        local target=$1 arch=$2
         local name="git-lfs-$arch-windows"
         local stage="target/dist/.stage-$name"
-        rm -rf "$stage"
+        rm -rf "$stage" "target/dist/$name.zip"
         mkdir -p "$stage/$name"
         cp "target/$target/release/git-lfs.exe" "$stage/$name/"
         cp target/man/git-lfs*.1                "$stage/$name/"
@@ -92,34 +104,36 @@ package:
         rm -rf "$stage"
     }
 
-    bundle_source
+    case $target in
+        *-linux-musl)
+            # A static binary tarball plus .deb and .rpm.
+            bundle_unix linux
+            # --no-strip: rustc already stripped (profile.release.strip=true),
+            # and cargo-deb's strip uses the host binutils, which fails on
+            # cross-arch.
+            cargo deb -p git-lfs --target "$target" --no-build --no-strip \
+                -o target/dist/
+            # cargo-generate-rpm's "-p" flag takes a folder, not a package name.
+            cargo generate-rpm -p cli --target "$target" -o target/dist/
+            ;;
+        *-apple-darwin)
+            bundle_unix darwin
+            ;;
+        *-windows-gnullvm)
+            # gnullvm targets pair MinGW headers with the LLVM linker, which
+            # zigbuild produces natively.
+            bundle_windows
+            ;;
+        *)
+            echo "no bundle for $target" >&2
+            exit 1
+            ;;
+    esac
 
-    # Linux musl: static binary tarball plus .deb and .rpm.
-    for arch in x86_64 aarch64; do
-        target="$arch-unknown-linux-musl"
-        build "$target"
-        bundle_unix "$target" "$arch" "linux"
-        # --no-strip: rustc already stripped (profile.release.strip=true);
-        # cargo-deb's strip uses the host binutils which fails on cross-arch.
-        cargo deb -p git-lfs --target "$target" --no-build --no-strip -o target/dist/
-        # cargo-generate-rpm's "-p" flag takes a folder, not a package name.
-        cargo generate-rpm -p cli --target "$target" -o target/dist/
-    done
-
-    # macOS: tarball only (cargo-deb / generate-rpm don't apply).
-    for arch in x86_64 aarch64; do
-        target="$arch-apple-darwin"
-        build "$target"
-        bundle_unix "$target" "$arch" "darwin"
-    done
-
-    # Windows: zip with .exe. gnullvm targets pair MinGW headers with
-    # the LLVM linker, which zigbuild produces natively.
-    for arch in x86_64 aarch64; do
-        target="$arch-pc-windows-gnullvm"
-        build "$target"
-        bundle_windows "$target" "$arch"
-    done
+# Write the checksums of the files in target/dist/ to SHA256SUMS there.
+package-checksums:
+    cd target/dist && rm -f SHA256SUMS SHA256SUMS.asc \
+        && sha256sum -- * > SHA256SUMS
 
 # Remove cargo build artifacts and shell-test scratch state.
 clean:
