@@ -1,7 +1,7 @@
 //! Ask several credential helpers in order.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
@@ -15,7 +15,9 @@ use crate::query::Query;
 /// A helper whose fill fails doesn't stop the chain, but it isn't asked
 /// again, for fill, approve, or reject. Under `GIT_TRACE`, fill prints
 /// `credential fill error: <err>` to stderr. If no helper finds
-/// credentials, fill returns the last error.
+/// credentials, fill returns the last error, as
+/// [`HelperError::Shared`]. That includes an error from an earlier fill, so
+/// a caller still learns why a helper that's no longer asked failed.
 ///
 /// Approve stops at the first error too, and then rejects the credentials
 /// in the helpers before it, so a cache doesn't keep what a later helper
@@ -31,6 +33,8 @@ pub struct HelperChain {
     helpers: Vec<Box<dyn Helper>>,
     /// The helpers whose fill failed, by index.
     failed: Mutex<HashSet<usize>>,
+    /// The error of the last fill that failed.
+    last_failure: Mutex<Option<Arc<HelperError>>>,
 }
 
 impl HelperChain {
@@ -39,6 +43,7 @@ impl HelperChain {
         Self {
             helpers,
             failed: Mutex::new(HashSet::new()),
+            last_failure: Mutex::new(None),
         }
     }
 
@@ -70,7 +75,6 @@ impl Helper for HelperChain {
         query: &Query,
         ctx: &FillContext,
     ) -> Result<Option<Credentials>, HelperError> {
-        let mut last_err: Option<HelperError> = None;
         for (i, h) in self.active() {
             match h.fill_with_context(query, ctx) {
                 Ok(Some(c)) => return Ok(Some(c)),
@@ -78,13 +82,13 @@ impl Helper for HelperChain {
                 Err(e) => {
                     self.failed.lock().unwrap().insert(i);
                     log::trace!("credential fill error: {}", crate::error::one_line(&e));
-                    last_err = Some(e);
+                    *self.last_failure.lock().unwrap() = Some(Arc::new(e));
                     continue;
                 }
             }
         }
-        match last_err {
-            Some(e) => Err(e),
+        match self.last_failure.lock().unwrap().clone() {
+            Some(e) => Err(HelperError::Shared(e)),
             None => Ok(None),
         }
     }
@@ -232,6 +236,22 @@ mod tests {
         chain.approve(&q(), &c).unwrap();
         chain.reject(&q(), &c).unwrap();
         assert_eq!(*calls.lock().unwrap(), ["fill"]);
+    }
+
+    /// A fill that finds nothing because a helper failed before, and isn't
+    /// asked again, returns that helper's error.
+    #[test]
+    fn fill_after_a_failed_helper_returns_its_error() {
+        let chain = HelperChain::new(vec![Box::new(Counting {
+            fails: &["fill"],
+            ..Default::default()
+        })]);
+        for _ in 0..2 {
+            let err = chain.fill(&q()).unwrap_err();
+            assert!(matches!(err, HelperError::Shared(_)), "{err:?}");
+            assert_eq!(err.to_string(), "fill failed");
+        }
+        assert_eq!(HelperChain::new(Vec::new()).fill(&q()).unwrap(), None);
     }
 
     #[test]

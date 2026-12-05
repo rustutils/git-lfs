@@ -198,6 +198,10 @@ come from reading the code.
   without a port: `machine ::1` for `http://[::1]/` and
   `http://[::1]:8080/`. Upstream only removes the brackets when the URL
   has a port.
+- **An error for credentials that weren't found says why, when a helper
+  failed**, such as for a carriage return in the URL's path, with the hint
+  to set `credential.protectProtocol=false`. Upstream says only that the
+  credentials weren't found, and shows the reason under `GIT_TRACE`.
 - **The `User-Agent` is `git-lfs-rs/<version>`**, not upstream's
   `git-lfs/<version>`, so a server can tell the two clients apart. A
   server that only accepts `git-lfs/` needs fixing on its side. Until it

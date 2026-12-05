@@ -76,6 +76,29 @@ fn credentials_rejected_with_carriage_return() {
     t.assert_server_objects(&test_name, &[&oid("a")], &[]);
 }
 
+/// Without `GIT_TRACE`, the push's error says why the credentials were
+/// refused, with the hint for a carriage return. The lock check before the
+/// push is refused first, so this checks the reason survives to the batch
+/// request.
+#[test]
+fn credentials_refused_say_why() {
+    for (byte, reason, hint) in [('\r', "carriage return", true), ('\n', "newline", false)] {
+        let name = "protect-why";
+        let (t, _) = setup(name, byte);
+        let run = t
+            .repo(name)
+            .lfs_command()
+            .args(["push", "origin", "main"])
+            .merged()
+            .run()
+            .fails();
+        let cause = format!("  -> credential value for path contains {reason}: ");
+        assert_eq!(run.count(&cause), 1, "{run}");
+        let hint_line = "hint: If this is intended, set `credential.protectProtocol=false`";
+        assert_eq!(run.count(hint_line), usize::from(hint), "{run}");
+    }
+}
+
 #[test]
 fn credentials_rejected_with_null_byte() {
     let name = "protect-null";

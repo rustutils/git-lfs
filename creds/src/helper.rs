@@ -107,6 +107,13 @@ pub enum HelperError {
     /// Any other failure, from a helper outside this crate.
     #[error(transparent)]
     Other(Box<dyn std::error::Error + Send + Sync>),
+    /// An error that's returned more than once.
+    ///
+    /// [`HelperChain`](crate::HelperChain) returns a fill error this way,
+    /// and again on a later fill that finds nothing, since it doesn't ask
+    /// that helper again.
+    #[error(transparent)]
+    Shared(std::sync::Arc<HelperError>),
 }
 
 /// What makes a credential value unsafe to send to a helper.

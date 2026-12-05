@@ -312,6 +312,7 @@ impl Hint for git_lfs_creds::HelperError {
                 problem: git_lfs_creds::InvalidValue::CarriageReturn,
                 ..
             } => Some("If this is intended, set `credential.protectProtocol=false`".into()),
+            Self::Shared(e) => e.hint(),
             _ => None,
         }
     }

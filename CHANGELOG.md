@@ -22,6 +22,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- When credentials can't be asked for, such as for a URL with a carriage return
+  in its path, the error says why, with the hint to set
+  `credential.protectProtocol=false`. Before, it only said the credentials
+  weren't found.
 - `git lfs prune`, and `git lfs migrate export`, which prunes afterwards, work
   with Git before 2.36, which has no `git worktree list -z`.
 - Git LFS works in submodules that Git before 2.40 recurses into with
