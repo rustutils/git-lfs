@@ -213,7 +213,7 @@ test-windows:
   stage: package
   before_script:
     - !reference [.rust, before_script]
-    - apk add --no-cache zig zstd just zip tar cargo-zigbuild
+    - apk add --no-cache zig zstd zip tar cargo-zigbuild
     # Rust newer than 1.94 passes --fix-cortex-a53-843419 when linking for
     # aarch64 musl, which zig rejects. Build with the rust-version from
     # Cargo.toml until cargo-zigbuild filters it out.
@@ -259,13 +259,13 @@ package-target:
           cargo install --locked --version "$CARGO_GENERATE_RPM_VERSION" cargo-generate-rpm
           ;;
       esac
-    - just package-target "$TARGET"
+    - scripts/package.sh target "$TARGET"
     - sccache --show-stats || true
 
 package-source:
   extends: .package-build
   script:
-    - just package-source
+    - scripts/package.sh source
     - sccache --show-stats || true
 
 # Collects the files of the jobs above, adds SHA256SUMS and signs it with
@@ -281,8 +281,8 @@ package:
     - job: package-source
       artifacts: true
   script:
-    - apk add --no-cache bash coreutils gnupg just
-    - just package-checksums
+    - apk add --no-cache bash coreutils gnupg
+    - scripts/package.sh checksums
     - |
       if [ -n "${SIGNING_KEY:-}" ]; then
         gpg --batch --import "$SIGNING_KEY"
