@@ -335,20 +335,15 @@ pub fn fetch(
 
     // The JSON output includes the batch actions, which the transfer
     // queue doesn't return, so `--json` sends one extra batch request.
-    let batch_resp =
-        if opts.json {
-            use git_lfs_api::{BatchRequest, Operation};
-            let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-            if let Some(r) = git_lfs_git::refs::current_refspec(repo)?.map(git_lfs_api::Ref::new) {
-                req = req.with_ref(r);
-            }
-            let api = fetcher.api_client().map_err(FetchCommandError::Fetch)?;
-            Some(fetcher.runtime_block_on(api.batch(&req)).map_err(
-                |e: git_lfs_api::ApiError| FetchCommandError::Fetch(e.to_string().into()),
-            )?)
-        } else {
-            None
-        };
+    let batch_resp = if opts.json {
+        Some(
+            fetcher
+                .batch(git_lfs_api::Operation::Download, to_fetch.clone())
+                .map_err(FetchCommandError::Fetch)?,
+        )
+    } else {
+        None
+    };
 
     fetcher.set_progress_names(&paths);
     if !opts.json {
@@ -439,21 +434,15 @@ fn run_dry_run_with_json(
     paths: std::collections::HashMap<String, PathBuf>,
     store: &Store,
 ) -> Result<FetchOutcome, FetchCommandError> {
-    use git_lfs_api::{BatchRequest, Operation};
-    let mut req = BatchRequest::new(Operation::Download, to_fetch.clone());
-    if let Some(r) = git_lfs_git::refs::current_refspec(repo)?.map(git_lfs_api::Ref::new) {
-        req = req.with_ref(r);
-    }
     let fetcher = LfsFetcher::from_repo_with_remote(
         repo,
         store,
         remote,
         git_lfs_git::endpoint::Operation::Download,
     )?;
-    let api = fetcher.api_client().map_err(FetchCommandError::Fetch)?;
     let resp = fetcher
-        .runtime_block_on(api.batch(&req))
-        .map_err(|e: git_lfs_api::ApiError| FetchCommandError::Fetch(e.to_string().into()))?;
+        .batch(git_lfs_api::Operation::Download, to_fetch.clone())
+        .map_err(FetchCommandError::Fetch)?;
     fetcher.persist_access_mode();
     print_json_transfers(store, &to_fetch, &paths, Some(&resp))?;
     Ok(FetchOutcome::default())

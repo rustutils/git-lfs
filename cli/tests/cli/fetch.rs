@@ -145,6 +145,45 @@ fn fetch_json() {
     );
 }
 
+/// `fetch --json`, with and without `--dry-run`, against an LFS server
+/// nothing listens on fails with the batch error and why, and prints no
+/// JSON.
+#[test]
+fn fetch_json_from_a_server_that_is_down_says_why() {
+    let t = Test::new();
+    let clone = clone(&t);
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    clone
+        .git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
+        .ok();
+
+    for args in [&["fetch", "--json"][..], &["fetch", "--json", "--dry-run"]] {
+        let run = clone.lfs(args);
+        assert_eq!(run.code(), Some(2), "{args:?}\n{run}");
+        assert_eq!(run.stdout(), "", "{args:?}\n{run}");
+        let stderr = run.stderr();
+        let lines: Vec<&str> = stderr.lines().collect();
+        let headline = lines
+            .iter()
+            .position(|l| {
+                l.contains("batch response: ") && l.contains(&format!("127.0.0.1:{port}"))
+            })
+            .unwrap_or_else(|| panic!("no headline for {args:?}\n{run}"));
+        assert!(
+            lines[headline + 1..]
+                .iter()
+                .any(|l| l.starts_with("  -> Connection refused")),
+            "{args:?}\n{run}"
+        );
+    }
+    clone.refute_local_object(&oid("a"));
+}
+
 #[test]
 fn fetch_refetch() {
     let t = Test::new();

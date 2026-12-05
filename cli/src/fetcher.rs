@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use crate::http_client::ClientError;
 use git_lfs_api::{
-    Auth, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver, SshAuth, SshResolver,
+    Auth, BatchResponse, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver,
+    SshAuth, SshResolver,
 };
 use git_lfs_creds::{
     AskpassHelper, CachingHelper, GitCredentialHelper, Helper, HelperChain, NetrcCredentialHelper,
@@ -338,21 +339,6 @@ impl LfsFetcher {
         })
     }
 
-    /// The API client, or the error from resolving the endpoint.
-    pub fn api_client(&self) -> Result<&ApiClient, FetchError> {
-        self.api
-            .as_ref()
-            .map_err(|e| -> FetchError { Box::new(e.clone()) })
-    }
-
-    /// Run a future on the fetcher's runtime.
-    ///
-    /// fetch uses it to send its own batch request for `--json` and
-    /// `--dry-run`.
-    pub fn runtime_block_on<F: std::future::Future>(&self, fut: F) -> F::Output {
-        self.runtime.block_on(fut)
-    }
-
     /// Run the lock check that push and pre-push do before uploading.
     ///
     /// The lock client follows `lfs.<url>.sshtransfer` like transfers do,
@@ -412,11 +398,7 @@ impl LfsFetcher {
         if specs.is_empty() || self.standalone {
             return Ok(HashSet::new());
         }
-        let transfer = self.transfer()?;
-        let resp = self
-            .runtime
-            .block_on(transfer.batch(Operation::Upload, specs, self.refspec.clone()))
-            .map_err(|e| -> FetchError { e.to_string().into() })?;
+        let resp = self.batch(Operation::Upload, specs)?;
         Ok(resp
             .objects
             .into_iter()
@@ -438,17 +420,26 @@ impl LfsFetcher {
         if specs.is_empty() || self.standalone {
             return Ok(HashSet::new());
         }
-        let transfer = self.transfer()?;
-        let resp = self
-            .runtime
-            .block_on(transfer.batch(Operation::Download, specs, self.refspec.clone()))
-            .map_err(|e| -> FetchError { e.to_string().into() })?;
+        let resp = self.batch(Operation::Download, specs)?;
         Ok(resp
             .objects
             .into_iter()
             .filter(|o| o.actions.is_some() && o.error.is_none())
             .map(|o| o.oid)
             .collect())
+    }
+
+    /// Send one batch request for `specs` and return the server's
+    /// response, without transferring anything.
+    pub fn batch(
+        &self,
+        op: Operation,
+        specs: Vec<ObjectSpec>,
+    ) -> Result<BatchResponse, FetchError> {
+        let transfer = self.transfer()?;
+        self.runtime
+            .block_on(transfer.batch(op, specs, self.refspec.clone()))
+            .map_err(|e| -> FetchError { Box::new(e) })
     }
 
     fn transfer(&self) -> Result<&Transfer, FetchError> {
