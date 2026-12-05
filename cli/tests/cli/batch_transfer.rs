@@ -329,3 +329,97 @@ fn batch_transfers_with_ssh_endpoint_and_multiple_branches_git_lfs_transfer() {
     assert_ssh_transfer_sessions(&run, name, "download", 2, CONCURRENT_TRANSFERS);
     repo.lfs(["fsck"]).ok();
 }
+
+/// An error status from a pure SSH server is reported with upstream's
+/// wording and the server's message, for each command.
+#[test]
+fn batch_transfers_with_ssh_endpoint_report_error_statuses() {
+    for (fetch, command, expected) in [
+        (
+            false,
+            "batch",
+            "batch response: status 500 from server (injected failure)",
+        ),
+        (
+            true,
+            "batch",
+            "batch response: status 500 from server (injected failure)",
+        ),
+        (true, "get-object", "got status 500 when fetching OID"),
+        (false, "put-object", "got status 500 when uploading OID"),
+        (
+            false,
+            "verify-object",
+            "got status 500 when verifying upload OID",
+        ),
+    ] {
+        let t = Test::new();
+        t.pure_ssh();
+        let name = format!("batch-ssh-status-{command}-{fetch}");
+        let repo = commit_files(&t, &name, &["test.dat"]);
+        repo.git(["config", "lfs.url", &t.ssh_remote(&name)]).ok();
+        repo.git(["config", "lfs.transfer.maxRetries", "1"]).ok();
+        let args: &[&str] = if fetch {
+            repo.lfs(["push", "origin", "main"]).ok();
+            repo.remove_local_objects();
+            &["fetch"]
+        } else {
+            &["push", "origin", "main"]
+        };
+        repo.lfs_command()
+            .args(args)
+            .env("LFSTEST_TRANSFER_FAIL", format!("{command} 500"))
+            .merged()
+            .run()
+            .fails()
+            .has(expected);
+    }
+}
+
+/// With `lfs.sshtransfer=always`, a pure SSH connection that fails stops
+/// the transfer, with no fallback to HTTP as with `negotiate`, and its
+/// error is reported. Upstream reports that `git-lfs-authenticate` is
+/// disabled instead, as NOTES.md records.
+#[test]
+fn batch_transfers_with_ssh_transfer_always_do_not_fall_back() {
+    for (setting, transfer, expected) in [
+        ("negotiate", "version 500", None),
+        (
+            "always",
+            "version 500",
+            Some("Unable to negotiate version with remote side (unexpected status 500"),
+        ),
+        ("always", "missing", Some("git-lfs-transfer")),
+    ] {
+        let t = Test::new();
+        let fail = match transfer {
+            "missing" => "",
+            fail => {
+                t.pure_ssh();
+                fail
+            }
+        };
+        let name = format!("batch-ssh-transfer-{setting}");
+        let repo = commit_files(&t, &name, &["test.dat"]);
+        repo.lfs(["push", "origin", "main"]).ok();
+        repo.remove_local_objects();
+        repo.git(["config", "lfs.url", &t.ssh_remote(&name)]).ok();
+        repo.git(["config", "lfs.sshtransfer", setting]).ok();
+
+        let run = repo
+            .lfs_command()
+            .args(["fetch"])
+            .env("GIT_TRACE", "1")
+            .env("LFSTEST_TRANSFER_FAIL", fail)
+            .merged()
+            .run()
+            .fails();
+        match expected {
+            None => assert!(run.count("HTTP: POST") > 0, "{run}"),
+            Some(expected) => {
+                assert_eq!(run.count("HTTP: POST"), 0, "{run}");
+                run.has(expected);
+            }
+        }
+    }
+}

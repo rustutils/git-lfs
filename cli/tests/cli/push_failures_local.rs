@@ -163,3 +163,42 @@ fn push_reject_corrupt_object_lfs_allowincompletepush_default() {
 fn push_reject_corrupt_object_lfs_allowincompletepush_default_git_lfs_transfer() {
     reject_corrupt_object("push-ssh-reject-corrupt-object-default", Transport::Ssh);
 }
+
+/// Over SSH with `git-lfs-authenticate`, a push asks the server whether it
+/// has the objects missing locally, and one it has doesn't stop the push.
+#[test]
+fn push_missing_object_the_server_has_over_git_lfs_authenticate() {
+    let t = Test::new();
+    let name = "push-authenticate-missing-on-server";
+    let repo = setup(&t, name, Transport::Http, "other");
+    let url = t.remote_url(name).replace("http://", "ssh://git@");
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    repo.delete_local_object(&oid("other"));
+
+    push(&repo, Transport::Http)
+        .ok()
+        .has(&format!("git-lfs-authenticate /{name} upload"))
+        .lacks("missing locally and on remote");
+    t.assert_server_objects(name, &[&oid("present"), &oid("other")], &[]);
+}
+
+/// A failed batch request while checking for objects missing locally
+/// fails the push.
+#[test]
+fn push_missing_object_with_a_failing_batch_fails() {
+    let t = Test::new();
+    let name = "push-ssh-missing-batch-fails";
+    let repo = setup(&t, name, Transport::Ssh, "missing");
+    repo.delete_local_object(&oid("missing"));
+
+    repo.command("git")
+        .args(["push", "origin", "main"])
+        .env("LFSTEST_TRANSFER_FAIL", "batch 500")
+        .merged()
+        .run()
+        .fails()
+        .has("batch response: status 500 from server (injected failure)")
+        .lacks("missing locally and on remote");
+    t.refute_remote_object(name, &oid("present"));
+}

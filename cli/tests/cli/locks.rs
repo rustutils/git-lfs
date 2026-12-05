@@ -1,6 +1,6 @@
 //! `t-locks.sh`.
 
-use crate::harness::{Repo, Run, Test};
+use crate::harness::{Repo, Run, Test, oid};
 
 /// Lock `path`, check the server has the lock, and return its ID.
 fn lock(t: &Test, repo: &Repo, name: &str, path: &str) -> String {
@@ -411,4 +411,100 @@ fn verify_locks_with_a_server_error() {
     let run = repo.lfs(["locks", "--verify"]);
     assert_eq!(run.code(), Some(2), "{run}");
     assert_eq!(run.stdout(), "", "{run}");
+}
+
+/// A clone of `name` whose LFS URL is the pure SSH server, with `count`
+/// locks on `lock-<n>.dat` written into the server's lock store, in
+/// `lfstest-git-lfs-transfer`'s format.
+fn ssh_locks_setup<'a>(t: &'a Test, name: &str, count: usize) -> Repo<'a> {
+    t.pure_ssh();
+    t.remote_with_file(name, "f.dat");
+    let repo = t.clone(name, name);
+    repo.git(["config", "lfs.url", &t.ssh_remote(name)]).ok();
+    let locks = t.remote_dir(name).join("lfs/locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    for n in 0..count {
+        let path = format!("lock-{n}.dat");
+        std::fs::write(
+            locks.join(oid(format!("v1:{path}"))),
+            format!("v1:1:{path}"),
+        )
+        .unwrap();
+    }
+    repo
+}
+
+/// Over pure SSH, `locks` follows the server's cursor past its page of 100
+/// locks, with and without `--verify`, and `--limit` stops it early.
+#[test]
+fn locks_over_pure_ssh_follow_the_cursor() {
+    let t = Test::new();
+    let repo = ssh_locks_setup(&t, "locks-ssh-pages", 105);
+
+    assert_lines(&repo.lfs(["locks"]).ok(), 105);
+    let run = repo.lfs(["locks", "--verify"]).ok();
+    assert_lines(&run, 105);
+    assert_eq!(run.count("O lock-"), 105, "{run}");
+    assert_lines(&repo.lfs(["locks", "--limit", "3"]).ok(), 3);
+    assert_lines(&repo.lfs(["locks", "--verify", "--limit", "3"]).ok(), 3);
+}
+
+/// Over pure SSH, `locks --id` and `locks --path` find one lock, and a
+/// path without a lock, which the server answers with 404, lists nothing.
+/// The server ignores `id`, as scutiger's does, so upstream lists every
+/// lock, as NOTES.md records.
+#[test]
+fn locks_over_pure_ssh_by_id_and_path() {
+    let t = Test::new();
+    let repo = ssh_locks_setup(&t, "locks-ssh-filters", 3);
+    let id = oid("v1:lock-1.dat");
+
+    let run = repo.lfs(["locks", "--id", &id]).ok();
+    assert_lines(&run, 1);
+    run.has("lock-1.dat");
+    let run = repo.lfs(["locks", "--path", "lock-2.dat"]).ok();
+    assert_lines(&run, 1);
+    run.has("lock-2.dat");
+    assert_eq!(repo.lfs(["locks", "--path", "f.dat"]).ok().stdout(), "");
+}
+
+/// Over pure SSH, locking a locked file fails with the server's message,
+/// in upstream's words.
+#[test]
+fn lock_over_pure_ssh_conflict() {
+    let t = Test::new();
+    let repo = ssh_locks_setup(&t, "lock-ssh-conflict", 0);
+    repo.lfs(["lock", "f.dat"]).ok();
+    let run = repo.lfs(["lock", "f.dat"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Locking f.dat failed: server unable to create lock: conflict");
+}
+
+/// When the local lock cache can't be read, `track --lockable` asks the
+/// server which locks are ours, following its cursor: a file whose lock is
+/// past the first page stays writable, and the others become read-only.
+/// Upstream's cache is another file, as NOTES.md records, so it doesn't
+/// take this path.
+#[test]
+fn track_lockable_finds_held_locks_past_the_first_page() {
+    let t = Test::new();
+    let repo = ssh_locks_setup(&t, "track-lockable-ssh-pages", 105);
+    // The server lists locks in ID order, 100 to a page.
+    let last = (0..105)
+        .map(|n| format!("lock-{n}.dat"))
+        .max_by_key(|path| oid(format!("v1:{path}")))
+        .unwrap();
+    repo.write(&last, "locked\n");
+    repo.write("free.dat", "free\n");
+    repo.git(["add", &last, "free.dat"]).ok();
+    repo.git(["commit", "-m", "add files"]).ok();
+    repo.write(".git/lfs/cache/locks.json", "{not json");
+
+    repo.lfs(["track", "--lockable", "*.dat"]).ok();
+    let readonly = |path: &str| {
+        let meta = std::fs::metadata(repo.path().join(path)).unwrap();
+        meta.permissions().readonly()
+    };
+    assert!(!readonly(&last), "{last} is read-only");
+    assert!(readonly("free.dat"), "free.dat is writable");
 }

@@ -110,10 +110,10 @@ pub enum ProtocolError {
     #[error("malformed status code in {0:?}")]
     MalformedStatus(String),
     /// The server didn't offer version 1, the only one there is.
-    #[error("remote did not advertise version=1")]
+    #[error("Unable to negotiate version with remote side (missing version=1)")]
     NoVersion1,
     /// The server refused version 1.
-    #[error("version negotiation returned status {status}; {}", match .message {
+    #[error("Unable to negotiate version with remote side (unexpected status {status}; {})", match .message {
         Some(m) => format!("server said: {m:?}"),
         None => "no error provided".to_owned(),
     })]

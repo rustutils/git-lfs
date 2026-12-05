@@ -89,6 +89,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   for `git lfs ext list`, as upstream.
 - `git lfs env` shows an endpoint it can't resolve, such as one for
   `ssh:///repo`, as `<unknown>`, as upstream does. It left the line out.
+- `git lfs lock` on a file someone has locked says `server unable to create
+  lock: <message>`, as upstream does.
+- `git lfs locks --id` over pure SSH lists only that lock. Scutiger's
+  server ignores the ID and returns every lock.
+- Errors from a pure SSH server use upstream's wording, such as `batch
+  response: status 500 from server (...)` and `got status 404 when fetching
+  OID ...`.
 - Batch, lock, download and verify requests follow up to ten redirects.
   They failed after two, where upstream follows any number.
 - `git lfs track` with no patterns lists what upstream lists: a line that

@@ -83,6 +83,11 @@ come from reading the code.
 
 ### Minor differences from upstream
 
+- **The lock cache is `.git/lfs/cache/locks.json`.** Upstream keeps it in
+  `.git/lfs/lockcache.db`, in Go's own encoding, so after switching from
+  upstream the locks it cached are forgotten until `git lfs lock` or
+  `git lfs locks` runs again. Until then the hooks make those files
+  read-only.
 - `git lfs migrate import` doesn't print upstream's progress lines, such as
   `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
   It prints the old ref values and a summary instead.
@@ -168,6 +173,13 @@ come from reading the code.
   like object transfers. Upstream only retries a 429 and fails at once on a
   5xx from the batch API, although it retries a 5xx from storage. A 502 or
   503 from a proxy is often gone in seconds.
+- **With `lfs.sshtransfer=always`, a failed pure SSH connection is
+  reported**, such as a missing `git-lfs-transfer`. Upstream reports that
+  `git-lfs-authenticate` has been disabled by request, which doesn't say
+  what went wrong.
+- **`git lfs locks --id` over pure SSH lists only that lock.** Scutiger's
+  `git-lfs-transfer` ignores the `id` argument, and upstream lists every
+  lock it returns.
 - **A request follows at most ten redirects**, then fails with `too many
   redirects`. Upstream means to stop after two, but its check never trips,
   so it follows a redirect loop forever.

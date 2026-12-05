@@ -127,7 +127,7 @@ pub fn lock(
             }
             Err(LockClientError::Conflict { existing, message }) => {
                 // Upstream's wording, which `t-lock.sh` checks.
-                eprintln!("Locking {path} failed: {message}");
+                eprintln!("Locking {path} failed: server unable to create lock: {message}");
                 if let Some(owner) = existing.as_ref().and_then(|l| l.owner.as_ref()) {
                     eprintln!("  Lock owner: {}", owner.name);
                 }

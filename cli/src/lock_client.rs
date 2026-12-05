@@ -330,7 +330,13 @@ impl SshLockClient {
         let resp = ssh_lock::list(guard.connection(), &f)?;
         // A whole response was read, whatever its status.
         guard.release();
-        translate_list_response(resp, filter.path.is_some())
+        let mut page = translate_list_response(resp, filter.path.is_some())?;
+        // Scutiger ignores the `id` argument and lists every lock, so the
+        // page is filtered here.
+        if let Some(id) = &filter.id {
+            page.locks.retain(|lock| &lock.id == id);
+        }
+        Ok(page)
     }
 
     fn verify_locks(&self, req: &VerifyLocksRequest) -> Result<VerifyPage, LockClientError> {

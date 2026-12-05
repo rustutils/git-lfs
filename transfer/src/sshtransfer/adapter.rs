@@ -55,14 +55,16 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
             .read_status_with_lines()
             .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&status) {
-            let detail = oid_lines.first().cloned().unwrap_or_default();
+            let detail = oid_lines
+                .first()
+                .map_or("no message provided", String::as_str);
             // The whole reply was read, so the connection can go on, as
             // in upstream. Ending it could end the one the others share.
             guard.release();
             return Err(TransferError::SshStatus {
                 command: SshCommand::Batch,
                 status,
-                message: format!("SSH batch returned status {status}: {detail}"),
+                message: format!("batch response: status {status} from server ({detail})"),
             });
         }
         let mut server_hash: Option<String> = None;
@@ -210,7 +212,7 @@ pub async fn download(
             return Err(TransferError::SshStatus {
                 command: SshCommand::GetObject,
                 status,
-                message: format!("get-object {oid_owned} returned status {status}: {detail}"),
+                message: format!("got status {status} when fetching OID {oid_owned}: {detail}"),
             });
         }
 
@@ -342,12 +344,20 @@ pub async fn upload(
             .read_status_with_lines()
             .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&status) {
-            let detail = lines.first().cloned().unwrap_or_default();
+            let message = match (status, lines.first()) {
+                (403, _) => format!("Received status {status}"),
+                (429, _) | (_, None) => {
+                    format!("got status {status} when uploading OID {oid_owned}")
+                }
+                (_, Some(line)) => {
+                    format!("got status {status} when uploading OID {oid_owned}: {line}")
+                }
+            };
             guard.release();
             return Err(TransferError::SshStatus {
                 command: SshCommand::PutObject,
                 status,
-                message: format!("put-object {oid_owned} returned status {status}: {detail}"),
+                message,
             });
         }
 
@@ -361,12 +371,15 @@ pub async fn upload(
             .read_status_with_lines()
             .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&vstatus) {
-            let detail = vlines.first().cloned().unwrap_or_default();
+            let mut message = format!("got status {vstatus} when verifying upload OID {oid_owned}");
+            if let Some(line) = vlines.first() {
+                message = format!("{message}: {line}");
+            }
             guard.release();
             return Err(TransferError::SshStatus {
                 command: SshCommand::VerifyObject,
                 status: vstatus,
-                message: format!("verify-object {oid_owned} returned status {vstatus}: {detail}"),
+                message,
             });
         }
         guard.release();
