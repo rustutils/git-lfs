@@ -1969,3 +1969,35 @@ fn migrate_import_a_branch_that_is_not_utf8() {
     assert_ne!(after, before);
     repo.assert_pointer(&after, "b.txt", &oid("b\n"), 2);
 }
+
+/// An `--include` pattern that isn't UTF-8 converts the files it names, as
+/// in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn migrate_import_include_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = t.init("import-include-not-utf8");
+    std::fs::write(repo.path().join(OsStr::from_bytes(b"\xffa.txt")), "a\n").unwrap();
+    repo.write("b.txt", "b\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add files"]).ok();
+
+    repo.lfs([
+        OsStr::new("migrate"),
+        OsStr::new("import"),
+        OsStr::from_bytes(b"--include=\xff*"),
+    ])
+    .ok();
+    let pointer = repo
+        .git([
+            OsStr::new("cat-file"),
+            OsStr::new("-p"),
+            OsStr::from_bytes(b"HEAD:\xffa.txt"),
+        ])
+        .ok();
+    assert!(pointer.stdout().contains(&oid("a\n")), "{pointer}");
+    assert_eq!(repo.blob("HEAD", "b.txt").as_deref(), Some("b\n"));
+}

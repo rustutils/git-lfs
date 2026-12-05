@@ -814,3 +814,30 @@ fn ls_files_a_file_that_is_not_utf8() {
         assert!(out.windows(6).any(|w| w == b"\xffa.dat"), "{args:?}: {run}");
     }
 }
+
+/// `--include` and `--exclude` patterns that aren't UTF-8 match the files
+/// they name, as in upstream.
+#[cfg(target_os = "linux")]
+#[test]
+fn ls_files_include_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = tracked(&t, "repo-include-not-utf8");
+    std::fs::write(repo.path().join(OsStr::from_bytes(b"\xffa.dat")), "a\n").unwrap();
+    repo.write("b.dat", "b\n");
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add files"]).ok();
+
+    let run = repo
+        .lfs([OsStr::new("ls-files"), OsStr::from_bytes(b"-I\xff*")])
+        .ok();
+    assert!(run.stdout_bytes().ends_with(b" \xffa.dat\n"), "{run}");
+    run.lacks("b.dat");
+    let run = repo
+        .lfs([OsStr::new("ls-files"), OsStr::from_bytes(b"-X\xff*")])
+        .ok();
+    assert_eq!(run.stdout().lines().count(), 1, "{run}");
+    run.has("b.dat");
+}

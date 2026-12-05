@@ -31,6 +31,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs checkout`, `git lfs lock` and `git lfs unlock` accept a path
   that isn't UTF-8, as upstream does, and `lock` and `unlock` print it with
   its bytes. They refused it as invalid UTF-8.
+- `--include` and `--exclude` patterns that aren't UTF-8 are accepted by
+  `git lfs fetch`, `pull`, `ls-files` and `migrate`, as upstream does, and
+  match the files they name.
 
 ## [0.16.0] - 2026-12-05
 

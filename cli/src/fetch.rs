@@ -624,8 +624,11 @@ pub(crate) fn path_passes_filter(
 /// directories.
 ///
 /// So `big/b/b1.big` matches `big/b/*.big`, `b*.big`, and `big/b`, much
-/// like upstream's `filepathfilter`.
+/// like upstream's `filepathfilter`. The path is matched as text, with
+/// bytes that aren't UTF-8 replaced, as the patterns are.
 fn matches_with_prefix(path: &Path, set: &GlobSet) -> bool {
+    let text = path.to_string_lossy();
+    let path = Path::new(text.as_ref());
     if set.is_match(path) {
         return true;
     }

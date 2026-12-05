@@ -1073,3 +1073,24 @@ fn fetch_on_a_branch_tracking_a_local_branch() {
 
     repo.assert_local_object(&oid("a.dat\n"), 6);
 }
+
+/// `--include` and `--exclude` patterns that aren't UTF-8 are accepted, as
+/// in upstream. Nothing matches the include here, and the exclude leaves
+/// everything in.
+#[cfg(target_os = "linux")]
+#[test]
+fn fetch_include_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let clone = clone(&t);
+    clone
+        .lfs([OsStr::new("fetch"), OsStr::from_bytes(b"-I\xff*")])
+        .ok();
+    clone.refute_local_object(&oid("a"));
+    clone
+        .lfs([OsStr::new("fetch"), OsStr::from_bytes(b"-X\xff*")])
+        .ok();
+    clone.assert_local_object(&oid("a"), 1);
+}

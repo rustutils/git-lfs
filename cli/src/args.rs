@@ -405,12 +405,12 @@ pub struct FetchArgs {
     /// Specify `lfs.fetchinclude` just for this invocation; see
     /// INCLUDE AND EXCLUDE.
     #[arg(short = 'I', long, help_heading = FILTER)]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Specify `lfs.fetchexclude` just for this invocation; see
     /// INCLUDE AND EXCLUDE.
     #[arg(short = 'X', long, help_heading = FILTER)]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Download all objects that are referenced by any commit
     /// reachable from the refs provided as arguments.
@@ -493,11 +493,11 @@ pub struct PullArgs {
 
     /// Specify `lfs.fetchinclude` just for this invocation.
     #[arg(short = 'I', long, help_heading = FILTER)]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Specify `lfs.fetchexclude` just for this invocation.
     #[arg(short = 'X', long, help_heading = FILTER)]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 }
 
 /// Push queued large files to the Git LFS endpoint
@@ -920,12 +920,12 @@ pub struct MigrateImportArgs {
     /// (repeatable, comma-delimited). Required unless `--above` is set or
     /// `--no-rewrite` is given.
     #[arg(short = 'I', long = "include")]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Exclude paths matching this pattern, as in `.gitattributes`
     /// (repeatable, comma-delimited).
     #[arg(short = 'X', long = "exclude")]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Restrict the rewrite to commits reachable from these refs.
     /// Repeatable.
@@ -1031,12 +1031,12 @@ pub struct MigrateExportArgs {
     /// Convert pointers at paths matching this pattern, as in
     /// `.gitattributes` (repeatable, comma-delimited). Required — at least one must be given.
     #[arg(short = 'I', long = "include")]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Don't convert pointers at paths matching this pattern, as in
     /// `.gitattributes` (repeatable, comma-delimited).
     #[arg(short = 'X', long = "exclude")]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Restrict the rewrite to commits reachable from these refs.
     /// Repeatable.
@@ -1116,12 +1116,12 @@ pub struct MigrateInfoArgs {
     /// Only include paths matching this pattern, as in `.gitattributes`
     /// (repeatable, comma-delimited).
     #[arg(short = 'I', long = "include")]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Exclude paths matching this pattern, as in `.gitattributes`
     /// (repeatable, comma-delimited).
     #[arg(short = 'X', long = "exclude")]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Restrict the scan to commits reachable from these refs.
     /// Repeatable.
@@ -1619,13 +1619,13 @@ pub struct LsFilesArgs {
     ///
     /// `lfs.fetchinclude` isn't used.
     #[arg(short = 'I', long)]
-    pub include: Vec<String>,
+    pub include: Vec<OsString>,
 
     /// Leave out paths matching these patterns (comma-delimited).
     ///
     /// `lfs.fetchexclude` isn't used.
     #[arg(short = 'X', long)]
-    pub exclude: Vec<String>,
+    pub exclude: Vec<OsString>,
 
     /// Write Git LFS file information as JSON to standard output if
     /// the command exits successfully.

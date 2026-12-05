@@ -258,6 +258,16 @@ fn handle_install_config_failure(e: &install::InstallError) -> Option<u8> {
     }
 }
 
+/// Path patterns from the command line as text, with bytes that aren't
+/// UTF-8 replaced, which is how the paths they're matched against are
+/// compared.
+fn lossy(patterns: &[std::ffi::OsString]) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
 /// Outside a repository, print upstream's message to stdout and return
 /// exit code 128, as upstream's `requireInRepo` does.
 fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
@@ -599,6 +609,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = verify_repository_version(repo) {
                 return Ok(code);
             }
+            let (include, exclude) = (lossy(&include), lossy(&exclude));
             let stdin_lines = if stdin {
                 read_stdin_lines()?
             } else {
@@ -654,6 +665,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = verify_repository_version(repo) {
                 return Ok(code);
             }
+            let (include, exclude) = (lossy(&include), lossy(&exclude));
             match pull::pull_with_filter(repo, &args, &include, &exclude) {
                 Ok(()) => {}
                 Err(pull::PullCommandError::Fetch(e @ fetch::FetchCommandError::NotInRepo)) => {
@@ -865,8 +877,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                         exclude_ref,
                         skip_fetch,
                     },
-                    include: split_csv(&include),
-                    exclude: split_csv(&exclude),
+                    include: split_csv(&lossy(&include)),
+                    exclude: split_csv(&lossy(&exclude)),
                     object_map,
                     verbose,
                     remote,
@@ -912,8 +924,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                         exclude_ref,
                         skip_fetch,
                     },
-                    include: split_csv(&include),
-                    exclude: split_csv(&exclude),
+                    include: split_csv(&lossy(&include)),
+                    exclude: split_csv(&lossy(&exclude)),
                     above: above_bytes,
                     no_rewrite,
                     message,
@@ -983,8 +995,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                         exclude_ref,
                         skip_fetch,
                     },
-                    include: split_csv(&include),
-                    exclude: split_csv(&exclude),
+                    include: split_csv(&lossy(&include)),
+                    exclude: split_csv(&lossy(&exclude)),
                     above: above_bytes,
                     top,
                     pointers: pointer_mode,
@@ -1227,8 +1239,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 name_only,
                 all,
                 deleted,
-                include: fetch::pattern_set(&include)?,
-                exclude: fetch::pattern_set(&exclude)?,
+                include: fetch::pattern_set(&lossy(&include))?,
+                exclude: fetch::pattern_set(&lossy(&exclude))?,
                 format,
             };
             ls_files::run(repo, &refs, &opts)?;
