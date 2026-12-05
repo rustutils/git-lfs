@@ -349,3 +349,23 @@ fn standalone_file_outside_git_repository() {
     assert_eq!(run.code(), Some(128), "{run}");
     assert_eq!(run.stdout(), "Not in a Git repository.\n", "{run}");
 }
+
+/// `git lfs push` to a `file://` URL, rather than a remote's name, copies
+/// the objects into that repository.
+#[test]
+fn standalone_file_push_to_a_file_url() {
+    let t = Test::new();
+    let name = "standalone-file-push-url";
+    let repo = local_clone(&t, name, "");
+    let other = bare(&t, &format!("{name}-2.git"));
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+
+    repo.lfs(["push", &file_url(&other), "main"]).ok();
+    let a = crate::harness::oid("a\n");
+    assert_eq!(
+        object_files(&other),
+        [format!("lfs/objects/{}/{}/{a}", &a[..2], &a[2..4])]
+    );
+}

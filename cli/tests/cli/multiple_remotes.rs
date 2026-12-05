@@ -245,3 +245,23 @@ fn default_remote_from_remote_lfsdefault() {
     repo.lfs(["pull"]).ok();
     repo.assert_local_object(&oid(A_BIN), A_BIN.len());
 }
+
+/// With a remote whose name has a slash, `lfs.remote.autodetect` can't
+/// tell which remote a branch came from, so it doesn't pick one, and
+/// checking out the other remote's branch can't download `a.bin`.
+#[test]
+fn reject_checkout_different_remote_with_a_slash_in_a_remote_name() {
+    let t = Test::new();
+    let repo = on_fork(&t, "r-slash", false, true);
+    let fork = t
+        .dir()
+        .join("remote/t-multiple-remotes-r-slash-fork-remote.git");
+    repo.git([
+        "remote",
+        "add",
+        "x/y",
+        &format!("file://{}", fork.display()),
+    ])
+    .ok();
+    assert_rejects(&repo, &["checkout", "mr/main"]);
+}

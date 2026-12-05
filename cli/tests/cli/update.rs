@@ -236,3 +236,19 @@ fn update_lfs_url_access_set_twice() {
         assert_eq!(run.stdout(), value, "{url}");
     }
 }
+
+/// `update --manual` names hooks in an absolute `core.hooksPath` outside
+/// the working tree by their absolute path.
+#[test]
+fn update_manual_with_hooks_outside_the_work_tree() {
+    let t = Test::new();
+    let repo = t.init("update-manual-outside");
+    let hooks = t.dir().join("outside-hooks");
+    repo.git(["config", "core.hooksPath", &hooks.display().to_string()])
+        .ok();
+    let run = repo.lfs(["update", "--manual"]).ok();
+    assert_eq!(
+        run.stdout().trim_end(),
+        manual(&hooks.display().to_string()).trim_end()
+    );
+}

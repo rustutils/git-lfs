@@ -759,3 +759,22 @@ fn ls_files_name_only_with_size() {
     let run = repo.lfs(["ls-files", "--name-only", "--size"]).ok();
     assert_eq!(run.stdout(), "a.dat (2 B)\n", "{run}");
 }
+
+/// Output into a pipe nobody reads ends the command with SIGPIPE, which
+/// a shell reports as exit status 141, as for Git.
+#[cfg(unix)]
+#[test]
+fn ls_files_into_a_closed_pipe_dies_of_sigpipe() {
+    let t = Test::new();
+    let repo = tracked(&t, "ls-files-sigpipe");
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    // `true` exits without reading, so by the time `git lfs` writes, the
+    // pipe has no reader.
+    let script = format!(
+        "(sleep 1; '{}' ls-files; echo \"status $?\" >&2) | true",
+        git_lfs().display()
+    );
+    let run = repo.command("sh").args(["-c", &script]).run();
+    assert_eq!(run.stderr(), "status 141\n", "{run}");
+}
