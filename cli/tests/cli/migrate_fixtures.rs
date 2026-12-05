@@ -483,3 +483,14 @@ pub fn make_bare<'a>(t: &'a Test, repo: Repo<'a>) -> Repo<'a> {
     repo.git(["config", "--bool", "core.bare", "true"]).ok();
     repo
 }
+
+/// The lines of `stderr` that end a step, such as `Sorting commits: ...,
+/// done.`, without the updates before them that forced progress prints.
+pub fn done_lines(stderr: &str) -> Vec<String> {
+    stderr
+        .lines()
+        .filter_map(|line| line.rsplit('\r').next())
+        .filter(|line| line.ends_with(", done."))
+        .map(str::to_owned)
+        .collect()
+}

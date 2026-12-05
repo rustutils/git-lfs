@@ -15,9 +15,7 @@ use std::path::{Path, PathBuf};
 
 use git_lfs_store::Store;
 
-use super::pipeline::{
-    ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree, run_pipeline,
-};
+use super::pipeline::{ensure_working_copy_clean, refresh_working_tree, run_pipeline};
 use super::transform::{Mode, Stats};
 use super::{MigrateError, RefSelection, build_patterns, escape_attr_pattern};
 
@@ -59,8 +57,6 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     if include_refs.is_empty() {
         return Err(MigrateError::NoRefs);
     }
-
-    print_pre_migrate_refs(repo.cwd(), &include_refs);
 
     let store = crate::open_store_with_alternates(repo)?;
     let include = build_patterns(repo.config(), &opts.include);
@@ -109,6 +105,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     if !oid_map.is_empty() {
         super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
     }
+    super::step_done("Updating refs");
 
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
@@ -121,13 +118,6 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     // exported objects are gone. It comes after the checkout, so the
     // index no longer has the exported pointers.
     prune_unreferenced(repo, &store)?;
-
-    println!(
-        "Expanded {} pointer(s) ({}). Untracked {} pattern(s).",
-        stats.blobs_converted,
-        crate::humanize::format_bytes(stats.bytes_converted),
-        stats.patterns.len(),
-    );
     Ok(stats)
 }
 

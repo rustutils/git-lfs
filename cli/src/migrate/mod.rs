@@ -26,6 +26,21 @@ use std::process::Command;
 
 use git_lfs_git::attr::PathPatterns;
 
+/// Print the line upstream's task log ends a step with, such as
+/// `Sorting commits: ..., done.`, on stderr.
+///
+/// Upstream also updates a step's line on a terminal while it runs. As
+/// with the transfer meters, only the last line is printed here.
+fn step_done(step: &str) {
+    eprintln!("{step}: ..., done.");
+}
+
+/// Print the line upstream ends a step over `n` commits with, such as
+/// `Rewriting commits: 100% (2/2), done.`, on stderr.
+fn commits_done(step: &str, n: usize) {
+    eprintln!("{step}: 100% ({n}/{n}), done.");
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum MigrateError {
     #[error(transparent)]
@@ -378,7 +393,10 @@ fn exclude_remote_refs(
         return Ok(());
     }
     if !sel.skip_fetch {
-        fetch_remotes(repo)?;
+        // Upstream ends the step's line before it reports an error.
+        let fetched = fetch_remotes(repo);
+        step_done("Fetching remote refs");
+        fetched?;
     }
     let mut excluded = list_remote_tracking_refs(repo.cwd());
     if !sel.skip_fetch {

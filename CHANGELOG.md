@@ -14,6 +14,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   `lfs.repositoryformatversion` isn't 0, with exit code 128, and set it to 0
   when it's unset, as upstream does. These include `clone`, `pull`, `fetch`,
   `checkout`, `status`, `migrate` and the filters. Only `git lfs track` did.
+- `git lfs migrate import`, `export` and `info` print upstream's progress
+  lines on stderr, such as `Rewriting commits: 100% (2/2), done.`, and
+  nothing on stdout but `info`'s table. They printed the old ref values and
+  a summary of what they converted instead.
 
 ## [0.16.0] - 2026-12-05
 

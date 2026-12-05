@@ -2383,8 +2383,11 @@ fn migrate_import_rewrites_history_so_matching_blobs_become_pointers() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("Converted 1 blob"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Rewriting commits: 100% (2/2), done."),
+        "{stderr}"
+    );
 
     let bin_after = std::fs::read(repo.path().join("data.bin")).unwrap();
     let s = String::from_utf8_lossy(&bin_after);

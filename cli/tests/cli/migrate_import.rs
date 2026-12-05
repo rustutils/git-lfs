@@ -1897,3 +1897,50 @@ fn migrate_import_detached_head() {
     import(&repo, &["--include=*.bin", "main"]).ok();
     assert_ne!(repo.rev_parse("main"), head);
 }
+
+/// Upstream's progress lines, on stderr, with nothing on stdout. Only the
+/// commit that isn't on the remote is rewritten.
+#[test]
+fn migrate_import_prints_upstream_progress() {
+    let t = Test::new();
+    let repo = fixtures::single_remote_branch(&t);
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "import", "--include=*.txt"])
+        .run()
+        .ok();
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Fetching remote refs: ..., done.",
+            "Sorting commits: ..., done.",
+            "Rewriting commits: 100% (1/1), done.",
+            "Updating refs: ..., done.",
+            "Checkout: ..., done.",
+        ],
+    );
+}
+
+/// `--everything` fetches nothing, and a bare repository has nothing to
+/// check out.
+#[test]
+fn migrate_import_progress_in_a_bare_repository() {
+    let t = Test::new();
+    let repo = fixtures::multiple_local_branches(&t);
+    let repo = fixtures::make_bare(&t, repo);
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "import", "--everything", "--include=*.txt"])
+        .run()
+        .ok();
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Sorting commits: ..., done.",
+            "Rewriting commits: 100% (2/2), done.",
+            "Updating refs: ..., done.",
+        ],
+    );
+}

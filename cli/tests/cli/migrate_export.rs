@@ -649,3 +649,42 @@ fn migrate_export_with_an_object_missing_everywhere_fails() {
     repo.assert_pointer("HEAD", "b.bin", &missing, 8);
     repo.assert_local_object(&oid("a\n"), 2);
 }
+
+/// Upstream's progress lines, on stderr. `--skip-fetch` leaves out the
+/// fetch.
+#[test]
+fn migrate_export_prints_upstream_progress() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "export", "--include=*.txt"])
+        .run()
+        .ok();
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Fetching remote refs: ..., done.",
+            "Sorting commits: ..., done.",
+            "Rewriting commits: 100% (2/2), done.",
+            "Updating refs: ..., done.",
+            "Checkout: ..., done.",
+        ],
+    );
+    run.lacks("Expanded").lacks("rollback");
+
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "export", "--skip-fetch", "--include=*.md"])
+        .run()
+        .ok();
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Sorting commits: ..., done.",
+            "Rewriting commits: 100% (2/2), done.",
+            "Updating refs: ..., done.",
+            "Checkout: ..., done.",
+        ],
+    );
+}

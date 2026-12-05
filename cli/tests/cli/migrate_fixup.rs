@@ -315,3 +315,27 @@ fn migrate_import_fixup_moves_tags() {
 
     assert_eq!(repo.rev_parse("v1"), repo.rev_parse("main"));
 }
+
+/// With nothing to fix, `--fixup` still prints upstream's progress lines,
+/// and nothing on stdout.
+#[test]
+fn migrate_import_fixup_prints_upstream_progress() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let run = repo
+        .lfs_command()
+        .args(["migrate", "import", "--fixup", "--yes"])
+        .run()
+        .ok();
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Fetching remote refs: ..., done.",
+            "Sorting commits: ..., done.",
+            "Rewriting commits: 100% (2/2), done.",
+            "Updating refs: ..., done.",
+            "Checkout: ..., done.",
+        ],
+    );
+}

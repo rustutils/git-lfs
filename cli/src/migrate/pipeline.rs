@@ -48,6 +48,10 @@ pub fn run_pipeline(
     let export_err_thread = drain_stderr("fast-export", export_stderr);
     let import_err_thread = drain_stderr("fast-import", import_stderr);
 
+    // fast-export sorts the commits before it streams them, where upstream
+    // lists them first.
+    super::step_done("Sorting commits");
+
     // fast-import's input stays open until we know the whole stream
     // went through. Closing it early would look like a normal end.
     let result = Transform::new(store, transform_opts, mode).run(export_stdout, &mut import_stdin);
@@ -92,6 +96,7 @@ pub fn run_pipeline(
         let code = import_status.code();
         return Err(failed(Step::WriteHistory, &import_cmd, code, &import_err));
     }
+    super::commits_done("Rewriting commits", stats.commits_seen as usize);
     Ok(stats)
 }
 
@@ -196,27 +201,6 @@ fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::
     })
 }
 
-/// Print each ref's current value to stderr, so the user can undo.
-pub fn print_pre_migrate_refs(cwd: &Path, refs: &[OsString]) {
-    eprintln!("Pre-migrate ref values (record these for manual rollback):");
-    for r in refs {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .arg("rev-parse")
-            .arg(r)
-            .output();
-        let r = r.to_string_lossy();
-        match out {
-            Ok(o) if o.status.success() => {
-                let sha = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-                eprintln!("  {r} = {sha}");
-            }
-            _ => eprintln!("  {r} = <unresolved>"),
-        }
-    }
-}
-
 /// Force-checkout HEAD so the working tree matches the rewritten history.
 ///
 /// This overwrites uncommitted changes to tracked files. Does nothing in
@@ -245,6 +229,7 @@ pub fn refresh_working_tree(cwd: &Path) -> Result<(), MigrateError> {
     if !out.status.success() {
         return Err(MigrateError::output(Step::CheckOut, &checkout, &out));
     }
+    super::step_done("Checkout");
     Ok(())
 }
 

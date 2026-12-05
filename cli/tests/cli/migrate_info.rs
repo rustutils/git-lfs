@@ -754,3 +754,38 @@ fn migrate_info_top_not_a_number() {
     assert_eq!(run.code(), Some(127), "{run}");
     run.has("--top").has("abc");
 }
+
+/// Upstream's progress lines, on stderr, before the table on stdout.
+/// `--everything` fetches nothing, and `--fixup` prints the same lines.
+#[test]
+fn migrate_info_prints_upstream_progress() {
+    let t = Test::new();
+    let repo = fixtures::single_remote_branch(&t);
+    let run = repo.lfs_command().args(["migrate", "info"]).run().ok();
+    assert_eq!(
+        fixtures::done_lines(&run.stderr()),
+        [
+            "Fetching remote refs: ..., done.",
+            "Sorting commits: ..., done.",
+            "Examining commits: 100% (1/1), done.",
+        ],
+    );
+    run.has("*.md");
+
+    for args in [&["--everything"][..], &["--everything", "--fixup"]] {
+        let run = repo
+            .lfs_command()
+            .args(["migrate", "info"])
+            .args(args)
+            .run()
+            .ok();
+        assert_eq!(
+            fixtures::done_lines(&run.stderr()),
+            [
+                "Sorting commits: ..., done.",
+                "Examining commits: 100% (2/2), done.",
+            ],
+            "{args:?}"
+        );
+    }
+}

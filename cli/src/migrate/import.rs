@@ -20,7 +20,7 @@ use std::process::Command;
 use git_lfs_pointer::{Oid, Pointer};
 use sha2::{Digest, Sha256};
 
-use super::pipeline::{ensure_working_copy_clean, print_pre_migrate_refs, refresh_working_tree};
+use super::pipeline::{ensure_working_copy_clean, refresh_working_tree};
 use super::transform::{Mode, Stats};
 use super::{MigrateError, RefSelection, Step, build_patterns, escape_attr_pattern};
 
@@ -79,8 +79,6 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
 
     let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
 
-    print_pre_migrate_refs(repo.cwd(), &include_refs);
-
     let store = crate::open_store(repo)?;
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
@@ -134,19 +132,13 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     if !oid_map.is_empty() {
         super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
     }
+    super::step_done("Updating refs");
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
     refresh_working_tree(repo.cwd())?;
-
-    println!(
-        "Converted {} blob(s) ({}). Tracked {} pattern(s).",
-        stats.blobs_converted,
-        crate::humanize::format_bytes(stats.bytes_converted),
-        stats.patterns.len(),
-    );
     Ok(stats)
 }
 
@@ -202,25 +194,15 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
         Some(marks_tmp.path()),
     )?;
 
-    if stats.blobs_converted == 0 {
-        // fast-import recreated the same commits, so no ref moved.
-        return Ok(stats);
-    }
-
     // The other branches and tags on the rewritten commits follow.
     let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
         .map_err(super::rewritten::marks_error)?;
     if !oid_map.is_empty() {
         super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
     }
+    super::step_done("Updating refs");
 
     refresh_working_tree(repo.cwd())?;
-
-    println!(
-        "Fixed {} blob(s) ({}).",
-        stats.blobs_converted,
-        crate::humanize::format_bytes(stats.bytes_converted),
-    );
     Ok(stats)
 }
 

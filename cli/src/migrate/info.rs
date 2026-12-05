@@ -91,8 +91,11 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     if super::any_attrs_symlink(repo.cwd(), &include_refs) {
         return Err(MigrateError::AttributesSymlink);
     }
+    // Upstream lists the commits first.
+    let commits = commits_in_range(repo.cwd(), &include_refs, &exclude_refs)?;
+    super::step_done("Sorting commits");
     if opts.fixup {
-        return info_fixup(repo, opts, &include_refs, &exclude_refs);
+        return info_fixup(repo, opts, commits);
     }
 
     let include = build_patterns(repo.config(), &opts.include);
@@ -163,6 +166,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
         }
     }
 
+    super::commits_done("Examining commits", commits.len());
     print_table(&by_ext, &lfs_entry, opts);
     Ok(())
 }
@@ -176,8 +180,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
 fn info_fixup(
     repo: &git_lfs_git::Repo,
     opts: &InfoOptions,
-    include_refs: &[OsString],
-    exclude_refs: &[OsString],
+    commits: Vec<String>,
 ) -> Result<(), MigrateError> {
     let info_attrs = super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default();
     let global_attrs = super::pipeline::read_global_attrs(repo.config()).unwrap_or_default();
@@ -189,7 +192,8 @@ fn info_fixup(
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
 
-    for commit in commits_in_range(repo.cwd(), include_refs, exclude_refs)? {
+    let examined = commits.len();
+    for commit in commits {
         let blobs = scan_tree_blobs(repo.cwd(), &commit)?;
 
         // The last list added takes precedence, so add from lowest to
@@ -246,6 +250,7 @@ fn info_fixup(
         }
     }
 
+    super::commits_done("Examining commits", examined);
     let lfs = Entry::default();
     print_table(&by_ext, &lfs, opts);
     Ok(())

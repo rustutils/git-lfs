@@ -90,9 +90,12 @@ come from reading the code.
   the server can't be reached, upstream's file is kept and a warning says
   so. Upstream finds no record after a switch back, and its hooks make
   locked files read-only until `git lfs locks --verify`.
-- `git lfs migrate import` doesn't print upstream's progress lines, such as
-  `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
-  It prints the old ref values and a summary instead.
+- `git lfs migrate` prints only the last of upstream's progress lines for
+  each step, such as `Rewriting commits: 100% (1/1), done.` Upstream also
+  updates them while a step runs, on a terminal or with
+  `GIT_LFS_FORCE_PROGRESS`, and then lists each ref it moved. `git lfs
+  migrate export` prunes as upstream's does, but doesn't print the verbose
+  output of `git lfs prune` that upstream's prints on stdout.
 
 ## Deliberate differences from upstream
 
