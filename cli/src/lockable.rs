@@ -51,35 +51,55 @@ impl HeldLocks {
         }
     }
 
-    /// Ask the default remote's server which locks are ours, over HTTP or
-    /// pure SSH, whichever the lock commands use.
+    /// Ask the default remote's server which locks are ours.
     ///
-    /// Any failure stops the query and keeps the locks found so far, so a
-    /// hook never fails because of it. A failure on the first page gives
-    /// `Empty`, which makes every lockable file read-only.
+    /// A failure keeps the locks found before it, so a hook never fails
+    /// because of it. A failure on the first page gives `Empty`, which
+    /// makes every lockable file read-only.
     fn from_server(repo: &git_lfs_git::Repo) -> Self {
-        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        else {
-            return Self::Empty;
-        };
-        let Ok(client) =
-            crate::lock_client::build_lock_client(repo, None, std::sync::Arc::new(runtime))
-        else {
-            return Self::Empty;
-        };
-        let mut held = HashSet::new();
-        let mut req = git_lfs_api::VerifyLocksRequest::default();
-        while let Ok(page) = client.verify_locks(&req) {
-            held.extend(page.ours.into_iter().map(|l| l.path));
-            // An empty cursor ends the list too.
-            match page.next_cursor.filter(|c| !c.is_empty()) {
-                Some(c) => req.cursor = Some(c),
-                None => break,
-            }
+        let mut found = Vec::new();
+        let _ = our_locks_from_server(repo, &mut found);
+        Self::from_paths(found.into_iter().map(|l| l.path).collect())
+    }
+}
+
+/// Why our locks couldn't all be fetched from the server.
+#[derive(Debug, thiserror::Error)]
+pub enum FetchLocksError {
+    /// The async runtime couldn't be started.
+    #[error("can't start the async runtime")]
+    Runtime(#[source] io::Error),
+    /// The lock client couldn't be set up.
+    #[error(transparent)]
+    Setup(crate::fetcher::SetupError),
+    /// A page of the list couldn't be fetched.
+    #[error(transparent)]
+    Verify(crate::lock_client::LockClientError),
+}
+
+/// Add our locks on the default remote's server to `found`, over HTTP or
+/// pure SSH, whichever the lock commands use.
+///
+/// On a failure, `found` has the locks from the pages before it.
+pub fn our_locks_from_server(
+    repo: &git_lfs_git::Repo,
+    found: &mut Vec<git_lfs_api::Lock>,
+) -> Result<(), FetchLocksError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(FetchLocksError::Runtime)?;
+    let client = crate::lock_client::build_lock_client(repo, None, std::sync::Arc::new(runtime))
+        .map_err(FetchLocksError::Setup)?;
+    let mut req = git_lfs_api::VerifyLocksRequest::default();
+    loop {
+        let page = client.verify_locks(&req).map_err(FetchLocksError::Verify)?;
+        found.extend(page.ours);
+        // An empty cursor ends the list too.
+        match page.next_cursor.filter(|c| !c.is_empty()) {
+            Some(c) => req.cursor = Some(c),
+            None => return Ok(()),
         }
-        Self::from_paths(held)
     }
 }
 

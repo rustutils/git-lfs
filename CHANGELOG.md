@@ -22,6 +22,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- After switching from upstream Git LFS, files you hold locks on stay
+  writable. The hooks get your locks from the server in place of upstream's
+  record, `.git/lfs/lockcache.db`, and delete that file. Before, they made
+  those files read-only until `git lfs locks --verify` ran.
 - When credentials can't be asked for, such as for a URL with a carriage return
   in its path, the error says why, with the hint to set
   `credential.protectProtocol=false`. Before, it only said the credentials

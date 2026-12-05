@@ -83,11 +83,13 @@ come from reading the code.
 
 ### Minor differences from upstream
 
-- **The lock cache is `.git/lfs/cache/locks.json`.** Upstream keeps it in
-  `.git/lfs/lockcache.db`, in Go's own encoding, so after switching from
-  upstream the locks it cached are forgotten until `git lfs lock` or
-  `git lfs locks` runs again. Until then the hooks make those files
-  read-only.
+- **The record of the user's locks is `.git/lfs/cache/locks.json`.**
+  Upstream keeps it in `.git/lfs/lockcache.db`, in Go's own encoding. When
+  that file exists, the first command that reads the record rebuilds ours
+  from the server and deletes upstream's, so a clone has one record. If
+  the server can't be reached, upstream's file is kept and a warning says
+  so. Upstream finds no record after a switch back, and its hooks make
+  locked files read-only until `git lfs locks --verify`.
 - `git lfs migrate import` doesn't print upstream's progress lines, such as
   `Sorting commits: ..., done.` and `Rewriting commits: 100% (1/1), done.`
   It prints the old ref values and a summary instead.

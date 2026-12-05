@@ -11,10 +11,16 @@
 //!
 //! Every update here is best-effort: errors are ignored, so a failed
 //! update never fails the lock command.
+//!
+//! Upstream records the user's locks in `<lfs dir>/lockcache.db`, in its
+//! own format. When that file exists, the first read here rebuilds ours
+//! from the server and deletes it, so a clone has one record, which is
+//! never stale. See [`adopt_upstream`].
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Once;
 
 use git_lfs_api::Lock;
 use serde::Serialize;
@@ -24,8 +30,54 @@ pub fn cache_path(repo: &git_lfs_git::Repo) -> Result<PathBuf, git_lfs_git::Erro
     Ok(repo.lfs_dir()?.join("cache").join("locks.json"))
 }
 
+/// Path of upstream's record of the user's locks.
+fn upstream_cache_path(repo: &git_lfs_git::Repo) -> Result<PathBuf, git_lfs_git::Error> {
+    Ok(repo.lfs_dir()?.join("lockcache.db"))
+}
+
+/// Replace upstream's record of the user's locks with ours, built from
+/// the server.
+///
+/// After a switch from upstream, our record would be empty or stale, and
+/// the hooks would make files the user holds locks on read-only. Upstream's
+/// file is deleted only once ours has the server's full list. Until then a
+/// warning says what failed, and our record is used as it is.
+///
+/// Tried once for each process.
+fn adopt_upstream(repo: &git_lfs_git::Repo) {
+    static TRIED: Once = Once::new();
+    TRIED.call_once(|| {
+        let (Ok(ours), Ok(theirs)) = (cache_path(repo), upstream_cache_path(repo)) else {
+            return;
+        };
+        if !theirs.exists() {
+            return;
+        }
+        let mut locks = Vec::new();
+        match crate::lockable::our_locks_from_server(repo, &mut locks) {
+            Ok(()) => {
+                if write(&ours, &locks).is_ok() {
+                    log::trace!(
+                        "lock cache: replaced {} with the server's list",
+                        theirs.display()
+                    );
+                    let _ = fs::remove_file(&theirs);
+                }
+            }
+            Err(e) => eprint!(
+                "warning: can't get your locks from the server to replace {}\n  -> {}\
+                 hint: until then, files you hold locks on may be read-only. Run \
+                 `git lfs locks --verify` to try again\n",
+                theirs.display(),
+                crate::error::trace(&e),
+            ),
+        }
+    });
+}
+
 /// Read the cached locks, or none if the file is missing or invalid.
 pub fn read(repo: &git_lfs_git::Repo) -> Vec<Lock> {
+    adopt_upstream(repo);
     let Ok(path) = cache_path(repo) else {
         return Vec::new();
     };
@@ -42,6 +94,7 @@ pub fn read(repo: &git_lfs_git::Repo) -> Vec<Lock> {
 /// A missing cache gives no locks. `None` means the file exists but can't
 /// be read or parsed.
 pub fn read_checked(repo: &git_lfs_git::Repo) -> Option<Vec<Lock>> {
+    adopt_upstream(repo);
     let path = cache_path(repo).ok()?;
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).ok(),
@@ -61,10 +114,15 @@ pub fn add(repo: &git_lfs_git::Repo, lock: &Lock) {
     let _ = write(&path, &locks);
 }
 
-/// Replace the cached locks with `locks`.
+/// Replace the cached locks with `locks`, the server's full list.
+///
+/// Upstream's record is deleted too, since ours is now up to date.
 pub fn replace(repo: &git_lfs_git::Repo, locks: &[Lock]) {
-    if let Ok(path) = cache_path(repo) {
-        let _ = write(&path, locks);
+    if let Ok(path) = cache_path(repo)
+        && write(&path, locks).is_ok()
+        && let Ok(theirs) = upstream_cache_path(repo)
+    {
+        let _ = fs::remove_file(theirs);
     }
 }
 

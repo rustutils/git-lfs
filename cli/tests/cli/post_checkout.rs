@@ -281,3 +281,73 @@ fn post_checkout_only_checks_changed_files() {
     repo.assert_writeable("a.dat");
     repo.refute_writeable("b.dat");
 }
+
+/// Upstream's record of the user's locks, `lockcache.db`, as upstream 3.8.1
+/// writes it with no locks in it.
+const UPSTREAM_EMPTY_LOCK_CACHE: &[u8] = &[
+    0x03, 0x04, 0x00, 0x08, 0x0d, 0x7f, 0x04, 0x01, 0x02, 0xff, 0x80, 0x00, 0x01, 0x0c, 0x01, 0x10,
+    0x00, 0x00, 0x04, 0xff, 0x80, 0x00, 0x00,
+];
+
+/// A clone of [`history`] whose user holds the lock on `file1.dat`, with
+/// upstream's record of the user's locks in place of ours. It's stale: it
+/// lists no locks.
+fn switched_from_upstream<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = pushed(t, name, "*.dat", "");
+    repo.lfs(["lock", "file1.dat"]).ok();
+    let lfs = repo.path().join(".git/lfs");
+    let _ = std::fs::remove_file(lfs.join("cache/locks.json"));
+    std::fs::write(lfs.join("lockcache.db"), UPSTREAM_EMPTY_LOCK_CACHE).unwrap();
+    repo
+}
+
+/// After a switch from upstream, the hook gets the user's locks from the
+/// server, so a file they hold the lock on stays writable. Upstream's
+/// record is deleted, and `git lfs locks --local` lists the lock.
+#[test]
+fn post_checkout_after_switching_from_upstream() {
+    let t = Test::new();
+    let repo = switched_from_upstream(&t, "post-checkout-from-upstream");
+
+    for file in ["file1.dat", "file2.dat"] {
+        std::fs::remove_file(repo.path().join(file)).unwrap();
+    }
+    repo.git(["checkout", "file1.dat", "file2.dat"]).ok();
+    repo.assert_writeable("file1.dat");
+    repo.refute_writeable("file2.dat");
+    assert!(!repo.path().join(".git/lfs/lockcache.db").exists());
+    let run = repo.lfs(["locks", "--local"]).ok();
+    assert_eq!(run.count("file1.dat"), 1, "{run}");
+}
+
+/// When the server can't be reached, upstream's record is kept for a later
+/// try, the hook warns, and the checkout succeeds. `git lfs locks --verify`
+/// then replaces it, once the server is back.
+#[test]
+fn post_checkout_after_switching_from_upstream_with_the_server_down() {
+    let t = Test::new();
+    let repo = switched_from_upstream(&t, "post-checkout-from-upstream-down");
+    // A port that was free a moment ago.
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
+        .ok();
+
+    std::fs::remove_file(repo.path().join("file1.dat")).unwrap();
+    let run = repo.git(["checkout", "file1.dat"]).ok();
+    run.has("warning: can't get your locks from the server to replace ")
+        .has("hint: until then, files you hold locks on may be read-only. Run");
+    repo.refute_writeable("file1.dat");
+    let upstream_cache = repo.path().join(".git/lfs/lockcache.db");
+    assert!(upstream_cache.exists());
+
+    repo.git(["config", "--unset", "lfs.url"]).ok();
+    repo.lfs(["locks", "--verify"]).ok();
+    assert!(!upstream_cache.exists());
+    std::fs::remove_file(repo.path().join("file1.dat")).unwrap();
+    repo.git(["checkout", "file1.dat"]).ok().lacks("warning:");
+    repo.assert_writeable("file1.dat");
+}
