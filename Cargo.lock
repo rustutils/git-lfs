@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -699,7 +699,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-api"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -717,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-creds"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "log",
  "percent-encoding",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-filter"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "git-lfs-git",
  "git-lfs-pointer",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-git"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "bstr",
  "git-lfs-creds",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-pointer"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "sha2",
  "thiserror",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-store"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "git-lfs-pointer",
  "libc",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "git-lfs-transfer"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "fastrand",
  "flate2",

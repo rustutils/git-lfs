@@ -8,6 +8,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-05
+
+Errors say what failed, what was being done, such as the file or Git command,
+and why, with a hint where there's something to try. Git 2.34 or later is now
+required.
+
+Switching from upstream Git LFS no longer leaves files you hold locks on
+read-only. Many smaller differences from upstream are closed, most of them in
+`git lfs migrate`, `git lfs track` and the lock commands. Dependencies with
+security advisories, among them rustls, are updated.
+
 ### Changed
 
 - Git 2.34 or later is required, the version in Ubuntu 22.04. `git lfs install`
@@ -1353,7 +1364,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.15.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.16.0...HEAD
+[0.16.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.15.0...v0.16.0
 [0.15.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.14.0...v0.15.0
 [0.14.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...v0.14.0
 [0.13.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.12.1...v0.13.0
