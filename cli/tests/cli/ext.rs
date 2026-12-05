@@ -145,3 +145,49 @@ fn extension_that_fails() {
         assert!(run.stderr().contains(why), "{run}");
     }
 }
+
+/// Any `lfs.extension.<name>.<key>` names an extension, as in upstream, so
+/// `ext list` shows one with only an unknown key. A name with a dot is
+/// left out, and `clean` doesn't record it in the pointer, which couldn't
+/// be parsed.
+#[test]
+fn ext_names_from_config_keys() {
+    let t = Test::new();
+    let repo = t.init("ext-keys");
+    repo.git(["config", "lfs.extension.foo.other", "x"]).ok();
+    repo.git(["config", "lfs.extension.a.b.clean", "cat"]).ok();
+    repo.git(["config", "lfs.extension.a.b.priority", "1"]).ok();
+
+    assert_eq!(
+        repo.lfs(["ext", "list"]).ok().stdout(),
+        "Extension: foo\n    clean = \n    smudge = \n    priority = 0\n"
+    );
+
+    repo.git(["config", "--unset", "lfs.extension.foo.other"])
+        .ok();
+    let pointer = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("hi\n")
+        .run()
+        .ok()
+        .stdout();
+    assert!(!pointer.contains("ext-"), "{pointer}");
+}
+
+/// An extension without a clean command is skipped by `clean`. Upstream
+/// tries to run the empty command and fails, as NOTES.md records.
+#[test]
+fn clean_skips_an_extension_without_a_command() {
+    let t = Test::new();
+    let repo = t.init("ext-no-command");
+    repo.git(["config", "lfs.extension.foo.other", "x"]).ok();
+    let pointer = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("hi\n")
+        .run()
+        .ok()
+        .stdout();
+    assert!(!pointer.contains("ext-"), "{pointer}");
+}

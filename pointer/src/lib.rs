@@ -729,7 +729,29 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn oid_without_a_type_is_malformed() {
+        let s = format!("version {VERSION_LATEST}\noid {SAMPLE_OID_HEX}\nsize 12345\n");
+        let err = Pointer::parse(s.as_bytes()).unwrap_err();
+        assert!(matches!(
+            err,
+            DecodeError::Malformed(MalformedReason::MalformedOidValue(_))
+        ));
+    }
+
     // ---------- parse: extensions ----------
+
+    #[test]
+    fn ext_with_an_empty_name_is_malformed() {
+        let s = format!(
+            "version {VERSION_LATEST}\n\
+             ext-0- sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\n\
+             oid sha256:{SAMPLE_OID_HEX}\n\
+             size 12345\n",
+        );
+        let err = Pointer::parse(s.as_bytes()).unwrap_err();
+        assert!(matches!(err, DecodeError::Malformed(_)), "got {err:?}");
+    }
 
     #[test]
     fn ext_priority_over_9_is_malformed() {

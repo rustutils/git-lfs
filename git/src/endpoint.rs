@@ -988,6 +988,16 @@ mod tests {
         assert!(parse_ssh_url("http://host.example/path").is_none());
     }
 
+    /// An SSH URL without a host has no SSH details and no HTTPS URL.
+    #[test]
+    fn ssh_url_without_a_host() {
+        assert!(parse_ssh_url("ssh:///repo").is_none());
+        assert!(matches!(
+            derive_lfs_url("ssh:///repo"),
+            Err(EndpointError::InvalidUrl { .. })
+        ));
+    }
+
     #[test]
     fn ssh_metadata_for_git_protocol_returns_none() {
         assert!(parse_ssh_url("git://host.example/path").is_none());

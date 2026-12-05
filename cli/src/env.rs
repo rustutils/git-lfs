@@ -184,26 +184,28 @@ fn emit_endpoints(repo: &git_lfs_git::Repo) {
     let has_origin = remotes.iter().any(|r| r == "origin");
     let has_default_url =
         std::env::var_os("GIT_LFS_URL").is_some() || repo.config().get("lfs.url").is_some();
-    if default_is_origin
-        && (has_origin || has_default_url)
-        && let Ok(info) = resolve_endpoint(repo, None)
-    {
-        let auth = access_for(repo.config(), &info.url);
-        println!("Endpoint={} (auth={auth})", without_password(&info.url));
-        print_ssh_line(&info.ssh);
+    if default_is_origin && (has_origin || has_default_url) {
+        print_endpoint(repo, "Endpoint", None);
     }
     for r in &remotes {
         if default_is_origin && r == "origin" {
             continue;
         }
-        if let Ok(info) = resolve_endpoint(repo, Some(r)) {
+        print_endpoint(repo, &format!("Endpoint ({r})"), Some(r));
+    }
+}
+
+/// Print the endpoint of `remote` after `label`, and its SSH line. As
+/// upstream, an endpoint that can't be resolved, such as one from
+/// `ssh:///repo`, is `<unknown>`.
+fn print_endpoint(repo: &git_lfs_git::Repo, label: &str, remote: Option<&str>) {
+    match resolve_endpoint(repo, remote) {
+        Ok(info) => {
             let auth = access_for(repo.config(), &info.url);
-            println!(
-                "Endpoint ({r})={} (auth={auth})",
-                without_password(&info.url)
-            );
+            println!("{label}={} (auth={auth})", without_password(&info.url));
             print_ssh_line(&info.ssh);
         }
+        Err(_) => println!("{label}=<unknown> (auth=none)"),
     }
 }
 
@@ -466,5 +468,9 @@ mod tests {
     fn go_quote_escapes_like_go() {
         assert_eq!(go_quote("http://a"), r#""http://a""#);
         assert_eq!(go_quote("a\"b\\c\nd\u{7}\u{1}é"), r#""a\"b\\c\nd\a\x01é""#);
+        assert_eq!(
+            go_quote("\r\t\u{8}\u{b}\u{c}\u{7f}\u{85}😀"),
+            r#""\r\t\b\v\f\x7f\u0085😀""#
+        );
     }
 }

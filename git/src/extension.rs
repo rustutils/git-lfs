@@ -54,16 +54,12 @@ pub fn list_extension_names(config: &Config) -> BTreeSet<String> {
 
 /// Get `<name>` from `lfs.extension.<name>.<key>`.
 ///
-/// The name may contain dots, so this strips the known suffixes rather
-/// than splitting on `.`.
+/// As upstream, any key names the extension, and a name with a dot is
+/// left out, since a pointer can't record it.
 fn extension_name_from_key(key: &str) -> Option<String> {
     let rest = key.strip_prefix("lfs.extension.")?;
-    for suffix in [".clean", ".smudge", ".priority"] {
-        if let Some(name) = rest.strip_suffix(suffix) {
-            return Some(name.to_owned());
-        }
-    }
-    None
+    let (name, key) = rest.split_once('.')?;
+    (!key.contains('.')).then(|| name.to_owned())
 }
 
 fn read_extension(config: &Config, name: &str) -> ExtensionConfig {

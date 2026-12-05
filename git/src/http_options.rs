@@ -660,6 +660,22 @@ mod tests {
             .collect()
     }
 
+    /// A header line needs a colon and a name. The value may be empty, and
+    /// only the first colon splits.
+    #[test]
+    fn header_lines() {
+        assert_eq!(parse_header_line(": v"), None);
+        assert_eq!(parse_header_line("no colon"), None);
+        assert_eq!(
+            parse_header_line(" X-A :"),
+            Some(("X-A".to_owned(), String::new()))
+        );
+        assert_eq!(
+            parse_header_line("X-B: a: b "),
+            Some(("X-B".to_owned(), "a: b".to_owned()))
+        );
+    }
+
     #[test]
     fn extra_headers_follow_the_request_url() {
         let headers = ExtraHeaders {

@@ -771,6 +771,59 @@ mod tests {
         output
     }
 
+    /// The handshake error for `input`.
+    fn handshake_error(input: PktBuilder) -> HandshakeError {
+        let (_t, store) = fixture();
+        let err = filter_process(
+            &store,
+            Cursor::new(input.build()),
+            &mut Vec::new(),
+            &mut no_fetch,
+            false,
+            false,
+            &[],
+            &|_| true,
+        )
+        .unwrap_err();
+        match err {
+            FilterProcessError::Handshake(e) => e,
+            other => panic!("not a handshake error: {other:?}"),
+        }
+    }
+
+    /// Each way Git's half of the handshake can be wrong is its own error.
+    #[test]
+    fn handshake_errors() {
+        let err = handshake_error(PktBuilder::new().flush());
+        assert!(matches!(err, HandshakeError::NoWelcome), "{err:?}");
+
+        let err = handshake_error(PktBuilder::new().text("git-filter-server").flush());
+        assert!(matches!(&err, HandshakeError::Welcome(w) if w == "git-filter-server"));
+
+        let input = PktBuilder::new()
+            .text("git-filter-client")
+            .text("version=3")
+            .flush();
+        let err = handshake_error(input);
+        assert!(matches!(&err, HandshakeError::NoVersion2(v) if v == &["version=3"]));
+
+        let input = PktBuilder::new()
+            .text("git-filter-client")
+            .text("version=2")
+            .flush()
+            .text("capability=clean")
+            .flush();
+        let err = handshake_error(input);
+        assert!(
+            matches!(
+                &err,
+                HandshakeError::MissingCapability { required: "capability=smudge", offered }
+                    if offered == &["capability=clean"]
+            ),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn handshake_only_then_clean_shutdown() {
         let (_t, store) = fixture();

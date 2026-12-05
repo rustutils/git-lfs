@@ -964,3 +964,21 @@ fn env_with_lfs_url_as_a_local_path() {
         assert_eq!(endpoints(&repo), [expected], "{value}");
     }
 }
+
+/// A remote whose endpoint can't be resolved, such as `ssh:///repo` with
+/// no host, is shown as `<unknown>`.
+#[test]
+fn env_with_an_ssh_url_without_a_host() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.git(["remote", "add", "origin", "ssh:///repo"]).ok();
+    assert_eq!(endpoints(&repo), ["Endpoint=<unknown> (auth=none)"]);
+    repo.git(["remote", "add", "other", "ssh:///other"]).ok();
+    assert_eq!(
+        endpoints(&repo),
+        [
+            "Endpoint=<unknown> (auth=none)",
+            "Endpoint (other)=<unknown> (auth=none)"
+        ]
+    );
+}

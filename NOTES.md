@@ -117,6 +117,12 @@ come from reading the code.
   applies `--lockable`.
 - **`git lfs fsck` accepts a symmetric range**, such as `a...b`, as Git
   reads it. Upstream can't resolve it.
+- **`git lfs track` follows a macro that names another macro**, as Git
+  applies it, so `[attr]big lfs` after `[attr]lfs filter=lfs` makes a
+  `*.bin big` line tracked. Upstream doesn't list such a line.
+- **An extension without a command for a filter is skipped by it**, such
+  as one named only by a key like `lfs.extension.foo.other`. Upstream runs
+  the empty command, and `git lfs clean` fails.
 - **`git lfs ext list <name>` prints the name of an extension that isn't
   configured**, with empty settings. Upstream prints an empty name.
 - **Attributes in `.gitattributes` may be separated by tabs**, as in Git.

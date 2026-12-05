@@ -83,6 +83,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - A pointer extension that exits non-zero is reported as "exited with code
   N". The message showed `Some(N)`.
 - The hint to turn on lock verification no longer ends with a space.
+- An `lfs.extension.<name>` setting whose name has a dot is ignored, as
+  upstream does. Its name went into pointers, which then couldn't be read.
+  A setting other than `clean`, `smudge` and `priority` names the extension
+  for `git lfs ext list`, as upstream.
+- `git lfs env` shows an endpoint it can't resolve, such as one for
+  `ssh:///repo`, as `<unknown>`, as upstream does. It left the line out.
+- `git lfs track` with no patterns lists what upstream lists: a line that
+  sets another filter, such as `filter=git-crypt`, as excluded, and a
+  lockable line under the tracked patterns. A line or macro whose last
+  filter isn't `lfs` is excluded, where it was listed as tracked. It prints
+  nothing when there are no patterns, and both headings otherwise.
 - `git lfs lock` and `git lfs unlock` accept an absolute path that reaches the
   repository through a symlink, such as `/var` on macOS, which is
   `/private/var`. They refused it as outside the repository.

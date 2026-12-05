@@ -283,14 +283,17 @@ pub struct PatternEntry {
     pub source: String,
     /// Whether the line sets `filter=lfs`.
     ///
-    /// False means it clears the filter, with `-filter`, `!filter`,
-    /// `-filter=...`, or by negating a macro that sets `filter=lfs`.
+    /// False means it sets another filter, clears it with `-filter` or
+    /// `!filter` or by negating a macro that sets `filter=lfs`, or leaves
+    /// it alone and is listed for being lockable.
     pub tracked: bool,
     /// Whether the line has a bare `lockable` token.
     pub lockable: bool,
 }
 
-/// The LFS pattern lines found by [`list_lfs_patterns`], in load order.
+/// The pattern lines found by [`list_lfs_patterns`], in load order: those
+/// that set the filter, to anything, or are lockable, as upstream lists
+/// them.
 ///
 /// The user's global attributes file comes first, then
 /// `.git/info/attributes`, then each `.gitattributes` from shallow to deep.
@@ -306,7 +309,7 @@ impl PatternListing {
         self.patterns.iter().filter(|p| p.tracked)
     }
 
-    /// Lines that clear the filter.
+    /// Lines that don't set `filter=lfs`.
     pub fn excluded(&self) -> impl Iterator<Item = &PatternEntry> {
         self.patterns.iter().filter(|p| !p.tracked)
     }
@@ -414,9 +417,9 @@ fn unquote(s: &str) -> Option<(String, usize)> {
 /// Macros seen so far while listing patterns, across files.
 #[derive(Default)]
 struct MacroState {
-    /// Names of macros whose expansion sets `filter=lfs`, directly or
-    /// through another macro.
-    enables_lfs: std::collections::HashSet<String>,
+    /// Macros whose expansion sets the filter, directly or through another
+    /// macro, and whether to `lfs`.
+    filters: std::collections::HashMap<String, bool>,
 }
 
 impl MacroState {
@@ -426,21 +429,19 @@ impl MacroState {
         if name.is_empty() {
             return;
         }
-        let tokens = attrs.split_whitespace();
         // The last token that affects the filter wins.
-        let mut enables = false;
-        for tok in tokens {
+        let mut filter = None;
+        for tok in attrs.split_whitespace() {
             match self.classify(tok) {
-                FilterEffect::SetLfs => enables = true,
-                FilterEffect::Clear => enables = false,
+                FilterEffect::SetLfs => filter = Some(true),
+                FilterEffect::Clear => filter = Some(false),
                 FilterEffect::None => {}
             }
         }
-        if enables {
-            self.enables_lfs.insert(name.to_owned());
-        } else {
-            self.enables_lfs.remove(name);
-        }
+        match filter {
+            Some(lfs) => self.filters.insert(name.to_owned(), lfs),
+            None => self.filters.remove(name),
+        };
     }
 
     /// Classify one attribute token by its effect on the filter.
@@ -450,20 +451,22 @@ impl MacroState {
         if tok == "filter=lfs" {
             return FilterEffect::SetLfs;
         }
-        if tok == "-filter" || tok == "!filter" || tok.starts_with("-filter=") {
+        // Any other filter, or none, is not LFS.
+        if tok == "-filter" || tok == "!filter" || tok.starts_with("filter=") {
             return FilterEffect::Clear;
         }
         // `-<macro>` and `!<macro>` clear whatever the macro sets.
         if let Some(name) = tok.strip_prefix('-').or_else(|| tok.strip_prefix('!')) {
-            if self.enables_lfs.contains(name) {
+            if self.filters.contains_key(name) {
                 return FilterEffect::Clear;
             }
             return FilterEffect::None;
         }
-        if self.enables_lfs.contains(tok) {
-            return FilterEffect::SetLfs;
+        match self.filters.get(tok) {
+            Some(true) => FilterEffect::SetLfs,
+            Some(false) => FilterEffect::Clear,
+            None => FilterEffect::None,
         }
-        FilterEffect::None
     }
 }
 
@@ -473,12 +476,12 @@ enum FilterEffect {
     None,
 }
 
-/// List the pattern lines that set or clear `filter=lfs`, for
+/// List the pattern lines that set the filter or are lockable, for
 /// `git lfs track` with no arguments.
 ///
 /// Reads the user's global attributes file, `.git/info/attributes`, and
-/// every `.gitattributes` under `repo_root`, in that order. Lines whose
-/// tokens do not touch the filter are skipped. Macros are followed, and a
+/// every `.gitattributes` under `repo_root`, in that order. Other lines
+/// are skipped. Macros are followed, and a
 /// macro declared in one file applies to the files read after it.
 ///
 /// This only tokenizes lines. It does not match patterns against paths.
@@ -615,11 +618,13 @@ fn scan_attr_lines(
                 lockable = true;
             }
         }
-        if let Some(tracked) = filter {
+        // As upstream, a line that sets the filter, to anything, or that
+        // makes files lockable is listed.
+        if filter.is_some() || lockable {
             listing.patterns.push(PatternEntry {
                 pattern: pattern.into_owned(),
                 source: source.to_owned(),
-                tracked,
+                tracked: filter == Some(true),
                 lockable,
             });
         }
@@ -778,6 +783,18 @@ mod tests {
         assert_eq!(attrs, "filter=lfs");
         // An unclosed quote is an ordinary word, as in Git.
         assert_eq!(pattern_of(r#""a b.dat lfs"#).unwrap().1, r#""a"#);
+    }
+
+    /// Each escape Git writes decodes. A quoted pattern with an escape Git
+    /// doesn't write, a short octal escape, or bytes that aren't UTF-8 is an
+    /// ordinary word.
+    #[test]
+    fn quoted_pattern_escapes() {
+        let decoded = pattern_of(r#""\a\b\f\n\r\t\v\\\"\101" lfs"#).unwrap().1;
+        assert_eq!(decoded, "\u{7}\u{8}\u{c}\n\r\t\u{b}\\\"A");
+        for word in [r#""a\qb""#, r#""a\10""#, r#""a\377""#] {
+            assert_eq!(pattern_of(&format!("{word} lfs")).unwrap().1, word);
+        }
     }
 
     #[test]
@@ -1000,13 +1017,9 @@ mod tests {
                 ("*.png", "a/b/.gitattributes"),
             ]
         );
-        assert_eq!(
-            excluded,
-            vec![
-                ("*.gif", "a/b/.gitattributes"),
-                ("*.mov", "a/b/.gitattributes"),
-            ]
-        );
+        // `-filter=lfs` unsets an attribute named `filter=lfs`, as upstream
+        // reads it, so it isn't listed.
+        assert_eq!(excluded, vec![("*.gif", "a/b/.gitattributes")]);
     }
 
     #[test]

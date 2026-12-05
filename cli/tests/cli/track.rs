@@ -519,6 +519,34 @@ fn track_global_gitattributes() {
     repo.lfs(["track"]).ok().has("*.dat");
 }
 
+/// Without `core.attributesfile`, the global attributes are read from
+/// `$XDG_CONFIG_HOME/git/attributes`, or from `$HOME/.config/git/attributes`
+/// when `XDG_CONFIG_HOME` is empty.
+#[test]
+fn track_xdg_gitattributes() {
+    let t = Test::new();
+    let repo = t.init("track-xdg-gitattributes");
+    let xdg = t.dir().join("xdg");
+    std::fs::create_dir_all(xdg.join("git")).unwrap();
+    std::fs::write(xdg.join("git/attributes"), "*.xdg filter=lfs\n").unwrap();
+    let home = t.home().join(".config/git");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("attributes"), "*.home filter=lfs\n").unwrap();
+
+    for (value, has, lacks) in [
+        (xdg.as_os_str(), "*.xdg", "*.home"),
+        ("".as_ref(), "*.home", "*.xdg"),
+    ] {
+        repo.lfs_command()
+            .args(["track"])
+            .env("XDG_CONFIG_HOME", value)
+            .run()
+            .ok()
+            .has(has)
+            .lacks(lacks);
+    }
+}
+
 /// Git before 2.42 reads `$PREFIX/etc/gitattributes`. Later versions don't,
 /// so the test does nothing with them.
 #[test]
@@ -883,4 +911,52 @@ fn track_lockable_and_not_lockable_fails() {
     assert_eq!(run.code(), Some(2), "{run}");
     run.has("--lockable and --not-lockable are mutually exclusive");
     assert!(!repo.path().join(".gitattributes").exists());
+}
+
+/// `track` lists every line that sets the filter, as tracked only when it's
+/// `lfs`, and every lockable line, under the tracked patterns. A macro's
+/// last filter wins. Without patterns it prints nothing, and with patterns
+/// it prints both headings.
+#[test]
+fn track_lists_other_filters_and_lockable_lines() {
+    let t = Test::new();
+    let repo = t.init("track-other-filters");
+    assert_eq!(repo.lfs(["track"]).ok().stdout(), "");
+
+    repo.write(".gitattributes", "*.dat filter=lfs\n");
+    assert_eq!(
+        repo.lfs(["track"]).ok().stdout(),
+        "Listing tracked patterns\n    *.dat (.gitattributes)\nListing excluded patterns\n"
+    );
+
+    repo.write(".git/info/attributes", "[attr]over filter=lfs filter=foo\n");
+    repo.write(
+        ".gitattributes",
+        "*.a over\n*.h filter=foo\n*.l lockable\n*.f filter=lfs filter=foo\n*.o text\n",
+    );
+    assert_eq!(
+        repo.lfs(["track"]).ok().stdout(),
+        "Listing tracked patterns\n    \
+         *.l [lockable] (.gitattributes)\n\
+         Listing excluded patterns\n    \
+         *.a (.gitattributes)\n    \
+         *.h (.gitattributes)\n    \
+         *.f (.gitattributes)\n"
+    );
+}
+
+/// A macro that names another macro is followed, as Git applies it.
+/// Upstream doesn't list the line, as NOTES.md records.
+#[test]
+fn track_lists_a_macro_through_another_macro() {
+    let t = Test::new();
+    let repo = t.init("track-macro-chain");
+    repo.write(
+        ".git/info/attributes",
+        "[attr]lfs filter=lfs\n[attr]big lfs\n",
+    );
+    repo.write(".gitattributes", "*.bin big\n");
+    repo.lfs(["track"]).ok().has("    *.bin (.gitattributes)\n");
+    let attr = repo.git(["check-attr", "filter", "--", "a.bin"]).ok();
+    assert_eq!(attr.stdout(), "a.bin: filter: lfs\n");
 }

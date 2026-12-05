@@ -316,18 +316,27 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
         return Ok(0);
     }
 
+    // As upstream: nothing without patterns, both headings otherwise, and
+    // a lockable pattern under the tracked ones whatever its filter.
+    if listing.patterns.is_empty() {
+        return Ok(0);
+    }
     println!("Listing tracked patterns");
-    for p in listing.tracked() {
-        let lock = if p.lockable { " [lockable]" } else { "" };
-        println!("    {}{} ({})", p.pattern, lock, p.source);
+    for p in &listing.patterns {
+        if p.lockable {
+            println!("    {} [lockable] ({})", p.pattern, p.source);
+        } else if p.tracked {
+            println!("    {} ({})", p.pattern, p.source);
+        }
     }
     if !no_excluded {
-        let excluded: Vec<_> = listing.excluded().collect();
-        if !excluded.is_empty() {
-            println!("Listing excluded patterns");
-            for p in excluded {
-                println!("    {} ({})", p.pattern, p.source);
-            }
+        println!("Listing excluded patterns");
+        for p in listing
+            .patterns
+            .iter()
+            .filter(|p| !p.tracked && !p.lockable)
+        {
+            println!("    {} ({})", p.pattern, p.source);
         }
     }
     Ok(0)
