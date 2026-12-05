@@ -31,6 +31,10 @@ pub enum CloneError {
     /// `git lfs pull` failed in a submodule. Its errors were printed.
     #[error("Error performing `git lfs pull` for submodules: exit status {0}")]
     Submodules(i32),
+    /// The clone has a repository format version this doesn't know. Its
+    /// error was printed, and this is the exit code.
+    #[error("unknown repository format version")]
+    RepositoryFormat(u8),
     /// The hooks couldn't be installed in the clone.
     #[error(transparent)]
     Hooks(#[from] install::InstallError),
@@ -93,6 +97,9 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
     std::env::set_current_dir(&clonedir)?;
     let repo = &crate::open_repo(&clonedir);
     let _config = repo.config();
+    if let Some(code) = crate::verify_repository_version(repo) {
+        return Err(CloneError::RepositoryFormat(code));
+    }
 
     // An empty repository has no HEAD commit. Upstream skips the pull
     // then too.

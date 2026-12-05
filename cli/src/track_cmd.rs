@@ -9,8 +9,6 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use git_lfs_git::config::{self, ConfigScope};
-
 use crate::env::go_quote;
 use crate::install;
 use crate::lockable::{self, HeldLocks};
@@ -64,7 +62,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         Ok(p) => p,
         Err(code) => return Ok(code),
     };
-    if let Err(code) = verify_repository_version(args.repo.cwd()) {
+    if let Some(code) = crate::verify_repository_version(args.repo) {
         return Ok(code);
     }
     let attrs_dir = if git_bool(args.repo.cwd(), "--is-inside-work-tree") == Some(true) {
@@ -360,27 +358,6 @@ pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<std::path::
             println!("This operation must be run in a work tree.");
             Err(128)
         }
-    }
-}
-
-/// Check `lfs.repositoryformatversion` in the local config, like
-/// upstream's `verifyRepositoryVersion`.
-///
-/// An unset value is set to 0. Any value but 0 prints an error and returns
-/// exit code 128.
-fn verify_repository_version(cwd: &Path) -> Result<(), u8> {
-    const KEY: &str = "lfs.repositoryformatversion";
-    match config::get(cwd, ConfigScope::Local, KEY) {
-        Ok(None) => {
-            let _ = config::set(cwd, ConfigScope::Local, KEY, "0");
-            Ok(())
-        }
-        Ok(Some(val)) if val == "0" => Ok(()),
-        Ok(Some(val)) => {
-            println!("Unknown repository format version: {val}");
-            Err(128)
-        }
-        Err(_) => Ok(()),
     }
 }
 

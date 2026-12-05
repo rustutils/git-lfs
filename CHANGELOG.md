@@ -8,6 +8,13 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- The commands that work on a repository refuse one whose
+  `lfs.repositoryformatversion` isn't 0, with exit code 128, and set it to 0
+  when it's unset, as upstream does. These include `clone`, `pull`, `fetch`,
+  `checkout`, `status`, `migrate` and the filters. Only `git lfs track` did.
+
 ## [0.16.0] - 2026-12-05
 
 Errors say what failed, what was being done, such as the file or Git command,

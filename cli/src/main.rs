@@ -268,6 +268,33 @@ fn bail_if_outside_repo(repo: &git_lfs_git::Repo) -> Option<u8> {
     None
 }
 
+/// Check `lfs.repositoryformatversion` in the local config, as upstream's
+/// `verifyRepositoryVersion` does for the commands that work on a
+/// repository.
+///
+/// An unset value is set to 0. Any other value prints upstream's error to
+/// stdout and returns exit code 128, so that a repository a newer Git LFS
+/// marked isn't changed. Outside a repository there's nothing to check.
+pub(crate) fn verify_repository_version(repo: &git_lfs_git::Repo) -> Option<u8> {
+    use git_lfs_git::config::{self, ConfigScope};
+    const KEY: &str = "lfs.repositoryformatversion";
+    if !repo.exists() {
+        return None;
+    }
+    match config::get(repo.cwd(), ConfigScope::Local, KEY) {
+        Ok(None) => {
+            let _ = config::set(repo.cwd(), ConfigScope::Local, KEY, "0");
+            None
+        }
+        Ok(Some(val)) if val == "0" => None,
+        Ok(Some(val)) => {
+            println!("Unknown repository format version: {val}");
+            Some(128)
+        }
+        Err(_) => None,
+    }
+}
+
 /// The exit code of a hook command, after printing why one that wasn't
 /// run by Git won't run, on stdout like upstream.
 fn hook_exit_code(result: Result<(), hooks::HookError>) -> Result<u8, Box<dyn std::error::Error>> {
@@ -440,10 +467,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     return Ok(2);
                 }
             };
-            if scope.is_repo_scope()
-                && let Some(code) = bail_if_outside_repo(repo)
-            {
-                return Ok(code);
+            if scope.is_repo_scope() {
+                if let Some(code) = bail_if_outside_repo(repo) {
+                    return Ok(code);
+                }
+                if let Some(code) = verify_repository_version(repo) {
+                    return Ok(code);
+                }
             }
             // The same condition `install::install` uses for hooks.
             let hooks_active = !skip_repo && (scope.is_repo_scope() || repo.exists());
@@ -543,6 +573,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     install::print_hook_conflict(&hook, &existing);
                     return Ok(2);
                 }
+                Err(clone::CloneError::RepositoryFormat(code)) => return Ok(code),
                 Err(clone::CloneError::Hooks(e)) => {
                     eprintln!("{e}");
                     return Ok(2);
@@ -565,6 +596,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             include,
             exclude,
         }) => {
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             let stdin_lines = if stdin {
                 read_stdin_lines()?
             } else {
@@ -617,6 +651,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             include,
             exclude,
         }) => {
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             match pull::pull_with_filter(repo, &args, &include, &exclude) {
                 Ok(()) => {}
                 Err(pull::PullCommandError::Fetch(e @ fetch::FetchCommandError::NotInRepo)) => {
@@ -734,6 +771,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             return dedup::run(repo, test).map_err(Into::into);
         }
         Command::Completion(CompletionArgs { shell }) => {
@@ -772,6 +812,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             Some(ExtCmd::List(ExtListArgs { names })) => ext::run_list(config, &names),
         },
         Command::Update(UpdateArgs { force, manual }) => {
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             match update::run(repo, force, manual) {
                 Ok(code) => return Ok(code),
                 Err(update::UpdateError::NotInRepo) => {
@@ -811,6 +854,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 remote,
                 yes,
             }) => {
+                if let Some(code) = verify_repository_version(repo) {
+                    return Ok(code);
+                }
                 let opts = migrate::ExportOptions {
                     refs: migrate::RefSelection {
                         branches,
@@ -877,6 +923,10 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     verbose,
                     yes,
                 };
+                // Upstream's `--no-rewrite` doesn't check it.
+                if !no_rewrite && let Some(code) = verify_repository_version(repo) {
+                    return Ok(code);
+                }
                 let _ = install::try_install_hooks(repo);
                 if let Err(e) = migrate::import(repo, &opts) {
                     return Ok(handle_migrate_error(e));
@@ -896,6 +946,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 skip_fetch,
                 fixup,
             }) => {
+                if let Some(code) = verify_repository_version(repo) {
+                    return Ok(code);
+                }
                 let pointer_mode = match pointers.as_deref() {
                     Some("follow") => migrate::PointerMode::Follow,
                     Some("no-follow") => migrate::PointerMode::NoFollow,
@@ -950,6 +1003,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             theirs,
             base,
         }) => {
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             let opts = checkout::Options {
                 paths,
                 to,
@@ -1012,7 +1068,11 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             pointers,
             dry_run,
         }) => {
+            // Upstream installs the hooks first here.
             let _ = install::try_install_hooks(repo);
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             let mode = match (objects, pointers) {
                 (true, false) => fsck::Mode::Objects,
                 (false, true) => fsck::Mode::Pointers,
@@ -1023,6 +1083,12 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return Ok(code as u8);
         }
         Command::Status(StatusArgs { porcelain, json }) => {
+            // Upstream checks for a work tree first.
+            if repo.work_tree().is_ok()
+                && let Some(code) = verify_repository_version(repo)
+            {
+                return Ok(code);
+            }
             // With both, porcelain wins, as in upstream.
             let format = if porcelain {
                 status::Format::Porcelain
@@ -1124,6 +1190,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             exclude,
             json,
         }) => {
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
@@ -1230,6 +1299,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             } else {
                 work_tree
             };
+            if let Some(code) = verify_repository_version(repo) {
+                return Ok(code);
+            }
             let _ = install::try_install_hooks(repo);
             if patterns.is_empty() {
                 // Upstream's usage line, and exit 0.

@@ -17,6 +17,9 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
     if !require_stdin("This command should be run by the Git 'clean' filter") {
         return Ok(1);
     }
+    if let Some(code) = crate::verify_repository_version(repo) {
+        return Ok(code);
+    }
     let _ = install::try_install_hooks(repo);
     let store = crate::open_store(repo)?;
     // No `with_references`: clean only writes to the store.
@@ -37,6 +40,9 @@ pub fn clean(repo: &git_lfs_git::Repo, path: Option<&Path>) -> Outcome {
 pub fn smudge(repo: &git_lfs_git::Repo, path: Option<&Path>, skip: bool) -> Outcome {
     if !require_stdin("This command should be run by the Git 'smudge' filter") {
         return Ok(1);
+    }
+    if let Some(code) = crate::verify_repository_version(repo) {
+        return Ok(code);
     }
     let _ = install::try_install_hooks(repo);
     let store = crate::open_store_with_alternates(repo)?;
@@ -105,6 +111,9 @@ fn failed(verb: &str, path: Option<&Path>) -> String {
 pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
     if !require_stdin("This command should be run by the Git filter process") {
         return Ok(1);
+    }
+    if let Some(code) = crate::verify_repository_version(repo) {
+        return Ok(code);
     }
     let _ = install::try_install_hooks(repo);
     let store = crate::open_store_with_alternates(repo)?;
