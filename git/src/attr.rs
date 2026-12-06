@@ -377,7 +377,7 @@ fn split_word(s: &str) -> (&str, &str) {
 ///
 /// Returns it with the length of the quoted form, or `None` if the quote
 /// isn't closed or an escape isn't one Git writes.
-fn unquote(s: &str) -> Option<(String, usize)> {
+pub(crate) fn unquote(s: &str) -> Option<(String, usize)> {
     let bytes = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 1;

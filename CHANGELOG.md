@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs fetch --recent` matches include and exclude patterns against
+  older versions of files whose names Git quotes, such as names with
+  non-ASCII characters, as upstream does. They never matched.
 - `git lfs fetch --all` prints how many objects it found on stdout, such as
   `4 objects found, done.`, as upstream does. On a terminal, or with
   `GIT_LFS_FORCE_PROGRESS`, the count updates as the scan runs.

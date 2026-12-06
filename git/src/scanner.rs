@@ -786,28 +786,50 @@ fn is_pointer_data_line(line: &str, dir: LogDiffDirection) -> bool {
 /// Get the path from the rest of a `diff --git a/<old> b/<new>` header.
 ///
 /// Returns the new path for additions and the old path for deletions.
-/// Like upstream's `a\/(.+?)\s+"?b\/(.+)`, the old path ends at the first
-/// whitespace followed by `b/`, so paths may contain spaces. Paths that
-/// git quotes (control characters, and non-ASCII unless `core.quotePath`
-/// is off) are returned still quoted and escaped.
+/// Like upstream's `a\/(.+?)\s+"?b\/(.+)`, an unquoted old path ends at the
+/// first whitespace followed by `b/`, so paths may contain spaces. A path
+/// that Git quotes, for a control character or, unless `core.quotePath`
+/// is off, a non-ASCII one, is decoded, as upstream decodes it.
 fn parse_diff_git_header(rest: &str, dir: LogDiffDirection) -> Option<String> {
     let rest = rest.trim();
-    let after_a = rest.strip_prefix('"').unwrap_or(rest).strip_prefix("a/")?;
+    let (old, new) = match rest.strip_prefix('"') {
+        Some(_) => match crate::attr::unquote(rest) {
+            Some((old, len)) => (old, side(rest[len..].trim_start())),
+            // Not one Git writes, or not UTF-8: keep it as it is.
+            None => split_unquoted(rest.strip_prefix('"')?)?,
+        },
+        None => split_unquoted(rest)?,
+    };
+    let path = match dir {
+        LogDiffDirection::Additions => new.strip_prefix("b/")?,
+        LogDiffDirection::Deletions => old.strip_prefix("a/")?,
+    };
+    Some(path.to_owned())
+}
+
+/// Split `a/<old> b/<new>`, with the old path unquoted, at the first
+/// whitespace followed by `b/` or `"b/`.
+fn split_unquoted(rest: &str) -> Option<(String, String)> {
+    let after_a = rest.strip_prefix("a/")?;
     // Skip the first character: the old path can't be empty.
     for (i, c) in after_a.char_indices().skip(1) {
         if !c.is_whitespace() {
             continue;
         }
         let tail = after_a[i..].trim_start();
-        if let Some(path_b) = tail.strip_prefix('"').unwrap_or(tail).strip_prefix("b/") {
-            let path = match dir {
-                LogDiffDirection::Additions => path_b,
-                LogDiffDirection::Deletions => &after_a[..i],
-            };
-            return Some(path.to_owned());
+        if tail.starts_with("b/") || tail.starts_with("\"b/") {
+            return Some((format!("a/{}", &after_a[..i]), side(tail)));
         }
     }
     None
+}
+
+/// The path `s` holds, decoded if Git quoted it.
+fn side(s: &str) -> String {
+    match crate::attr::unquote(s) {
+        Some((path, _)) if s.starts_with('"') => path,
+        _ => s.trim_end_matches('"').to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -1070,6 +1092,27 @@ mod tests {
         assert_eq!(
             parse_diff_git_header(renamed, LogDiffDirection::Deletions).as_deref(),
             Some("old.bin")
+        );
+    }
+
+    #[test]
+    fn parse_diff_git_header_decodes_quoted_paths() {
+        let h = r#""a/r\303\251publique.dat" "b/r\303\251publique.dat""#;
+        for dir in [LogDiffDirection::Additions, LogDiffDirection::Deletions] {
+            assert_eq!(
+                parse_diff_git_header(h, dir).as_deref(),
+                Some("république.dat")
+            );
+        }
+        // A rename from a plain name to one Git quotes.
+        let renamed = r#"a/old name.dat "b/tab\there.dat""#;
+        assert_eq!(
+            parse_diff_git_header(renamed, LogDiffDirection::Additions).as_deref(),
+            Some("tab\there.dat")
+        );
+        assert_eq!(
+            parse_diff_git_header(renamed, LogDiffDirection::Deletions).as_deref(),
+            Some("old name.dat")
         );
     }
 

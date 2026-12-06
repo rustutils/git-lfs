@@ -364,3 +364,34 @@ fn fetch_recent_annotated_tag() {
 
     assert_objects(&clone, &[2, 3], &[0, 1, 4]);
 }
+
+/// Include and exclude patterns match an older version's path that Git
+/// quotes in the diff, such as one with a non-ASCII character.
+#[test]
+fn fetch_recent_matches_paths_git_quotes() {
+    let t = Test::new();
+    let name = "fetch-recent-quoted";
+    t.remote(name);
+    let repo = t.clone(name, name);
+    repo.lfs(["track", "*.dat"]).ok();
+    let file = "républiquefrançaise.dat";
+    repo.add_commits(&[
+        Commit::new().days_ago(2).file(file, "old"),
+        Commit::new().days_ago(1).file(file, "new"),
+    ]);
+    repo.git(["push", "origin", "main"]).ok();
+
+    for (flag, fetched) in [("-I", true), ("-X", false)] {
+        let clone = t.clone(name, &format!("clone{flag}"));
+        clone.remove_local_objects();
+        clone
+            .git(["config", "lfs.fetchrecentcommitsdays", "7"])
+            .ok();
+        clone.lfs(["fetch", "--recent", flag, "*ç*"]).ok();
+        if fetched {
+            clone.assert_local_object(&oid("old"), 3);
+        } else {
+            clone.refute_local_object(&oid("old"));
+        }
+    }
+}
