@@ -67,3 +67,62 @@ fn trace_to_a_file_that_cannot_be_opened() {
         .has("Defaulting to tracing on stderr...")
         .has("tq: sending batch of size 1");
 }
+
+/// The trace lines of the fetch, as `GIT_TRACE` writes them to a file, with
+/// `TZ` set to `tz`.
+fn trace_lines(name: &str, tz: &str) -> Vec<String> {
+    let t = Test::new();
+    let repo = t.remote_with_file(name, "a.txt");
+    repo.remove_local_objects();
+    let log = t.dir().join("trace.log");
+    repo.lfs_command()
+        .args(["fetch", "origin", "main"])
+        .env("GIT_TRACE", &log)
+        .env("TZ", tz)
+        .run()
+        .ok();
+    let trace = fs::read_to_string(&log).unwrap();
+    trace
+        .lines()
+        .filter(|l| l.contains("tq: sending batch of size 1"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The minutes since midnight of a trace line, which starts with the time
+/// as `HH:MM:SS.ffffff` and then `trace git-lfs:`, like upstream's.
+#[track_caller]
+fn minutes(line: &str) -> u32 {
+    let (time, rest) = line.split_once(' ').expect(line);
+    assert_eq!(rest, "trace git-lfs: tq: sending batch of size 1", "{line}");
+    let b = time.as_bytes();
+    let ok = b.len() == 15
+        && [2, 5].iter().all(|&i| b[i] == b':')
+        && b[8] == b'.'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| [2, 5, 8].contains(&i) || c.is_ascii_digit());
+    assert!(ok, "{line}");
+    time[..2].parse::<u32>().unwrap() * 60 + time[3..5].parse::<u32>().unwrap()
+}
+
+/// Trace lines start with the local time, then `trace git-lfs:`. The zone
+/// is one Go knows, as upstream ignores a POSIX `TZ` such as `XXX-5`.
+#[test]
+fn trace_lines_start_with_the_local_time() {
+    // UTC+5 all year.
+    let zone = "Asia/Karachi";
+    assert!(
+        std::path::Path::new("/usr/share/zoneinfo")
+            .join(zone)
+            .exists(),
+        "this test needs the time zone database, such as the tzdata package"
+    );
+    let utc = trace_lines("trace-time-utc", "UTC");
+    let east = trace_lines("trace-time-east", zone);
+    assert_eq!(utc.len(), 1, "{utc:?}");
+    assert_eq!(east.len(), 1, "{east:?}");
+    // Five hours ahead, give or take the minute between the two runs.
+    let diff = (minutes(&east[0]) + 1440 - minutes(&utc[0])) % 1440;
+    assert!((299..=301).contains(&diff), "{utc:?} {east:?}");
+}

@@ -15,6 +15,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Trace lines start with the local time and `trace git-lfs:`, as upstream's
+  do, such as `08:09:31.001272 trace git-lfs: tq: sending batch of size 1`.
 - The commands that work on a repository refuse one whose
   `lfs.repositoryformatversion` isn't 0, with exit code 128, and set it to 0
   when it's unset, as upstream does. These include `clone`, `pull`, `fetch`,

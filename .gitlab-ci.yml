@@ -89,15 +89,17 @@ test:
     # Some tests check what happens when a file can't be written, which
     # root always can. The toolchain and caches are in the project
     # directory, so a plain user can run everything from there. The test
-    # server needs git-http-backend, which Alpine ships in git-daemon.
-    - apk add --no-cache su-exec git-daemon
+    # server needs git-http-backend, which Alpine ships in git-daemon. A
+    # trace test needs the time zone database.
+    - apk add --no-cache su-exec git-daemon tzdata
     - adduser -D tester
     - chown -R tester "$CI_PROJECT_DIR"
     - su-exec tester env HOME=/home/tester cargo test --workspace
     - su-exec tester sccache --show-stats || true
 
 # The oldest Git we support, 2.34, which is Ubuntu 22.04's. Its git package
-# has git-http-backend for the test server. Ubuntu 22.04 has no sccache.
+# has git-http-backend for the test server. Ubuntu 22.04 has no sccache. A
+# trace test needs tzdata.
 test-git-minimum:
   stage: test
   image: ubuntu:22.04
@@ -108,7 +110,7 @@ test-git-minimum:
   before_script:
     - apt-get update -qq
     - DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends
-      git curl ca-certificates build-essential >/dev/null
+      git curl ca-certificates build-essential tzdata >/dev/null
     - git --version
     - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain none --no-modify-path
     - export PATH="$CARGO_HOME/bin:$PATH"
