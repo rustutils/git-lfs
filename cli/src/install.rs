@@ -471,6 +471,13 @@ fn legacy_templates(hook: &str) -> Vec<String> {
         "#!/bin/sh\n\
          command -v git-lfs >/dev/null 2>&1 || \
          {{ echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. \
+         If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/{hook}.\\n\"; exit 2; }}\n\
+         git lfs {hook} \"$@\""
+    ));
+    out.push(format!(
+        "#!/bin/sh\n\
+         command -v git-lfs >/dev/null 2>&1 || \
+         {{ echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. \
          If you no longer wish to use Git LFS, remove this hook by deleting the '{hook}' file in the hooks directory \
          (set by 'core.hookspath'; usually '.git/hooks').\\n\"; exit 2; }}\n\
          git lfs {hook} \"$@\""

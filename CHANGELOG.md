@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs update` and `install` replace a hook from an old version whose
+  message ends `by deleting .git/hooks/<hook>.`, as upstream does. They
+  reported it as a conflict.
 - Include and exclude patterns (`-I`, `-X`, `lfs.fetchinclude` and
   `lfs.fetchexclude`) and `git lfs checkout`'s path arguments match as
   `.gitignore` patterns do, as upstream's do. `sub` matches a directory named

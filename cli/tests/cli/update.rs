@@ -52,7 +52,7 @@ fn manual(dir: &str) -> String {
 }
 
 /// Earlier pre-push hooks that `update` replaces.
-const OLD_PRE_PUSH: [&str; 7] = [
+const OLD_PRE_PUSH: [&str; 8] = [
     "#!/bin/sh\ngit lfs push --stdin $*\n",
     "#!/bin/sh\ngit lfs push --stdin \"$@\"\n",
     "#!/bin/sh\ngit lfs pre-push \"$@\"\n",
@@ -60,7 +60,27 @@ const OLD_PRE_PUSH: [&str; 7] = [
     "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository has been set up with Git LFS but Git LFS is not installed.\\n\"; exit 2; }\ngit lfs pre-push \"$@\"\n",
     "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting '.git/hooks/pre-push'.\\n\"; exit 2; }\ngit lfs pre-push \"$@\"\n",
     "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the 'pre-push' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks').\\n\"; exit 2; }\ngit lfs pre-push \"$@\"\n",
+    "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/pre-push.\\n\"; exit 2; }\ngit lfs pre-push \"$@\"\n",
 ];
+
+/// Each hook written by an old version, with the hook's path unquoted in
+/// its message, is replaced.
+#[test]
+fn update_replaces_old_hooks_with_an_unquoted_path() {
+    let t = Test::new();
+    let repo = t.init("old-hooks-unquoted-path");
+    let hooks = ["pre-push", "post-checkout", "post-commit", "post-merge"];
+    for name in hooks {
+        repo.write(
+            &format!(".git/hooks/{name}"),
+            format!(
+                "#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || {{ echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/{name}.\\n\"; exit 2; }}\ngit lfs {name} \"$@\"\n"
+            ),
+        );
+    }
+    assert_updates(&repo, &[]);
+    assert_hooks(&repo, ".git/hooks");
+}
 
 #[test]
 fn update() {
