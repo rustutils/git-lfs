@@ -208,6 +208,14 @@ come from reading the code.
   without a port: `machine ::1` for `http://[::1]/` and
   `http://[::1]:8080/`. Upstream only removes the brackets when the URL
   has a port.
+- **A username in the remote's URL, without a password, is passed to the
+  credential helpers**, which pick the netrc entry for it. Upstream's first
+  request carries Basic auth with that username and an empty password,
+  which Go's HTTP client adds for any URL with a username. If the server
+  answers with 403, not 401, upstream never asks the helpers. The test
+  server does this for `netrctest`, so
+  `credentials_from_netrc_for_the_username_in_the_url` fails against
+  upstream.
 - **An error for credentials that weren't found says why, when a helper
   failed**, such as for a carriage return in the URL's path, with the hint
   to set `credential.protectProtocol=false`. Upstream says only that the
