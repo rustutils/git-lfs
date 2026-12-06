@@ -152,12 +152,8 @@ fn fetch_json() {
 fn fetch_json_from_a_server_that_is_down_says_why() {
     let t = Test::new();
     let clone = clone(&t);
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     clone
         .git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
         .ok();

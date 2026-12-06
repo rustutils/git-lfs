@@ -327,12 +327,8 @@ fn post_checkout_after_switching_from_upstream() {
 fn post_checkout_after_switching_from_upstream_with_the_server_down() {
     let t = Test::new();
     let repo = switched_from_upstream(&t, "post-checkout-from-upstream-down");
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
         .ok();
 

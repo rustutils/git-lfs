@@ -1147,12 +1147,8 @@ fn push_a_branch_that_is_not_utf8() {
 fn push_to_a_server_that_is_down_says_why() {
     let t = Test::new();
     let repo = t.init("push-server-down");
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     let url = format!("http://127.0.0.1:{port}/repo.git");
     repo.git(["remote", "add", "origin", &url]).ok();
     repo.git(["config", "lfs.url", &format!("{url}/info/lfs")])
@@ -1240,12 +1236,8 @@ fn push_object_id_not_in_store_fails() {
 fn push_object_id_to_a_server_that_is_down_fails() {
     let t = Test::new();
     let repo = object_id_setup(&t, "push-object-id-down", "repo");
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
         .ok();
 

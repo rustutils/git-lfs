@@ -300,12 +300,8 @@ fn locks_with_a_ref_that_leaves_the_cache_directory() {
 fn locks_on_a_server_that_is_down_says_why() {
     let t = Test::new();
     let repo = t.init("locks-server-down");
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     let url = format!("http://127.0.0.1:{port}/repo.git");
     repo.git(["remote", "add", "origin", &url]).ok();
 

@@ -258,12 +258,8 @@ fn merge_driver_without_all_options_fails() {
 fn merge_driver_with_a_failing_fetch_fails() {
     let t = Test::new();
     let repo = t.init("merge-driver-fetch");
-    // A port that was free a moment ago.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let refused = crate::harness::RefusedPort::new();
+    let port = refused.port();
     repo.git(["config", "lfs.url", &format!("http://127.0.0.1:{port}/")])
         .ok();
     repo.write("ancestor", "one\n");

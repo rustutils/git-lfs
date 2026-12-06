@@ -491,6 +491,48 @@ impl Test {
     }
 }
 
+/// A local port that refuses connections while this lives: a socket is
+/// bound to it, but doesn't listen.
+///
+/// Unlike a port that was free a moment ago, no other test's server can
+/// take it in the meantime.
+pub struct RefusedPort {
+    _socket: std::os::fd::OwnedFd,
+    port: u16,
+}
+
+impl RefusedPort {
+    pub fn new() -> Self {
+        use std::os::fd::FromRawFd;
+        // SAFETY: `socket` takes no pointers. Its result is checked before
+        // it's owned.
+        let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0) };
+        assert!(fd >= 0, "socket: {}", std::io::Error::last_os_error());
+        // SAFETY: `fd` is a new socket that nothing else owns.
+        let socket = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
+        // SAFETY: `sockaddr_in` is plain data.
+        let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        addr.sin_family = libc::AF_INET as libc::sa_family_t;
+        addr.sin_addr.s_addr = u32::from(std::net::Ipv4Addr::LOCALHOST).to_be();
+        let mut len = std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+        // SAFETY: `addr` and `len` describe a valid `sockaddr_in`, for both
+        // calls.
+        unsafe {
+            let addr = (&raw mut addr).cast::<libc::sockaddr>();
+            assert_eq!(libc::bind(fd, addr, len), 0, "bind");
+            assert_eq!(libc::getsockname(fd, addr, &mut len), 0, "getsockname");
+        }
+        Self {
+            _socket: socket,
+            port: u16::from_be(addr.sin_port),
+        }
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
 /// A working directory, usually a clone.
 pub struct Repo<'a> {
     test: &'a Test,
