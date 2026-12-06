@@ -103,6 +103,122 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
     None
 }
 
+/// Whether an error is a fault, not something the user can fix, such as a
+/// server error. A command that fails with one writes a crash log.
+pub trait Unexpected {
+    /// Whether this error is unexpected.
+    fn unexpected(&self) -> bool {
+        false
+    }
+}
+
+/// Whether any layer of `err` is [`Unexpected`].
+///
+/// As with [`Hint`], each type is listed here, and a type with an
+/// `#[error(transparent)]` variant asks the error it wraps.
+pub fn unexpected(err: &(dyn Error + 'static)) -> bool {
+    fn of<T: Unexpected + Error + 'static>(e: &(dyn Error + 'static)) -> bool {
+        e.downcast_ref::<T>().is_some_and(Unexpected::unexpected)
+    }
+    let mut layer = Some(err);
+    while let Some(e) = layer {
+        if of::<FileError>(e)
+            || of::<git_lfs_store::FileError>(e)
+            || of::<git_lfs_filter::FileError>(e)
+            || of::<git_lfs_git::Error>(e)
+            || of::<git_lfs_git::FileError>(e)
+            || of::<git_lfs_api::ApiError>(e)
+            || of::<Box<git_lfs_api::ApiError>>(e)
+        {
+            return true;
+        }
+        layer = e.source();
+    }
+    false
+}
+
+/// Whether a filesystem error is one the code doesn't expect, such as an
+/// I/O error from the disk. A missing file, a lack of permission or a full
+/// disk are the user's to fix.
+fn io_unexpected(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    !matches!(
+        e.kind(),
+        NotFound
+            | PermissionDenied
+            | AlreadyExists
+            | StorageFull
+            | QuotaExceeded
+            | FileTooLarge
+            | ReadOnlyFilesystem
+            | IsADirectory
+            | NotADirectory
+            | DirectoryNotEmpty
+            | InvalidFilename
+            | ResourceBusy
+            | ExecutableFileBusy
+            | Interrupted
+    )
+}
+
+impl Unexpected for FileError {
+    fn unexpected(&self) -> bool {
+        io_unexpected(&self.source)
+    }
+}
+
+impl Unexpected for git_lfs_store::FileError {
+    fn unexpected(&self) -> bool {
+        io_unexpected(self.io_error())
+    }
+}
+
+impl Unexpected for git_lfs_filter::FileError {
+    fn unexpected(&self) -> bool {
+        io_unexpected(self.io_error())
+    }
+}
+
+impl Unexpected for git_lfs_git::FileError {
+    fn unexpected(&self) -> bool {
+        io_unexpected(self.io_error())
+    }
+}
+
+/// Talking to Git failing, or Git being killed. Git exiting with an error
+/// is usually about the repository or the arguments.
+impl Unexpected for git_lfs_git::Error {
+    fn unexpected(&self) -> bool {
+        matches!(
+            self.failure(),
+            Some(
+                git_lfs_git::CommandFailure::Io(_)
+                    | git_lfs_git::CommandFailure::Exited { code: None, .. }
+            )
+        )
+    }
+}
+
+/// A server error, as for upstream: a 5xx other than 501, 507 and 509,
+/// which mean that something isn't supported or a quota is full. Also a
+/// request or response that can't be encoded or parsed, and a task that
+/// failed.
+impl Unexpected for git_lfs_api::ApiError {
+    fn unexpected(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => *status >= 500 && !matches!(status, 501 | 507 | 509),
+            Self::Encode { .. } | Self::ResponseParse { .. } | Self::Task { .. } => true,
+            _ => false,
+        }
+    }
+}
+
+impl Unexpected for Box<git_lfs_api::ApiError> {
+    fn unexpected(&self) -> bool {
+        (**self).unexpected()
+    }
+}
+
 /// A layer saying what the command was doing when `source` failed.
 #[derive(Debug)]
 pub struct Context {

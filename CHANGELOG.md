@@ -10,6 +10,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Added
 
+- A command that crashes, or fails with an unexpected error such as a server
+  error, writes a log to `.git/lfs/logs`, as upstream does. It prints where,
+  and `git lfs logs last` shows it.
 - Each release has a `SHA256SUMS` file with the checksums of its files. The
   README says how to check a download.
 

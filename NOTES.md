@@ -128,6 +128,13 @@ come from reading the code.
   `standalone-file` stop** with `Not in a Git repository.`, as `dedup`
   does. Upstream runs them, and its `git lfs logs clear` then deletes
   `lfs/logs` under the current directory.
+- **Crash logs are written for panics and unexpected errors**, such as a
+  server error, a Git command that was killed, or an I/O error from the
+  disk. Upstream decides at each place a command can fail, so it writes one
+  for an invalid ref given to `git lfs fetch`, but not when the server
+  answers `git lfs locks --verify` with a 500, which it reports as `EOF`.
+  `logs_written_for_a_server_error` fails against upstream. A log lists the
+  `GIT_` variables but not `git lfs env`'s settings or the IP addresses.
 - **`git lfs track` refuses `--lockable` with `--not-lockable`.** Upstream
   applies `--lockable`.
 - **`git lfs fsck` accepts a symmetric range**, such as `a...b`, as Git
@@ -265,8 +272,6 @@ come from reading the code.
 
 ## Deferred improvements
 
-- **Crash logs.** `git lfs logs` reads and manages logs, but no command
-  writes one when it fails.
 - **Retries.** Every HTTP error except decode errors is retried.
 - **Post-quantum key exchange.** rustls deprecates its ring provider since
   0.23.48, because ring has no post-quantum key exchange. The client and the

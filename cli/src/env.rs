@@ -25,7 +25,7 @@ const FILTER_KEYS: &[&str] = &[
 
 pub fn run(repo: &git_lfs_git::Repo) {
     warn_clashes(repo.config());
-    println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
+    println!("{}", crate::version());
     println!("{}", git_version());
     println!();
 

@@ -1,23 +1,33 @@
-//! `git lfs logs`: list, show, and clear the crash logs in `.git/lfs/logs`.
+//! Crash logs: writing them, and `git lfs logs`, which lists, shows, and
+//! clears them in `.git/lfs/logs`.
 //!
-//! No command writes a crash log on failure. Only `git lfs logs boomtown`
-//! writes one, a sample in the shape of upstream's `logPanicToWriter`:
+//! A panic writes a log, as does a command that fails with an error that
+//! [`error::unexpected`](crate::error::unexpected) picks out, such as a
+//! server error. The shape is upstream's:
 //!
 //! ```text
-//! git-lfs <version>
+//! git-lfs/<version> (rust)
 //! <git --version>
 //!
-//! $ git-lfs logs boomtown
-//! Sample panic message: Sample error message: Sample wrapped error message
+//! $ git-lfs <arguments>
+//! <the error, or the panic and its backtrace>
+//!
+//! Current time in UTC:
+//! 2026-12-06 08:09:31
+//!
+//! Environment:
+//! <the GIT_ variables>
 //! ```
 //!
-//! Log names are UTC timestamps with nanoseconds,
+//! Upstream also lists `git lfs env`'s settings and the machine's IP
+//! addresses. Log names are UTC timestamps with nanoseconds,
 //! `YYYYMMDDTHHMMSS.NNNNNNNNN.log`, so sorting them by name sorts them by
 //! time.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, thiserror::Error)]
@@ -71,19 +81,52 @@ pub fn clear(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
     Ok(0)
 }
 
-/// Write a sample crash log and return exit code 2.
-///
-/// `argv` is the command line without the program name.
-pub fn boomtown(repo: &git_lfs_git::Repo, argv: &[String]) -> Result<u8, LogsError> {
-    let dir = log_dir(repo)?;
-    fs::create_dir_all(&dir)?;
-    let filename = format!("{}.log", panic_timestamp());
-    let path = dir.join(&filename);
+/// Panic with a sample message, which writes a crash log.
+pub fn boomtown() -> ! {
+    panic!("Sample panic message: Sample error message: Sample wrapped error message");
+}
 
+/// Where [`crash`] writes, once the command has opened its repository.
+static CRASH_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Write crash logs to `repo`'s log directory. Outside a repository,
+/// none are written.
+pub fn set_crash_dir(repo: &git_lfs_git::Repo) {
+    if repo.exists()
+        && let Ok(dir) = log_dir(repo)
+    {
+        CRASH_DIR.set(dir).ok();
+    }
+}
+
+/// Write a crash log with `report`, and say where it is.
+pub fn crash(report: &str) {
+    let Some(dir) = CRASH_DIR.get() else {
+        return;
+    };
+    match write_crash_log(dir, report) {
+        Ok(path) => {
+            eprintln!();
+            eprintln!("Errors logged to '{}'.", path.display());
+            eprintln!("Use `git lfs logs last` to view the log.");
+        }
+        Err(e) => eprintln!("Unable to log panic to '{}': {e}", dir.display()),
+    }
+}
+
+fn write_crash_log(dir: &Path, report: &str) -> io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let path = dir.join(format!("{}.log", panic_timestamp()));
+    fs::write(&path, crash_log(report))?;
+    Ok(path)
+}
+
+/// The text of a crash log with `report`.
+fn crash_log(report: &str) -> String {
     let git_version = crate::git_version::output().unwrap_or_else(|| "git: <unknown>".to_owned());
-    // Upstream logs the program's base name, and tests grep for
-    // `$ git-lfs ...`.
-    let prog = std::env::args_os()
+    // Upstream logs the program's base name.
+    let mut args = std::env::args_os();
+    let prog = args
         .next()
         .and_then(|arg0| {
             Path::new(&arg0)
@@ -91,25 +134,30 @@ pub fn boomtown(repo: &git_lfs_git::Repo, argv: &[String]) -> Result<u8, LogsErr
                 .map(|f| f.to_string_lossy().into_owned())
         })
         .unwrap_or_else(|| "git-lfs".to_owned());
-    let cmd_line = if argv.is_empty() {
-        prog
-    } else {
-        format!("{prog} {}", argv.join(" "))
-    };
-    let body = format!(
-        "{} {}\n{}\n\n$ {}\nSample panic message: Sample error message: Sample wrapped error message\n",
-        env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION"),
-        git_version,
-        cmd_line,
-    );
-    fs::write(&path, &body)?;
-
-    eprintln!("Sample panic message: Sample error message: Sample wrapped error message");
-    eprintln!();
-    eprintln!("Errors logged to '{}'.", path.display());
-    eprintln!("Use `git lfs logs last` to view the log.");
-    Ok(2)
+    let mut command = prog;
+    for arg in args {
+        command.push(' ');
+        command.push_str(&arg.to_string_lossy());
+    }
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let (y, mo, d, h, mi, s) = epoch_to_ymdhms(secs);
+    let mut env: Vec<String> = std::env::vars_os()
+        .filter(|(k, _)| k.as_encoded_bytes().starts_with(b"GIT_"))
+        .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
+        .collect();
+    env.sort();
+    format!(
+        "{}\n{git_version}\n\n$ {command}\n{}\n\nCurrent time in UTC:\n\
+         {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}\n\nEnvironment:\n{}",
+        crate::version(),
+        report.trim_end(),
+        env.iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>(),
+    )
 }
 
 /// The log directory, which may not exist.

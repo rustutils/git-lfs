@@ -108,6 +108,7 @@ fn main() -> ExitCode {
         std::env::remove_var("GIT_INTERNAL_SUPER_PREFIX");
     }
     trace_log::install();
+    install_panic_hook();
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the
     // words being completed aren't parsed as our own arguments.
@@ -139,7 +140,7 @@ fn main() -> ExitCode {
         }
     };
     if cli.version {
-        println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
+        println!("{}", version());
         return ExitCode::SUCCESS;
     }
     // Without a command, print the help and exit 0, like upstream.
@@ -151,9 +152,31 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprint!("{}", error::render(&*e));
+            if error::unexpected(&*e) {
+                logs::crash(&error::trace(&*e));
+            }
             ExitCode::from(ERROR)
         }
     }
+}
+
+/// What `git lfs version` prints, such as `git-lfs/0.16.0 (rust)`.
+pub(crate) fn version() -> String {
+    format!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"))
+}
+
+/// Write a crash log when the program panics, and exit with code 2, as
+/// upstream does when it panics.
+///
+/// Release builds abort on a panic, so it ends the program in any thread.
+/// The hook exits in debug builds too, so they behave the same.
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!("{info}");
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        logs::crash(&format!("{info}\n\n{backtrace}"));
+        std::process::exit(ERROR.into());
+    }));
 }
 
 /// Git environment variables holding paths, which Git resolves against the
@@ -443,6 +466,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
     let cwd = std::env::current_dir()?;
     canonicalize_path_envs(&cwd);
     let repo = &open_repo(&cwd);
+    logs::set_crash_dir(repo);
     let config = repo.config();
 
     // Delete leftover temporary objects. Upstream does this when a
@@ -792,7 +816,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             return Ok(completion::run(shell.as_deref()));
         }
         Command::Version(VersionArgs) => {
-            println!("git-lfs/{} (rust)", env!("CARGO_PKG_VERSION"));
+            println!("{}", version());
         }
         Command::Pointer(PointerArgs {
             file,
@@ -1279,11 +1303,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if let Some(code) = bail_if_outside_repo(repo) {
                 return Ok(code);
             }
-            // The command line recorded in the boomtown log.
-            let argv: Vec<String> = std::env::args_os()
-                .skip(1)
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
             return match sub {
                 None => Ok(logs::list(repo)?),
                 Some(LogsSub::Last) => Ok(logs::last(repo)?),
@@ -1296,7 +1315,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     other => Ok(other?),
                 },
                 Some(LogsSub::Clear) => Ok(logs::clear(repo)?),
-                Some(LogsSub::Boomtown) => Ok(logs::boomtown(repo, &argv)?),
+                Some(LogsSub::Boomtown) => logs::boomtown(),
             };
         }
         Command::Untrack(UntrackArgs { patterns }) => {
