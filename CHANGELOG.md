@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs status` names the upstream branch `origin/main` when a local
+  branch has that name too, as upstream does. It printed
+  `remotes/origin/main`.
 - `git lfs update` and `install` replace a hook from an old version whose
   message ends `by deleting .git/hooks/<hook>.`, as upstream does. They
   reported it as a conflict.

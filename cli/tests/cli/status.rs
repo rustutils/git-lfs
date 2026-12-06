@@ -583,3 +583,22 @@ fn status_an_unpushed_file_that_is_not_utf8() {
         "{run}"
     );
 }
+
+/// The upstream branch is named `origin/main` even when a local branch has
+/// that name, and the objects are compared against the remote branch.
+#[test]
+fn status_names_the_upstream_branch_when_a_local_branch_has_its_name() {
+    let t = Test::new();
+    let repo = t.remote_with_file("status-upstream-name-clash", "a.dat");
+    repo.git(["branch", "origin/main"]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("b.dat", "b\n");
+    repo.git(["add", ".gitattributes", "b.dat"]).ok();
+    repo.git(["commit", "-m", "b"]).ok();
+
+    repo.lfs(["status"])
+        .ok()
+        .has("Objects to be pushed to origin/main:")
+        .has(&format!("b.dat ({})", oid("b\n")))
+        .lacks("a.dat (");
+}

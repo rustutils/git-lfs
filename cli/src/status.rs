@@ -140,17 +140,20 @@ struct UpstreamRef {
     full_ref: String,
 }
 
+/// The current branch's upstream, if it has one.
+///
+/// The short name is the full one without `refs/remotes/`, `refs/heads/`
+/// or `refs/tags/`, as upstream names it. Git's own short name would be
+/// `remotes/origin/main` if a local branch were named `origin/main`.
 fn upstream_tracking_ref(cwd: &Path) -> Option<UpstreamRef> {
-    let abbrev = run_git(
-        cwd,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    )?;
-    if abbrev.is_empty() || abbrev == "@{u}" {
-        return None;
-    }
     let full = run_git(cwd, &["rev-parse", "--symbolic-full-name", "@{u}"])?;
+    let display = ["refs/remotes/", "refs/heads/", "refs/tags/"]
+        .iter()
+        .find_map(|prefix| full.strip_prefix(prefix))
+        .unwrap_or(&full)
+        .to_owned();
     Some(UpstreamRef {
-        display: abbrev,
+        display,
         full_ref: full,
     })
 }
