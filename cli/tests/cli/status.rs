@@ -561,3 +561,25 @@ fn status_a_file_that_is_not_utf8() {
         .ok();
     assert_eq!(run.stdout_bytes(), b" M \xffa.dat\n", "{run}");
 }
+
+/// An unpushed file whose name isn't UTF-8 is listed with its bytes, as
+/// upstream lists the names `git rev-list --objects` prints.
+#[cfg(target_os = "linux")]
+#[test]
+fn status_an_unpushed_file_that_is_not_utf8() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let t = Test::new();
+    let repo = unpushed(&t, "status-unpushed-not-utf8");
+    std::fs::write(repo.path().join(OsStr::from_bytes(b"\xffb.dat")), "b").unwrap();
+    repo.git(["add", "."]).ok();
+    repo.git(["commit", "-m", "add a file"]).ok();
+
+    let run = repo.lfs(["status"]).ok();
+    let line = [b"\t\xffb.dat (".as_slice(), oid("b").as_bytes(), b")\n"].concat();
+    assert!(
+        run.stdout_bytes().windows(line.len()).any(|w| w == line),
+        "{run}"
+    );
+}

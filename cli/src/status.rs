@@ -195,13 +195,15 @@ fn emit_default(
     if let Some((remote_branch, pointers)) = push {
         println!("Objects to be pushed to {remote_branch}:");
         println!();
+        // Names as `git rev-list --objects` gives them, with their bytes
+        // and not quoted, as upstream prints them.
         for p in pointers {
-            let path = p
-                .path
-                .as_deref()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            println!("\t{path} ({})", p.oid);
+            let mut line = b"\t".to_vec();
+            if let Some(path) = &p.path {
+                line.extend_from_slice(path.as_os_str().as_encoded_bytes());
+            }
+            line.extend_from_slice(format!(" ({})\n", p.oid).as_bytes());
+            crate::stdio::write_stdout_bytes(&line);
         }
     }
 

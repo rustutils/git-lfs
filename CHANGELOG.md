@@ -49,6 +49,8 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `git lfs status` quotes file names as Git does, as upstream does, so a
   name with bytes above 0x7f, such as `café.dat`, prints as
   `"caf\303\251.dat"`. Set `core.quotepath` to false to print the bytes.
+  Objects to be pushed are listed with the bytes of their names, unquoted,
+  as upstream lists them.
 
 ## [0.16.0] - 2026-12-05
 
