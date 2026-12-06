@@ -94,13 +94,34 @@ pub fn scan_pointers_with_args(
     exclude: &[&str],
     extra_cmdline_args: &[&str],
 ) -> Result<Vec<PointerEntry>, Error> {
+    scan(cwd, include, exclude, extra_cmdline_args, &mut |_| {})
+}
+
+/// [`scan_pointers`], calling `found` with the number of LFS objects found
+/// so far each time it finds one, such as to show progress.
+pub fn scan_pointers_reporting(
+    cwd: &Path,
+    include: &[&str],
+    exclude: &[&str],
+    mut found: impl FnMut(usize),
+) -> Result<Vec<PointerEntry>, Error> {
+    scan(cwd, include, exclude, &[], &mut found)
+}
+
+fn scan(
+    cwd: &Path,
+    include: &[&str],
+    exclude: &[&str],
+    extra_cmdline_args: &[&str],
+    found: &mut dyn FnMut(usize),
+) -> Result<Vec<PointerEntry>, Error> {
     let entries = crate::rev_list::rev_list_with_args(cwd, include, exclude, extra_cmdline_args)?;
 
     let candidates = entries
         .into_iter()
         .map(|entry| (entry.oid, entry.name))
         .collect();
-    read_pointers(cwd, candidates, Sizes::CheckFirst, true)
+    read_pointers(cwd, candidates, Sizes::CheckFirst, true, found)
 }
 
 /// How [`read_pointers`] finds the blobs small enough to be pointers.
@@ -119,12 +140,14 @@ enum Sizes {
 /// and keep those that are LFS pointers.
 ///
 /// With `merge`, an LFS object found at several paths gets one entry
-/// that lists them all. Without it, each path gets its own entry.
+/// that lists them all. Without it, each path gets its own entry. `found`
+/// gets the number of entries each time there's a new one.
 fn read_pointers(
     cwd: &Path,
     mut candidates: Vec<(String, Option<PathBuf>)>,
     sizes: Sizes,
     merge: bool,
+    found: &mut dyn FnMut(usize),
 ) -> Result<Vec<PointerEntry>, Error> {
     if candidates.is_empty() {
         return Ok(Vec::new());
@@ -172,6 +195,7 @@ fn read_pointers(
             canonical: pointer.canonical,
             extensions: pointer.extensions,
         });
+        found(out.len());
     }
     Ok(out)
 }
@@ -241,7 +265,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     }
     // A blob too large to be a pointer is skipped unread: it's a file
     // that was added without being cleaned.
-    read_pointers(cwd, candidates, Sizes::ReadAll, true)
+    read_pointers(cwd, candidates, Sizes::ReadAll, true, &mut |_| {})
 }
 
 /// Where to run a scan of the whole index: the top of the working tree,
@@ -427,7 +451,7 @@ pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error
         }
         candidates.push((oid.to_owned(), Some(crate::path_from_bytes(path))));
     }
-    read_pointers(cwd, candidates, Sizes::CheckFirst, false)
+    read_pointers(cwd, candidates, Sizes::CheckFirst, false, &mut |_| {})
 }
 
 /// Find the LFS pointers in the index that differ from `reference`.
@@ -500,7 +524,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
             }
         }
     }
-    read_pointers(cwd, candidates, Sizes::CheckFirst, true)
+    read_pointers(cwd, candidates, Sizes::CheckFirst, true, &mut |_| {})
 }
 
 /// Find the LFS pointers added by every stash entry.

@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs fetch --all` prints how many objects it found on stdout, such as
+  `4 objects found, done.`, as upstream does. On a terminal, or with
+  `GIT_LFS_FORCE_PROGRESS`, the count updates as the scan runs.
 - `git lfs checkout` and `pull` report a failure to update Git's index after
   writing the files, such as when the index is locked, with `Error updating
   the Git index:` and a log, as upstream does. They said nothing.

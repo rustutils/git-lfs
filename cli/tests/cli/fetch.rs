@@ -1090,3 +1090,47 @@ fn fetch_include_that_is_not_utf8() {
         .ok();
     clone.assert_local_object(&oid("a"), 1);
 }
+
+/// `fetch --all` says how many objects it found on stdout, before
+/// `Fetching all references...`, counting an object in several files once.
+/// With forced progress, as here, it updates the count as it goes, each
+/// line padded to 80 columns.
+#[test]
+fn fetch_all_says_how_many_objects_it_found() {
+    let t = Test::new();
+    let repo = t.init("fetch-all-count");
+    repo.lfs(["track", "*.dat"]).ok();
+    for (path, contents) in [("a.dat", "a\n"), ("b.dat", "a\n"), ("c.dat", "c\n")] {
+        repo.write(path, contents);
+    }
+    repo.commit_all("files");
+
+    let run = repo
+        .lfs_command()
+        .args(["fetch", "--all"])
+        .merged()
+        .run()
+        .ok();
+    assert_eq!(
+        run.stdout(),
+        format!(
+            "{:<80}\r{:<80}\r2 objects found, done.\nFetching all references...\n",
+            "1 object found", "2 objects found"
+        )
+    );
+}
+
+/// With `--json`, `fetch --all` prints only the JSON on stdout, without the
+/// count of objects found. Upstream prints the count before the JSON.
+#[test]
+fn fetch_all_json_prints_only_json() {
+    let t = Test::new();
+    let repo = t.init("fetch-all-json-count");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("a");
+
+    let run = repo.lfs(["fetch", "--all", "--json"]).ok();
+    assert!(run.stdout().starts_with('{'), "{run}");
+    serde_json::from_str::<Value>(&run.stdout()).unwrap();
+}

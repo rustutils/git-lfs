@@ -124,6 +124,9 @@ come from reading the code.
   `git lfs status x` exits 0 there, and checks them for a few, such as
   `prune`. Likewise `git lfs uninstall` refuses a mode other than `hooks`,
   where upstream ignores it and removes the global config.
+- **`git lfs fetch --all --json` prints only the JSON on stdout.** Upstream
+  prints `N objects found, done.` before it, so the output isn't JSON.
+  `fetch_all_json_prints_only_json` fails against upstream.
 - **`git lfs update` removes an unknown `lfs.<url>.access` that is set
   twice.** Upstream leaves both values. `update_lfs_url_access_set_twice`
   fails against upstream.

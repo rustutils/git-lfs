@@ -172,9 +172,6 @@ pub fn fetch(
         if set("lfs.fetchinclude") || set("lfs.fetchexclude") {
             eprintln!("Ignoring global include / exclude paths to fulfil --all");
         }
-        if opts.announce_refs && ref_args.is_empty() {
-            eprintln!("Fetching all references...");
-        }
     }
     if opts.announce_refs && !opts.all {
         let head = ["HEAD".to_owned()];
@@ -192,6 +189,7 @@ pub fn fetch(
 
     let store = crate::open_store_with_alternates(repo)?;
 
+    let refs_given = !ref_args.is_empty();
     let walk_refs: Vec<String> = if !ref_args.is_empty() {
         ref_args
     } else if opts.all {
@@ -207,7 +205,17 @@ pub fn fetch(
         // partial clone.
         git_lfs_git::scanner::scan_index_lfs(repo)?
     } else if opts.all {
-        scan_pointers(repo.cwd(), &ref_strs, &[])?
+        // Upstream prints the count on stdout, where it would spoil the
+        // JSON.
+        let pointers = if opts.json {
+            scan_pointers(repo.cwd(), &ref_strs, &[])?
+        } else {
+            scan_counting(repo, &ref_strs)?
+        };
+        if opts.announce_refs && !refs_given {
+            eprintln!("Fetching all references...");
+        }
+        pointers
     } else {
         // Like upstream's `fetchRef`, only each ref's tree. Merge the
         // paths of an object found in several refs, keeping the order objects
@@ -642,13 +650,48 @@ pub(crate) fn path_passes_filter(
     true
 }
 
+/// [`scan_pointers`] for `fetch --all`, printing `N objects found, done.` on
+/// stdout after the scan, as upstream does. With a terminal or forced
+/// progress, the count is updated as objects are found too.
+fn scan_counting(
+    repo: &git_lfs_git::Repo,
+    refs: &[&str],
+) -> Result<Vec<PointerEntry>, git_lfs_git::Error> {
+    let found = |n: usize| {
+        if n == 1 {
+            "1 object found".to_owned()
+        } else {
+            format!("{n} objects found")
+        }
+    };
+    let live =
+        std::io::IsTerminal::is_terminal(&std::io::stdout()) || force_progress(repo.config());
+    let width = crate::stdio::terminal_width();
+    let pointers = git_lfs_git::scanner::scan_pointers_reporting(repo.cwd(), refs, &[], |n| {
+        if live {
+            let line = found(n);
+            print!("{line:<width$}\r");
+            crate::stdio::flush_stdout();
+        }
+    })?;
+    if !pointers.is_empty() {
+        println!("{}, done.", found(pointers.len()));
+    }
+    Ok(pointers)
+}
+
+/// Whether `GIT_LFS_FORCE_PROGRESS` or `lfs.forceprogress` asks for every
+/// progress update, as on a terminal.
+fn force_progress(config: &git_lfs_git::Config) -> bool {
+    git_lfs_git::config::env_bool("GIT_LFS_FORCE_PROGRESS", false)
+        || config.bool("lfs.forceprogress", false)
+}
+
 /// Print a progress meter's first line, `<verb> LFS objects:   0% (0/N), 0
 /// B`, when `GIT_LFS_FORCE_PROGRESS` or `lfs.forceprogress` asks for every
 /// update. Only the final line is printed otherwise.
 pub(crate) fn print_starting_progress(config: &git_lfs_git::Config, verb: &str, total: usize) {
-    let forced = git_lfs_git::config::env_bool("GIT_LFS_FORCE_PROGRESS", false)
-        || config.bool("lfs.forceprogress", false);
-    if forced {
+    if force_progress(config) {
         eprintln!("{verb} LFS objects:   0% (0/{total}), 0 B");
     }
 }

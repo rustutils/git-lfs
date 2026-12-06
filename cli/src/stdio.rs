@@ -94,3 +94,25 @@ fn die_of_sigpipe() {
 /// Windows has no SIGPIPE. Go ignores the error there, and so do we.
 #[cfg(not(unix))]
 fn die_of_sigpipe() {}
+
+/// The width of the terminal on stdout, or 80 if stdout isn't one, as
+/// upstream pads its progress lines to.
+pub fn terminal_width() -> usize {
+    terminal_columns().unwrap_or(80)
+}
+
+#[cfg(unix)]
+fn terminal_columns() -> Option<usize> {
+    // SAFETY: `winsize` is plain data, which `ioctl` fills in. It's read
+    // only when the call succeeds.
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: `TIOCGWINSZ` writes a `winsize` to the pointer, which is
+    // valid for the call.
+    let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0;
+    (ok && size.ws_col > 0).then_some(usize::from(size.ws_col))
+}
+
+#[cfg(not(unix))]
+fn terminal_columns() -> Option<usize> {
+    None
+}
