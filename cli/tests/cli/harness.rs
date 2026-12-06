@@ -491,17 +491,19 @@ impl Test {
     }
 }
 
-/// A local port that refuses connections while this lives: a socket is
-/// bound to it, but doesn't listen.
+/// A local port that refuses connections while this lives.
 ///
 /// Unlike a port that was free a moment ago, no other test's server can
 /// take it in the meantime.
 pub struct RefusedPort {
-    _socket: std::os::fd::OwnedFd,
+    _held: Box<dyn std::any::Any>,
     port: u16,
 }
 
 impl RefusedPort {
+    /// On Linux, a socket bound to the port that doesn't listen. Linux
+    /// refuses connections to it.
+    #[cfg(target_os = "linux")]
     pub fn new() -> Self {
         use std::os::fd::FromRawFd;
         // SAFETY: `socket` takes no pointers. Its result is checked before
@@ -523,8 +525,25 @@ impl RefusedPort {
             assert_eq!(libc::getsockname(fd, addr, &mut len), 0, "getsockname");
         }
         Self {
-            _socket: socket,
+            _held: Box::new(socket),
             port: u16::from_be(addr.sin_port),
+        }
+    }
+
+    /// Elsewhere, the local port of a connection to ourselves. macOS drops
+    /// a connection to a socket that is bound but not listening, so the
+    /// client waits until it times out. A connected socket's port refuses
+    /// other clients, and isn't given out while the connection lives.
+    #[cfg(not(target_os = "linux"))]
+    pub fn new() -> Self {
+        use std::net::{TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let port = client.local_addr().unwrap().port();
+        Self {
+            _held: Box::new((client, server)),
+            port,
         }
     }
 
