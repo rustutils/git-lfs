@@ -277,5 +277,3 @@ come from reading the code.
   0.23.48, because ring has no post-quantum key exchange. The client and the
   test server use it, and so does reqwest. Moving to aws-lc-rs adds a C
   library to the build of every release target.
-- **Cancellation.** There's no way to cancel a batch in flight other than
-  dropping it.

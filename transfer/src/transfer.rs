@@ -11,6 +11,7 @@ use git_lfs_store::Store;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 use crate::backend::{Backend, HttpTransport, SshBackend, Transport};
 use crate::basic;
@@ -45,11 +46,53 @@ impl From<Dir> for Operation {
 }
 
 /// Concurrent transfer queue for one LFS endpoint and one local store.
+///
+/// Clones share the queue's [`CancelHandle`].
 #[derive(Clone)]
 pub struct Transfer {
     backend: Backend,
     store: Arc<Store>,
     config: TransferConfig,
+    cancel: CancellationToken,
+}
+
+/// Cancels the transfers of a [`Transfer`], from another task.
+///
+/// Get one with [`Transfer::cancel_handle`].
+#[derive(Debug, Clone)]
+pub struct CancelHandle(CancellationToken);
+
+impl CancelHandle {
+    /// Cancel the queue's transfers, those running and any started later.
+    ///
+    /// Each stops starting batch requests and objects, and the objects in
+    /// flight stop. A custom adapter gets `terminate`, so it can clean up.
+    /// A download keeps what it got in the store's partial file, and a
+    /// later download of the object resumes from there. The transfer then
+    /// returns [`TransferError::Cancelled`], as a
+    /// [`Partial`](TransferError::Partial) that lists the objects that
+    /// were done.
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    /// Whether [`cancel`](Self::cancel) was called.
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+/// Run `fut` unless `cancel` is cancelled first, which makes it
+/// [`TransferError::Cancelled`].
+pub(crate) async fn until_cancelled<T>(
+    cancel: &CancellationToken,
+    fut: impl Future<Output = Result<T, TransferError>>,
+) -> Result<T, TransferError> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(TransferError::Cancelled),
+        result = fut => result,
+    }
 }
 
 impl Transfer {
@@ -88,6 +131,7 @@ impl Transfer {
             },
             store: Arc::new(store),
             config,
+            cancel: CancellationToken::new(),
         }
     }
 
@@ -97,7 +141,13 @@ impl Transfer {
             backend: Backend::Ssh(Arc::new(backend)),
             store: Arc::new(store),
             config,
+            cancel: CancellationToken::new(),
         }
+    }
+
+    /// A handle that cancels this queue's transfers, from another task.
+    pub fn cancel_handle(&self) -> CancelHandle {
+        CancelHandle(self.cancel.clone())
     }
 
     /// Download the given objects into the local store.
@@ -170,6 +220,10 @@ impl Transfer {
         let mut report = Report::default();
         let mut error = None;
         for chunk in objects.chunks(batch_size) {
+            if self.cancel.is_cancelled() {
+                error = Some(TransferError::Cancelled);
+                break;
+            }
             let chunk = chunk.to_vec();
             match self
                 .run_rounds(dir, chunk, r#ref.clone(), events.clone(), &mut session)
@@ -225,6 +279,9 @@ impl Transfer {
                 Ok(results) => results,
                 Err(e) => return Err(TransferError::partial(e, report)),
             };
+            // Once cancelled, nothing is retried, and the objects that
+            // were stopped are neither done nor failed.
+            let cancelled = self.cancel.is_cancelled();
             for (spec, result) in results {
                 match result {
                     Ok(()) => {
@@ -235,24 +292,41 @@ impl Transfer {
                         }
                         report.succeeded.push(spec.oid);
                     }
-                    Err(err) => match self.retry_delay(&spec, &err, &mut retries) {
-                        Some(delay) => waiting.push((Instant::now() + delay, spec)),
-                        None => {
-                            if let Some(s) = &events {
-                                let _ = s.send(Event::Failed {
-                                    oid: spec.oid.clone(),
-                                    error: err.to_string(),
-                                });
+                    Err(TransferError::Cancelled) if cancelled => {}
+                    Err(err) => {
+                        let retry = if cancelled {
+                            None
+                        } else {
+                            self.retry_delay(&spec, &err, &mut retries)
+                        };
+                        match retry {
+                            Some(delay) => waiting.push((Instant::now() + delay, spec)),
+                            None => {
+                                if let Some(s) = &events {
+                                    let _ = s.send(Event::Failed {
+                                        oid: spec.oid.clone(),
+                                        error: err.to_string(),
+                                    });
+                                }
+                                report.failed.push((spec.oid, err));
                             }
-                            report.failed.push((spec.oid, err));
                         }
-                    },
+                    }
                 }
+            }
+            if cancelled {
+                return Err(TransferError::partial(TransferError::Cancelled, report));
             }
             let Some(earliest) = waiting.iter().map(|(at, _)| *at).min() else {
                 return Ok(report);
             };
-            tokio::time::sleep_until(earliest.into()).await;
+            let wait = async {
+                tokio::time::sleep_until(earliest.into()).await;
+                Ok(())
+            };
+            if let Err(e) = until_cancelled(&self.cancel, wait).await {
+                return Err(TransferError::partial(e, report));
+            }
             let now = Instant::now();
             let (ready, later) = waiting.into_iter().partition(|(at, _)| *at <= now);
             waiting = later;
@@ -344,15 +418,19 @@ impl Transfer {
                     .map(|o| ObjectResult::new(&o.oid, o.size))
                     .collect(),
             ),
-            Backend::Http { api, .. } => self.batch_with_retry(api, &req).await?,
+            Backend::Http { api, .. } => {
+                until_cancelled(&self.cancel, self.batch_with_retry(api, &req)).await?
+            }
             // SSH batch requests aren't retried: a failure there means
             // the SSH session itself is broken.
             Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(dir.into()).await {
                 Transport::Pool(pool) => {
                     adapter = "ssh";
-                    ssh::batch(pool, &req).await?
+                    until_cancelled(&self.cancel, ssh::batch(pool, &req)).await?
                 }
-                Transport::Http(http) => self.batch_with_retry(&http.api, &req).await?,
+                Transport::Http(http) => {
+                    until_cancelled(&self.cancel, self.batch_with_retry(&http.api, &req)).await?
+                }
                 Transport::NoFallback(e) => {
                     return Err(TransferError::Ssh(e));
                 }
@@ -464,6 +542,7 @@ impl Transfer {
                         dir.is_upload(),
                         self.config.remote.clone(),
                         self.config.concurrency,
+                        self.cancel.clone(),
                     ))
                 });
             }
@@ -477,6 +556,7 @@ impl Transfer {
             let store = self.store.clone();
             let config = self.config.clone();
             let events = events.clone();
+            let cancel = self.cancel.clone();
             join.spawn(async move {
                 let _permit = permit_src.acquire_owned().await.expect("semaphore live");
                 // There's a slot for each permit.
@@ -490,6 +570,7 @@ impl Transfer {
                     store: &store,
                     config: &config,
                     events: events.as_ref(),
+                    cancel: &cancel,
                 };
                 let result = round.process(obj, slot.as_ref(), announce).await;
                 if let Some(slot) = slot {
@@ -626,6 +707,7 @@ struct Round<'a> {
     store: &'a Arc<Store>,
     config: &'a TransferConfig,
     events: Option<&'a UnboundedSender<Event>>,
+    cancel: &'a CancellationToken,
 }
 
 impl Round<'_> {
@@ -648,6 +730,7 @@ impl Round<'_> {
             store,
             config,
             events,
+            cancel,
         } = *self;
         if let Some(err) = obj.error {
             return Err(TransferError::ServerObject(err));
@@ -662,11 +745,12 @@ impl Round<'_> {
 
         let transport = resolve_transport(backend, dir).await;
 
+        // The adapter stops by itself, with `terminate`.
         if let Some(workers) = custom {
             return self.process_custom(workers, &transport, &obj).await;
         }
 
-        let job = |http| http_job(http, store, config, &obj, events);
+        let job = |http| http_job(http, store, config, &obj, events, cancel);
         match (dir, &obj.actions) {
             (Dir::Download, Some(actions)) => {
                 let action = actions
@@ -674,26 +758,25 @@ impl Round<'_> {
                     .as_ref()
                     .ok_or(TransferError::NoDownloadAction)?;
                 check_not_expired("download", action)?;
-                async {
-                    match &transport {
-                        Transport::Http(http) => basic::download(&job(http), action, zstd_slot)
-                            .await
-                            .map(|_| ()),
-                        Transport::Pool(pool) => {
-                            ssh::download(
-                                pool.clone(),
-                                store.clone(),
-                                &obj.oid,
-                                obj.size,
-                                action,
-                                events.cloned(),
-                            )
-                            .await
-                        }
-                        Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
+                match &transport {
+                    // Stops by itself, once what it wrote is closed.
+                    Transport::Http(http) => basic::download(&job(http), action, zstd_slot)
+                        .await
+                        .map(|_| ()),
+                    // Dropping it removes its temporary file.
+                    Transport::Pool(pool) => {
+                        let download = ssh::download(
+                            pool.clone(),
+                            store.clone(),
+                            &obj.oid,
+                            obj.size,
+                            action,
+                            events.cloned(),
+                        );
+                        until_cancelled(cancel, download).await
                     }
+                    Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
                 }
-                .await
             }
             (Dir::Download, None) => Err(TransferError::NoDownloadAction),
             (Dir::Upload, Some(actions)) => {
@@ -703,7 +786,7 @@ impl Round<'_> {
                 if let Some(verify) = actions.verify.as_ref() {
                     check_not_expired("verify", verify)?;
                 }
-                async {
+                let upload = async {
                     match &transport {
                         Transport::Http(http) if tus => tus::upload(&job(http), actions).await,
                         Transport::Http(http) => basic::upload(&job(http), actions).await,
@@ -720,8 +803,8 @@ impl Round<'_> {
                         }
                         Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
                     }
-                }
-                .await
+                };
+                until_cancelled(cancel, upload).await
             }
             // No actions: the server already has the object.
             (Dir::Upload, None) => Ok(()),
@@ -779,8 +862,8 @@ impl Round<'_> {
                     .await?;
                 match (verify, transport) {
                     (Some(v), Transport::Http(http)) => {
-                        let job = http_job(http, store, config, obj, events);
-                        basic::verify(&job, v).await
+                        let job = http_job(http, store, config, obj, events, self.cancel);
+                        until_cancelled(self.cancel, basic::verify(&job, v)).await
                     }
                     _ => Ok(()),
                 }
@@ -796,6 +879,7 @@ fn http_job<'a>(
     config: &'a TransferConfig,
     obj: &'a ObjectResult,
     events: Option<&'a UnboundedSender<Event>>,
+    cancel: &'a CancellationToken,
 ) -> basic::HttpJob<'a> {
     basic::HttpJob {
         clients: &http.http,
@@ -805,6 +889,7 @@ fn http_job<'a>(
         config,
         auth: action_auth(config, obj),
         events,
+        cancel,
     }
 }
 

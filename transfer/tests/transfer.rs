@@ -1541,3 +1541,160 @@ async fn custom_adapter_protocol_errors() {
         assert!(err.contains(&expected), "{replies:?}: {err}");
     }
 }
+
+// ---------- cancelling -----------------------------------------------------
+
+/// Wait up to ten seconds for `rx` to yield an event that `matches`.
+async fn wait_for(rx: &mut UnboundedReceiver<Event>, matches: impl Fn(&Event) -> bool) {
+    let wait = async {
+        while let Some(event) = rx.recv().await {
+            if matches(&event) {
+                return;
+            }
+        }
+        panic!("the transfer ended first");
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .expect("no such event");
+}
+
+/// A download cancelled while its body is arriving stops at once,
+/// returns `Cancelled`, and keeps what it got in the partial file, for a
+/// later download to resume from.
+#[tokio::test]
+async fn cancelled_download_stops_and_keeps_the_partial_file() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let server = MockServer::start().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let href = format!("http://{}/storage", listener.local_addr().unwrap());
+    // Send one byte of the three, then nothing.
+    tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = sock.read(&mut buf).await.unwrap();
+        sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\na")
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(sock);
+    });
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "objects": [{ "oid": ABC_OID, "size": 3,
+                "actions": { "download": { "href": href } } }]
+        })))
+        .mount(&server)
+        .await;
+
+    let (_tmp, store, transfer) = make_transfer(&server);
+    let cancel = transfer.cancel_handle();
+    let (tx, mut rx) = unbounded_channel();
+    let download = tokio::spawn(async move {
+        transfer
+            .download(vec![ObjectSpec::new(ABC_OID, 3)], None, Some(tx))
+            .await
+    });
+    wait_for(&mut rx, |e| {
+        matches!(e, Event::Progress { bytes_done: 1, .. })
+    })
+    .await;
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(10), download)
+        .await
+        .expect("the download didn't stop")
+        .unwrap();
+    assert!(
+        matches!(result, Err(git_lfs_transfer::TransferError::Cancelled)),
+        "{result:?}"
+    );
+    let oid = Oid::from_hex(ABC_OID).unwrap();
+    assert!(!store.contains(oid));
+    assert_eq!(std::fs::read(store.incomplete_path(oid)).unwrap(), b"a");
+}
+
+/// A queue that was cancelled sends no batch request.
+#[tokio::test]
+async fn cancelled_queue_sends_no_batch_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let (_tmp, _store, transfer) = make_transfer(&server);
+    transfer.cancel_handle().cancel();
+    let result = transfer
+        .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
+        .await;
+    assert!(
+        matches!(result, Err(git_lfs_transfer::TransferError::Cancelled)),
+        "{result:?}"
+    );
+}
+
+/// A custom adapter in the middle of a download gets `terminate` when the
+/// transfer is cancelled, so it can clean up, and isn't killed.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancelled_custom_adapter_gets_terminate() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new().unwrap();
+    let marks = dir.path().to_str().unwrap();
+    // Answer `init`, take the download and never answer it, and record
+    // `terminate`.
+    let script = format!(
+        "#!/bin/sh\n\
+         while IFS= read -r line; do\n\
+         case \"$line\" in\n\
+         *'\"init\"'*) echo '{{}}' ;;\n\
+         *'\"download\"'*) touch '{marks}/download' ;;\n\
+         *'\"terminate\"'*) touch '{marks}/terminate'; exit 0 ;;\n\
+         esac\n\
+         done\n"
+    );
+    let adapter = dir.path().join("adapter");
+    std::fs::write(&adapter, script).unwrap();
+    std::fs::set_permissions(&adapter, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let server = MockServer::start().await;
+    let (_tmp, store, _) = make_transfer(&server);
+    let api = ApiClient::new(Url::parse(&server.uri()).unwrap(), Auth::None);
+    let mut config = fast_config();
+    // A standalone adapter needs no batch request.
+    config.standalone = Some(git_lfs_transfer::CustomAdapter::new(
+        "sh",
+        adapter.to_str().unwrap(),
+    ));
+    let transfer = Transfer::new(api, store, config);
+    let cancel = transfer.cancel_handle();
+    let download = tokio::spawn(async move {
+        transfer
+            .download(vec![ObjectSpec::new(ABC_OID, 3)], None, None)
+            .await
+    });
+    let wait = async {
+        while !dir.path().join("download").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), wait)
+        .await
+        .expect("the adapter got no download");
+    cancel.cancel();
+
+    let result = tokio::time::timeout(Duration::from_secs(10), download)
+        .await
+        .expect("the download didn't stop")
+        .unwrap();
+    assert!(
+        matches!(result, Err(git_lfs_transfer::TransferError::Cancelled)),
+        "{result:?}"
+    );
+    assert!(dir.path().join("terminate").exists());
+}

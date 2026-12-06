@@ -23,12 +23,14 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
+use tokio_util::sync::CancellationToken;
 
 use crate::action_auth::{ActionAuth, RequestAuth};
 use crate::config::{HeaderSource, TransferConfig};
 use crate::error::{FileAction, FileError, InvalidResponse, TransferError};
 use crate::event::Event;
 use crate::http_clients::HttpClients;
+use crate::transfer::until_cancelled;
 
 /// Upload `Content-Type` when detection is off or finds nothing.
 const OCTET_STREAM: &str = "application/octet-stream";
@@ -52,6 +54,8 @@ pub(crate) struct HttpJob<'a> {
     /// Where credentials for the actions come from, if they need any.
     pub auth: Option<&'a Arc<dyn ActionAuth>>,
     pub events: Option<&'a UnboundedSender<Event>>,
+    /// Stops a download. Other requests are stopped by dropping them.
+    pub cancel: &'a CancellationToken,
 }
 
 /// Stream-download `oid` from `action.href` into `store`.
@@ -144,19 +148,22 @@ pub(crate) async fn download(
 
     let mut request_auth =
         RequestAuth::start(auth_for(auth, &action.header, &extra), &action.href, oid).await;
-    let resp = loop {
-        let mut attempt = req.try_clone().expect("a GET has no body to clone");
-        if let Some(h) = request_auth.header() {
-            attempt = attempt.header(AUTHORIZATION, h);
+    let send = async {
+        loop {
+            let mut attempt = req.try_clone().expect("a GET has no body to clone");
+            if let Some(h) = request_auth.header() {
+                attempt = attempt.header(AUTHORIZATION, h);
+            }
+            let resp = send_with_redirects(http, attempt.build()?, 0)
+                .await
+                .map_err(from_api)?;
+            if request_auth.retry_after(resp.status().as_u16()).await {
+                continue;
+            }
+            break Ok(resp);
         }
-        let resp = send_with_redirects(http, attempt.build()?, 0)
-            .await
-            .map_err(from_api)?;
-        if request_auth.retry_after(resp.status().as_u16()).await {
-            continue;
-        }
-        break resp;
     };
+    let resp = until_cancelled(job.cancel, send).await?;
     let content_encoding = resp
         .headers()
         .get(CONTENT_ENCODING)
@@ -211,18 +218,23 @@ pub(crate) async fn download(
     };
     let oid_owned = oid.to_owned();
     let events_clone = events.cloned();
-    let body_stream = resp.bytes_stream().map(move |chunk| {
-        if let Ok(ref c) = chunk {
-            bytes_done += c.len() as u64;
-            if let Some(s) = &events_clone {
-                let _ = s.send(Event::Progress {
-                    oid: oid_owned.clone(),
-                    bytes_done,
-                });
+    // On cancelling, the body ends early, so the writer below stops, and
+    // what it wrote stays in the partial file.
+    let body_stream = resp
+        .bytes_stream()
+        .take_until(Box::pin(job.cancel.clone().cancelled_owned()))
+        .map(move |chunk| {
+            if let Ok(ref c) = chunk {
+                bytes_done += c.len() as u64;
+                if let Some(s) = &events_clone {
+                    let _ = s.send(Event::Progress {
+                        oid: oid_owned.clone(),
+                        bytes_done,
+                    });
+                }
             }
-        }
-        chunk.map_err(std::io::Error::other)
-    });
+            chunk.map_err(std::io::Error::other)
+        });
 
     let async_reader = StreamReader::new(body_stream);
     let bridge = SyncIoBridge::new(async_reader);
@@ -233,7 +245,7 @@ pub(crate) async fn download(
     let partial_path_owned = partial_path.clone();
     let store_for_blocking = store.clone();
     let zstd_slot = zstd_slot.cloned();
-    let total = tokio::task::spawn_blocking(move || -> Result<u64, TransferError> {
+    let written = tokio::task::spawn_blocking(move || -> Result<u64, TransferError> {
         store_for_blocking.prepare_incomplete_dir()?;
         if gzipped {
             let mut body = flate2::read::GzDecoder::new(bridge);
@@ -267,9 +279,12 @@ pub(crate) async fn download(
         Ok(total)
     })
     .await
-    .map_err(TransferError::Task)??;
-
-    Ok(total)
+    .map_err(TransferError::Task)?;
+    match written {
+        // A cut-off body fails to decode or to hash.
+        Err(_) if job.cancel.is_cancelled() => Err(TransferError::Cancelled),
+        written => written,
+    }
 }
 
 /// The first byte of a `Content-Range: bytes <start>-<end>/<size>` header.

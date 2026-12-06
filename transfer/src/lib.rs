@@ -36,6 +36,11 @@
 //! fails, such as a failed batch request. If objects were done before that,
 //! the error is a [`TransferError::Partial`] that lists them.
 //!
+//! A [`CancelHandle`] from [`Transfer::cancel_handle`] stops a transfer
+//! from another task. Unlike dropping the transfer, cancelling lets the
+//! objects in flight stop cleanly: a custom adapter gets `terminate`, and a
+//! download keeps what it got for the next one to resume from.
+//!
 //! [custom-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/custom-transfers.md
 //! [ssh-spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/proposals/ssh_adapter.md
 
@@ -61,4 +66,4 @@ pub use custom::{AdapterError, CheckError, CustomAdapter, CustomError};
 pub use error::{FileAction, FileError, InvalidResponse, Report, SshCommand, TransferError};
 pub use event::Event;
 pub use http_clients::HttpClients;
-pub use transfer::Transfer;
+pub use transfer::{CancelHandle, Transfer};

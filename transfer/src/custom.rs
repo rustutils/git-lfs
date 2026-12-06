@@ -27,6 +27,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use crate::error::{FileAction, FileError, TransferError};
 use crate::event::Event;
@@ -87,6 +88,9 @@ pub(crate) struct Workers {
     slots: Semaphore,
     idle: Mutex<Vec<Worker>>,
     next_id: AtomicUsize,
+    /// Stops the transfers. A process stopped in the middle of one gets
+    /// `terminate`.
+    cancel: CancellationToken,
 }
 
 impl Workers {
@@ -95,6 +99,7 @@ impl Workers {
         upload: bool,
         remote: String,
         concurrency: usize,
+        cancel: CancellationToken,
     ) -> Self {
         let workers = if adapter.concurrent {
             concurrency.max(1)
@@ -113,6 +118,7 @@ impl Workers {
             slots: Semaphore::new(workers),
             idle: Mutex::new(Vec::new()),
             next_id: AtomicUsize::new(0),
+            cancel,
         }
     }
 
@@ -191,12 +197,27 @@ impl Workers {
         events: Option<&UnboundedSender<Event>>,
     ) -> Result<Option<PathBuf>, TransferError> {
         let _slot = self.slots.acquire().await.expect("semaphore live");
+        if self.cancel.is_cancelled() {
+            return Err(TransferError::Cancelled);
+        }
         let idle = self.idle.lock().await.pop();
         let mut worker = match idle {
             Some(w) => w,
             None => self.start().await?,
         };
-        match worker.transfer(&self.adapter.name, request, events).await {
+        let outcome = {
+            let exchange = worker.transfer(&self.adapter.name, request, events);
+            tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => None,
+                outcome = exchange => Some(outcome),
+            }
+        };
+        let Some(outcome) = outcome else {
+            worker.shutdown().await;
+            return Err(TransferError::Cancelled);
+        };
+        match outcome {
             Ok(result) => {
                 self.idle.lock().await.push(worker);
                 result
