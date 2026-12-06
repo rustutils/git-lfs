@@ -54,6 +54,8 @@ mod header_redirect;
 mod install;
 mod install_custom_hooks_path;
 mod install_worktree;
+#[cfg(unix)]
+mod interrupt;
 mod lock;
 mod locks;
 mod logs;

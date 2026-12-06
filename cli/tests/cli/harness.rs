@@ -486,6 +486,7 @@ impl Test {
             command,
             stdin: Some(Vec::new()),
             output: OutputMode::Separate,
+            interrupt_when: None,
         }
     }
 }
@@ -904,6 +905,8 @@ pub struct Cmd {
     /// `None` for `/dev/null`.
     stdin: Option<Vec<u8>>,
     output: OutputMode,
+    /// When to send the command SIGINT, as Ctrl-C does.
+    interrupt_when: Option<Box<dyn Fn() -> bool>>,
 }
 
 /// Where a [`Cmd`] writes its output.
@@ -963,11 +966,19 @@ impl Cmd {
         self
     }
 
+    /// Send the command SIGINT, as Ctrl-C does, once `ready` is true.
+    #[cfg(unix)]
+    pub fn interrupt_when(mut self, ready: impl Fn() -> bool + 'static) -> Self {
+        self.interrupt_when = Some(Box::new(ready));
+        self
+    }
+
     pub fn run(self) -> Run {
         let Cmd {
             mut command,
             stdin: input,
             output,
+            interrupt_when,
         } = self;
         let description = std::iter::once(command.get_program())
             .chain(command.get_args())
@@ -1016,6 +1027,22 @@ impl Cmd {
                 let _ = stdin.write_all(&input);
             })
         });
+        #[cfg(unix)]
+        if let Some(ready) = interrupt_when {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !ready() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{description}: not ready to interrupt"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let pid = child.id().try_into().unwrap();
+            // SAFETY: `kill` only sends a signal to the child.
+            unsafe { libc::kill(pid, libc::SIGINT) };
+        }
+        #[cfg(not(unix))]
+        let _ = interrupt_when;
         let mut output = child.wait_with_output().unwrap();
         if let Some(writer) = writer {
             writer.join().unwrap();

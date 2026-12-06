@@ -33,7 +33,7 @@ sha1       = { workspace = true }
 sha2       = { workspace = true }
 tempfile   = { workspace = true }
 thiserror  = { workspace = true }
-tokio      = { workspace = true, features = ["rt-multi-thread"] }
+tokio      = { workspace = true, features = ["rt-multi-thread", "signal"] }
 url        = { workspace = true }
 
 git-lfs-pointer  = { workspace = true }

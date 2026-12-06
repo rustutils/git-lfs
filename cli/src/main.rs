@@ -27,6 +27,7 @@ mod hooks;
 mod http_client;
 mod humanize;
 mod install;
+mod interrupt;
 mod lock;
 mod lock_cache;
 mod lock_client;
@@ -109,6 +110,7 @@ fn main() -> ExitCode {
     }
     trace_log::install();
     install_panic_hook();
+    interrupt::install();
     let cmd = strip_backticks_in_help(Cli::command());
     // The completion scripts' request, handled before clap so that the
     // words being completed aren't parsed as our own arguments.
@@ -148,7 +150,13 @@ fn main() -> ExitCode {
         Cli::command().print_help().ok();
         return ExitCode::SUCCESS;
     };
-    match dispatch(command) {
+    let result = dispatch(command);
+    // A command that stopped because of Ctrl-C exits as upstream does,
+    // without its own error.
+    if interrupt::interrupted() {
+        interrupt::exit();
+    }
+    match result {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprint!("{}", error::render(&*e));

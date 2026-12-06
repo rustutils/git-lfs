@@ -135,6 +135,10 @@ come from reading the code.
   answers `git lfs locks --verify` with a 500, which it reports as `EOF`.
   `logs_written_for_a_server_error` fails against upstream. A log lists the
   `GIT_` variables but not `git lfs env`'s settings or the IP addresses.
+- **Ctrl-C stops the transfers before exiting.** A custom adapter gets
+  `terminate`, and the command waits up to 10 seconds for them, or until a
+  second Ctrl-C. Upstream exits at once, without telling the adapter.
+  `interrupt_terminates_custom_adapter` fails against upstream.
 - **`git lfs track` refuses `--lockable` with `--not-lockable`.** Upstream
   applies `--lockable`.
 - **`git lfs fsck` accepts a symmetric range**, such as `a...b`, as Git

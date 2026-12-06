@@ -222,11 +222,20 @@ impl LfsFetcher {
 
     /// Run a transfer, writing its progress to the `GIT_LFS_PROGRESS` log
     /// as `event` lines, like upstream's meter.
-    fn run_logged<F, Fut>(&self, event: &str, count: usize, run: F) -> Result<Report, FetchError>
+    ///
+    /// Ctrl-C cancels it while it runs.
+    fn run_logged<F, Fut>(
+        &self,
+        transfer: &Transfer,
+        event: &str,
+        count: usize,
+        run: F,
+    ) -> Result<Report, FetchError>
     where
         F: FnOnce(Option<tokio::sync::mpsc::UnboundedSender<git_lfs_transfer::Event>>) -> Fut,
         Fut: std::future::Future<Output = Result<Report, git_lfs_transfer::TransferError>>,
     {
+        let _running = crate::interrupt::running(transfer.cancel_handle());
         let Some(log) = git_lfs_filter::progress::ProgressLog::from_env() else {
             return Ok(self.runtime.block_on(run(None))?);
         };
@@ -321,7 +330,7 @@ impl LfsFetcher {
     pub fn download_many(&self, specs: Vec<ObjectSpec>) -> Result<Report, FetchError> {
         let transfer = self.transfer()?;
         let count = specs.len();
-        self.run_logged("download", count, |events| {
+        self.run_logged(transfer, "download", count, |events| {
             transfer.download(specs, self.refspec.clone(), events)
         })
     }
@@ -334,7 +343,7 @@ impl LfsFetcher {
     pub fn upload_many(&self, specs: Vec<ObjectSpec>) -> Result<Report, FetchError> {
         let transfer = self.transfer()?;
         let count = specs.len();
-        self.run_logged("upload", count, |events| {
+        self.run_logged(transfer, "upload", count, |events| {
             transfer.upload(specs, self.refspec.clone(), events)
         })
     }
@@ -437,6 +446,7 @@ impl LfsFetcher {
         specs: Vec<ObjectSpec>,
     ) -> Result<BatchResponse, FetchError> {
         let transfer = self.transfer()?;
+        let _running = crate::interrupt::running(transfer.cancel_handle());
         self.runtime
             .block_on(transfer.batch(op, specs, self.refspec.clone()))
             .map_err(|e| -> FetchError { Box::new(e) })

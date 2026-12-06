@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Ctrl-C prints `Exiting because of "interrupt" signal.` and exits with code
+  130, as upstream does. Transfers stop first, so a custom adapter gets
+  `terminate` and can clean up. A second Ctrl-C exits at once.
 - Trace lines start with the local time and `trace git-lfs:`, as upstream's do,
   such as `08:09:31.001272 trace git-lfs: tq: sending batch of size 1`.
 - The commands that work on a repository refuse one whose
