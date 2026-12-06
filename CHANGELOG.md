@@ -8,6 +8,18 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-06
+
+Ctrl-C stops the transfers that are running, so a custom adapter can clean up,
+then exits with code 130 as upstream does. A command that crashes writes a log
+that `git lfs logs last` shows. `http.proxy` now applies to LFS requests.
+
+Include and exclude patterns match as `.gitignore` patterns do. File names,
+paths, refs and patterns that aren't UTF-8 are accepted, and printed with their
+bytes, across the commands. `git lfs migrate` and trace lines print what
+upstream's print. Each release has a `SHA256SUMS` file to check downloads
+against.
+
 ### Added
 
 - A command that crashes, or fails with an unexpected error such as a server
@@ -22,18 +34,17 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   upstream does. They win over `HTTPS_PROXY` and `HTTP_PROXY`, and hosts in
   `NO_PROXY` go direct. Requests to `localhost` and loopback addresses never
   use a proxy.
-- `git lfs fetch --recent` matches include and exclude patterns against
-  older versions of files whose names Git quotes, such as names with
-  non-ASCII characters, as upstream does. They never matched.
-- `git lfs fetch --all` prints how many objects it found on stdout, such as
-  `4 objects found, done.`, as upstream does. On a terminal, or with
+- `git lfs fetch --recent` matches include and exclude patterns against older
+  versions of files whose names Git quotes, such as names with non-ASCII
+  characters, as upstream does. They never matched.
+- `git lfs fetch --all` prints how many objects it found on stdout, such as `4
+  objects found, done.`, as upstream does. On a terminal, or with
   `GIT_LFS_FORCE_PROGRESS`, the count updates as the scan runs.
 - `git lfs checkout` and `pull` report a failure to update Git's index after
-  writing the files, such as when the index is locked, with `Error updating
-  the Git index:` and a log, as upstream does. They said nothing.
-- `git lfs status` names the upstream branch `origin/main` when a local
-  branch has that name too, as upstream does. It printed
-  `remotes/origin/main`.
+  writing the files, such as when the index is locked, with `Error updating the
+  Git index:` and a log, as upstream does. They said nothing.
+- `git lfs status` names the upstream branch `origin/main` when a local branch
+  has that name too, as upstream does. It printed `remotes/origin/main`.
 - `git lfs update` and `install` replace a hook from an old version whose
   message ends `by deleting .git/hooks/<hook>.`, as upstream does. They
   reported it as a conflict.
@@ -1439,7 +1450,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.16.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.17.0...HEAD
+[0.17.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.16.0...v0.17.0
 [0.16.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.15.0...v0.16.0
 [0.15.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.14.0...v0.15.0
 [0.14.0]: https://gitlab.com/rustutils/git-lfs/-/compare/v0.13.0...v0.14.0
