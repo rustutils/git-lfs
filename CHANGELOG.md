@@ -18,6 +18,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `http.proxy` and `http.<url>.proxy` set the proxy for LFS requests, as
+  upstream does. They win over `HTTPS_PROXY` and `HTTP_PROXY`, and hosts in
+  `NO_PROXY` go direct. Requests to `localhost` and loopback addresses never
+  use a proxy.
 - `git lfs fetch --recent` matches include and exclude patterns against
   older versions of files whose names Git quotes, such as names with
   non-ASCII characters, as upstream does. They never matched.

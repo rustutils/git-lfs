@@ -1,10 +1,11 @@
 //! Builds the `reqwest::Client`s for the API client and transfers.
 //!
 //! Each client gets the `http.*` settings for one URL: `sslVerify`,
-//! `sslCAInfo`, `sslCert`, `sslKey`, and `cookieFile`. An encrypted `sslKey`
-//! is decrypted with a passphrase from the credential helpers. [`Clients`]
-//! looks the settings up for each request's URL, like upstream, so a
-//! storage host gets its own settings rather than the LFS endpoint's.
+//! `sslCAInfo`, `sslCert`, `sslKey`, `cookieFile`, and `proxy`. An
+//! encrypted `sslKey` is decrypted with a passphrase from the credential
+//! helpers. [`Clients`] looks the settings up for each request's URL, like
+//! upstream, so a storage host gets its own settings rather than the LFS
+//! endpoint's.
 //! `http.extraHeader` is looked up per request too, by the API client and
 //! the transfer adapter.
 //!
@@ -80,6 +81,13 @@ pub enum ClientError {
     /// TLS couldn't be set up.
     #[error("can't set up TLS")]
     Tls(#[source] rustls::Error),
+    /// The proxy from `http.proxy` or the environment isn't a URL.
+    #[error("invalid proxy address {value:?}")]
+    Proxy {
+        value: String,
+        #[source]
+        source: url::ParseError,
+    },
     /// reqwest couldn't build the client.
     #[error("can't build the HTTP client")]
     Build(#[source] Arc<reqwest::Error>),
@@ -235,6 +243,12 @@ fn build_with(
         }
     }
 
+    // reqwest would read the proxy environment variables by its own rules.
+    builder = builder.no_proxy();
+    for proxy in proxies(opts)? {
+        builder = builder.proxy(proxy);
+    }
+
     if let Some(path) = opts.cookie_file.as_deref()
         && let Some(jar) = load_netscape_cookies(path)
     {
@@ -243,6 +257,58 @@ fn build_with(
 
     // A client without these settings isn't a substitute.
     builder.build().map_err(|e| ClientError::Build(Arc::new(e)))
+}
+
+/// The proxies to send requests through, as upstream picks them.
+///
+/// `http.proxy` wins over `HTTPS_PROXY` and `HTTP_PROXY`, and their
+/// lowercase forms. An HTTPS request falls back to the HTTP proxy. Hosts
+/// that `NO_PROXY` lists go direct, and so do `localhost` and loopback
+/// addresses, which Go's proxy code never proxies. A proxy without a
+/// scheme is an HTTP one, as in Git.
+fn proxies(opts: &HttpOptions) -> Result<Vec<reqwest::Proxy>, ClientError> {
+    let env = |names: [&str; 2]| {
+        names
+            .into_iter()
+            .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+    };
+    let http = opts
+        .proxy
+        .clone()
+        .or_else(|| env(["HTTP_PROXY", "http_proxy"]));
+    let https = opts
+        .proxy
+        .clone()
+        .or_else(|| env(["HTTPS_PROXY", "https_proxy"]))
+        .or_else(|| http.clone());
+    let loopback = "localhost,127.0.0.0/8,::1";
+    let no_proxy = match env(["NO_PROXY", "no_proxy"]) {
+        Some(list) => format!("{list},{loopback}"),
+        None => loopback.to_owned(),
+    };
+    let no_proxy = || reqwest::NoProxy::from_string(&no_proxy);
+    let mut proxies = Vec::new();
+    for (value, scheme) in [(http, "http"), (https, "https")] {
+        let Some(value) = value else { continue };
+        let url = proxy_url(value)?;
+        let proxy = match scheme {
+            "http" => reqwest::Proxy::http(url),
+            _ => reqwest::Proxy::https(url),
+        }
+        .map_err(|e| ClientError::Build(Arc::new(e)))?;
+        proxies.push(proxy.no_proxy(no_proxy()));
+    }
+    Ok(proxies)
+}
+
+/// Parse a proxy setting, taking one without a scheme as an HTTP proxy.
+fn proxy_url(value: String) -> Result<url::Url, ClientError> {
+    let full = if value.contains("://") {
+        value.clone()
+    } else {
+        format!("http://{value}")
+    };
+    url::Url::parse(&full).map_err(|source| ClientError::Proxy { value, source })
 }
 
 /// Warn, once per process, that `http.sslVerify` isn't a boolean.

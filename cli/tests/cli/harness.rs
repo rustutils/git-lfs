@@ -533,6 +533,70 @@ impl RefusedPort {
     }
 }
 
+/// A forward proxy that sends every connection on to one address, and
+/// records what clients sent it.
+///
+/// It doesn't read the requests, so any host name in them reaches the
+/// target. It runs until the test process ends.
+pub struct RecordingProxy {
+    port: u16,
+    sent: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+impl RecordingProxy {
+    /// A proxy in front of `target`, such as `127.0.0.1:1234`.
+    pub fn new(target: &str) -> Self {
+        use std::io::{Read, Write};
+        use std::net::{Shutdown, TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let sent = std::sync::Arc::<std::sync::Mutex<Vec<u8>>>::default();
+        let log = sent.clone();
+        let target = target.to_owned();
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let log = log.clone();
+                let target = target.clone();
+                std::thread::spawn(move || {
+                    let Ok(mut server) = TcpStream::connect(&target) else {
+                        return;
+                    };
+                    let (Ok(mut from_server), Ok(mut to_client)) =
+                        (server.try_clone(), client.try_clone())
+                    else {
+                        return;
+                    };
+                    std::thread::spawn(move || {
+                        let _ = std::io::copy(&mut from_server, &mut to_client);
+                        let _ = to_client.shutdown(Shutdown::Write);
+                    });
+                    let mut client = client;
+                    let mut buf = [0; 8192];
+                    while let Ok(n @ 1..) = client.read(&mut buf) {
+                        log.lock().unwrap().extend_from_slice(&buf[..n]);
+                        if server.write_all(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = server.shutdown(Shutdown::Write);
+                });
+            }
+        });
+        Self { port, sent }
+    }
+
+    /// The proxy's URL.
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// Everything clients sent so far, such as the request lines.
+    pub fn sent(&self) -> String {
+        String::from_utf8_lossy(&self.sent.lock().unwrap()).into_owned()
+    }
+}
+
 /// A working directory, usually a clone.
 pub struct Repo<'a> {
     test: &'a Test,

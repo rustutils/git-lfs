@@ -79,6 +79,8 @@ mod post_merge;
 mod pre_push;
 mod progress;
 mod progress_meter;
+#[cfg(unix)]
+mod proxy;
 mod prune;
 mod prune_worktree;
 mod pull;

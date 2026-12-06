@@ -1,6 +1,7 @@
 //! Read git's `http.<key>` and `http.<url>.<key>` settings.
 //!
-//! [`HttpOptions`] holds the TLS settings and `http.cookieFile` for one URL,
+//! [`HttpOptions`] holds the TLS settings, `http.cookieFile` and
+//! `http.proxy` for one URL,
 //! and [`HttpConfig`] looks them up for many URLs. [`ExtraHeaders`] gives
 //! the `http.extraHeader` values for a URL, and [`Config::url_get`] reads
 //! other URL-scoped settings, such as `lfs.<url>.access`.
@@ -49,9 +50,13 @@ pub struct HttpOptions {
     /// `http.cookieFile`: path to a Netscape-format cookie file to send
     /// cookies from, such as a load balancer's session cookie.
     pub cookie_file: Option<PathBuf>,
+    /// `http.proxy`: the proxy to send requests through, which wins over
+    /// the proxy environment variables. `None` when unset or empty.
+    pub proxy: Option<String>,
 }
 
-/// The `http.*` TLS and cookie settings, read once, to look up per URL.
+/// The `http.*` TLS, cookie and proxy settings, read once, to look up per
+/// URL.
 #[derive(Debug, Clone, Default)]
 pub struct HttpConfig {
     /// Every `http.<url>.<key>` entry, as `(url, key, value)`.
@@ -63,7 +68,14 @@ pub struct HttpConfig {
 }
 
 /// The settings [`HttpOptions`] holds, as lowercase keys.
-const KEYS: [&str; 5] = ["sslverify", "sslcainfo", "sslcert", "sslkey", "cookiefile"];
+const KEYS: [&str; 6] = [
+    "sslverify",
+    "sslcainfo",
+    "sslcert",
+    "sslkey",
+    "cookiefile",
+    "proxy",
+];
 
 /// Split `<section>.<url>.<key>` into the URL and the key, for the
 /// entries of `section`, which may itself have a dot.
@@ -166,6 +178,9 @@ impl HttpConfig {
             ssl_cert: get("sslcert").map(expand),
             ssl_key: get("sslkey").map(expand),
             cookie_file: get("cookiefile").map(expand),
+            proxy: get("proxy")
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty()),
         }
     }
 }

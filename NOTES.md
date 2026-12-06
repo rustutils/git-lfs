@@ -68,6 +68,9 @@ Local changes to the vendored tests, which an update must keep:
 
 - **NTLM and Negotiate authentication**, and acting on `LFS-Authenticate`
   access modes. Wait for someone who needs it.
+- **SOCKS proxies.** Upstream accepts a `socks5://` or `socks5h://` proxy
+  in `http.proxy` or the environment. Ours fails the request. It needs
+  reqwest's `socks` feature.
 
 Tests that won't pass:
 
