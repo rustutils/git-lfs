@@ -82,7 +82,9 @@ fn timestamp() -> String {
 
 #[cfg(unix)]
 fn local_hms(secs: u64) -> Option<(u32, u32, u32)> {
-    let t = libc::time_t::try_from(secs).ok()?;
+    // The type comes from `localtime_r`. Naming `libc::time_t` is
+    // deprecated on musl.
+    let t = secs.try_into().ok()?;
     // SAFETY: `tm` is plain data, which `localtime_r` fills in. It's
     // read only when the call succeeds.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
