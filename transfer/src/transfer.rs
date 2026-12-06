@@ -482,19 +482,16 @@ impl Transfer {
                 // There's a slot for each permit.
                 let slot = free_slots.lock().unwrap().pop_front();
                 let oid = obj.oid.clone();
-                let result = process_object(
+                let round = Round {
                     dir,
-                    &backend,
-                    custom_workers.as_deref(),
+                    backend: &backend,
+                    custom: custom_workers.as_deref(),
                     tus,
-                    slot.as_ref(),
-                    store,
-                    &config,
-                    obj,
-                    announce,
-                    events.as_ref(),
-                )
-                .await;
+                    store: &store,
+                    config: &config,
+                    events: events.as_ref(),
+                };
+                let result = round.process(obj, slot.as_ref(), announce).await;
                 if let Some(slot) = slot {
                     free_slots.lock().unwrap().push_back(slot);
                 }
@@ -618,158 +615,175 @@ fn jittered(backoff: Duration, retry: u32) -> Duration {
     backoff.mul_f64(1.0 - fastrand::f64() / 2.0)
 }
 
-/// Make one attempt at transferring an object from the batch response.
-///
-/// Emits `Started` when `announce` is set. The caller emits `Completed`
-/// or `Failed`, or retries the object in a new batch.
-#[allow(clippy::too_many_arguments)]
-async fn process_object(
+/// What every object in a round of a transfer shares.
+struct Round<'a> {
     dir: Dir,
-    backend: &Backend,
-    custom: Option<&Workers>,
+    backend: &'a Backend,
+    /// The custom adapter's processes, if one is configured.
+    custom: Option<&'a Workers>,
+    /// Whether uploads use tus.io.
     tus: bool,
-    zstd_slot: Option<&basic::ZstdSlot>,
-    store: Arc<Store>,
-    config: &TransferConfig,
-    obj: ObjectResult,
-    announce: bool,
-    events: Option<&UnboundedSender<Event>>,
-) -> Result<(), TransferError> {
-    if let Some(err) = obj.error {
-        return Err(TransferError::ServerObject(err));
+    store: &'a Arc<Store>,
+    config: &'a TransferConfig,
+    events: Option<&'a UnboundedSender<Event>>,
+}
+
+impl Round<'_> {
+    /// Make one attempt at transferring an object from the batch response,
+    /// with `zstd_slot` for a compressed download.
+    ///
+    /// Emits `Started` when `announce` is set. The caller emits `Completed`
+    /// or `Failed`, or retries the object in a new batch.
+    async fn process(
+        &self,
+        obj: ObjectResult,
+        zstd_slot: Option<&basic::ZstdSlot>,
+        announce: bool,
+    ) -> Result<(), TransferError> {
+        let Self {
+            dir,
+            backend,
+            custom,
+            tus,
+            store,
+            config,
+            events,
+        } = *self;
+        if let Some(err) = obj.error {
+            return Err(TransferError::ServerObject(err));
+        }
+
+        if announce && let Some(s) = events {
+            let _ = s.send(Event::Started {
+                oid: obj.oid.clone(),
+                size: obj.size,
+            });
+        }
+
+        let transport = resolve_transport(backend, dir).await;
+
+        if let Some(workers) = custom {
+            return self.process_custom(workers, &transport, &obj).await;
+        }
+
+        let job = |http| http_job(http, store, config, &obj, events);
+        match (dir, &obj.actions) {
+            (Dir::Download, Some(actions)) => {
+                let action = actions
+                    .download
+                    .as_ref()
+                    .ok_or(TransferError::NoDownloadAction)?;
+                check_not_expired("download", action)?;
+                async {
+                    match &transport {
+                        Transport::Http(http) => basic::download(&job(http), action, zstd_slot)
+                            .await
+                            .map(|_| ()),
+                        Transport::Pool(pool) => {
+                            ssh::download(
+                                pool.clone(),
+                                store.clone(),
+                                &obj.oid,
+                                obj.size,
+                                action,
+                                events.cloned(),
+                            )
+                            .await
+                        }
+                        Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
+                    }
+                }
+                .await
+            }
+            (Dir::Download, None) => Err(TransferError::NoDownloadAction),
+            (Dir::Upload, Some(actions)) => {
+                if let Some(upload) = actions.upload.as_ref() {
+                    check_not_expired("upload", upload)?;
+                }
+                if let Some(verify) = actions.verify.as_ref() {
+                    check_not_expired("verify", verify)?;
+                }
+                async {
+                    match &transport {
+                        Transport::Http(http) if tus => tus::upload(&job(http), actions).await,
+                        Transport::Http(http) => basic::upload(&job(http), actions).await,
+                        Transport::Pool(pool) => {
+                            ssh::upload(
+                                pool.clone(),
+                                store.clone(),
+                                &obj.oid,
+                                obj.size,
+                                actions,
+                                events.cloned(),
+                            )
+                            .await
+                        }
+                        Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
+                    }
+                }
+                .await
+            }
+            // No actions: the server already has the object.
+            (Dir::Upload, None) => Ok(()),
+        }
     }
 
-    if announce && let Some(s) = events {
-        let _ = s.send(Event::Started {
-            oid: obj.oid.clone(),
-            size: obj.size,
-        });
-    }
-
-    let transport = resolve_transport(backend, dir).await;
-
-    if let Some(workers) = custom {
+    /// Transfer one object through a custom adapter.
+    ///
+    /// After an upload, the verify action is sent over HTTP, as in upstream.
+    /// A `standalone` adapter gets no actions, and uploads every object.
+    async fn process_custom(
+        &self,
+        workers: &Workers,
+        transport: &Transport,
+        obj: &ObjectResult,
+    ) -> Result<(), TransferError> {
+        let Self {
+            dir,
+            store,
+            config,
+            events,
+            ..
+        } = *self;
         let standalone = config
             .standalone
             .as_ref()
             .is_some_and(|a| a.handles(dir.is_upload()));
-        return process_custom(
-            dir, workers, standalone, &transport, store, config, &obj, events,
-        )
-        .await;
-    }
-
-    let job = |http| http_job(http, &store, config, &obj, events);
-    match (dir, &obj.actions) {
-        (Dir::Download, Some(actions)) => {
-            let action = actions
-                .download
-                .as_ref()
-                .ok_or(TransferError::NoDownloadAction)?;
-            check_not_expired("download", action)?;
-            async {
-                match &transport {
-                    Transport::Http(http) => basic::download(&job(http), action, zstd_slot)
-                        .await
-                        .map(|_| ()),
-                    Transport::Pool(pool) => {
-                        ssh::download(
-                            pool.clone(),
-                            store.clone(),
-                            &obj.oid,
-                            obj.size,
-                            action,
-                            events.cloned(),
-                        )
-                        .await
+        let actions = obj.actions.as_ref();
+        match dir {
+            Dir::Download => {
+                let action = actions.and_then(|a| a.download.as_ref());
+                if !standalone {
+                    let action = action.ok_or(TransferError::NoDownloadAction)?;
+                    check_not_expired("download", action)?;
+                }
+                workers
+                    .download(store.clone(), &obj.oid, obj.size, action, events)
+                    .await
+            }
+            Dir::Upload => {
+                let action = actions.and_then(|a| a.upload.as_ref());
+                if !standalone {
+                    // No upload action: the server already has the object.
+                    let Some(action) = action else {
+                        return Ok(());
+                    };
+                    check_not_expired("upload", action)?;
+                }
+                let verify = actions.and_then(|a| a.verify.as_ref());
+                if let Some(v) = verify {
+                    check_not_expired("verify", v)?;
+                }
+                workers
+                    .upload(store, &obj.oid, obj.size, action, events)
+                    .await?;
+                match (verify, transport) {
+                    (Some(v), Transport::Http(http)) => {
+                        let job = http_job(http, store, config, obj, events);
+                        basic::verify(&job, v).await
                     }
-                    Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
+                    _ => Ok(()),
                 }
-            }
-            .await
-        }
-        (Dir::Download, None) => Err(TransferError::NoDownloadAction),
-        (Dir::Upload, Some(actions)) => {
-            if let Some(upload) = actions.upload.as_ref() {
-                check_not_expired("upload", upload)?;
-            }
-            if let Some(verify) = actions.verify.as_ref() {
-                check_not_expired("verify", verify)?;
-            }
-            async {
-                match &transport {
-                    Transport::Http(http) if tus => tus::upload(&job(http), actions).await,
-                    Transport::Http(http) => basic::upload(&job(http), actions).await,
-                    Transport::Pool(pool) => {
-                        ssh::upload(
-                            pool.clone(),
-                            store.clone(),
-                            &obj.oid,
-                            obj.size,
-                            actions,
-                            events.cloned(),
-                        )
-                        .await
-                    }
-                    Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
-                }
-            }
-            .await
-        }
-        // No actions: the server already has the object.
-        (Dir::Upload, None) => Ok(()),
-    }
-}
-
-/// Transfer one object through a custom adapter.
-///
-/// After an upload, the verify action is sent over HTTP, as in upstream.
-/// A `standalone` adapter gets no actions, and uploads every object.
-#[allow(clippy::too_many_arguments)]
-async fn process_custom(
-    dir: Dir,
-    workers: &Workers,
-    standalone: bool,
-    transport: &Transport,
-    store: Arc<Store>,
-    config: &TransferConfig,
-    obj: &ObjectResult,
-    events: Option<&UnboundedSender<Event>>,
-) -> Result<(), TransferError> {
-    let actions = obj.actions.as_ref();
-    match dir {
-        Dir::Download => {
-            let action = actions.and_then(|a| a.download.as_ref());
-            if !standalone {
-                let action = action.ok_or(TransferError::NoDownloadAction)?;
-                check_not_expired("download", action)?;
-            }
-            workers
-                .download(store.clone(), &obj.oid, obj.size, action, events)
-                .await
-        }
-        Dir::Upload => {
-            let action = actions.and_then(|a| a.upload.as_ref());
-            if !standalone {
-                // No upload action: the server already has the object.
-                let Some(action) = action else {
-                    return Ok(());
-                };
-                check_not_expired("upload", action)?;
-            }
-            let verify = actions.and_then(|a| a.verify.as_ref());
-            if let Some(v) = verify {
-                check_not_expired("verify", v)?;
-            }
-            workers
-                .upload(&store, &obj.oid, obj.size, action, events)
-                .await?;
-            match (verify, transport) {
-                (Some(v), Transport::Http(http)) => {
-                    let job = http_job(http, &store, config, obj, events);
-                    basic::verify(&job, v).await
-                }
-                _ => Ok(()),
             }
         }
     }

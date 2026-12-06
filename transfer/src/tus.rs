@@ -71,7 +71,13 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         "xfer: sending tus.io HEAD request for {oid:?}"
     ));
     dump_request("HEAD", href, &[("Tus-Resumable", TUS_VERSION.to_owned())]);
-    let resp = send(http, base(Method::HEAD), auth, href, oid).await?;
+    let target = Target {
+        http,
+        href,
+        oid,
+        auth,
+    };
+    let resp = send(target, base(Method::HEAD)).await?;
     check_status(&resp, href)?;
     let header = resp
         .headers()
@@ -125,7 +131,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
             .header(CONTENT_TYPE, "application/offset+octet-stream")
             .header(CONTENT_LENGTH, remaining)
     };
-    let resp = send_patch(http, patch, &path, offset, auth, href, oid, events).await?;
+    let resp = send_patch(target, patch, &path, offset, events).await?;
     check_status(&resp, href)?;
 
     if let Some(verify_action) = &actions.verify {
@@ -134,20 +140,31 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     Ok(())
 }
 
+/// Where a request for an object goes, and how it gets credentials.
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    http: &'a reqwest::Client,
+    href: &'a str,
+    oid: &'a str,
+    auth: Option<&'a Arc<dyn ActionAuth>>,
+}
+
 /// Send a `PATCH` with the object's bytes at `path` from `offset`, with
 /// credentials as for any action. `build` makes the request without its
 /// body, so a credential retry can send it again.
-#[allow(clippy::too_many_arguments)]
 async fn send_patch(
-    http: &reqwest::Client,
+    target: Target<'_>,
     build: impl Fn() -> RequestBuilder,
     path: &std::path::Path,
     offset: u64,
-    auth: Option<&Arc<dyn ActionAuth>>,
-    href: &str,
-    oid: &str,
     events: Option<&UnboundedSender<Event>>,
 ) -> Result<Response, TransferError> {
+    let Target {
+        http,
+        href,
+        oid,
+        auth,
+    } = target;
     let mut request_auth = RequestAuth::start(auth, href, oid).await;
     loop {
         let read = |action, e| TransferError::ReadUpload(FileError::new(action, path, e));
@@ -185,13 +202,13 @@ async fn send_patch(
 }
 
 /// Send a request without a body, with credentials as for any action.
-async fn send(
-    http: &reqwest::Client,
-    req: RequestBuilder,
-    auth: Option<&Arc<dyn ActionAuth>>,
-    href: &str,
-    oid: &str,
-) -> Result<Response, TransferError> {
+async fn send(target: Target<'_>, req: RequestBuilder) -> Result<Response, TransferError> {
+    let Target {
+        http,
+        href,
+        oid,
+        auth,
+    } = target;
     let mut request_auth = RequestAuth::start(auth, href, oid).await;
     loop {
         let mut attempt = req.try_clone().expect("no body to clone");
