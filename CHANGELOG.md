@@ -15,44 +15,43 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
-- Trace lines start with the local time and `trace git-lfs:`, as upstream's
-  do, such as `08:09:31.001272 trace git-lfs: tq: sending batch of size 1`.
+- Trace lines start with the local time and `trace git-lfs:`, as upstream's do,
+  such as `08:09:31.001272 trace git-lfs: tq: sending batch of size 1`.
 - The commands that work on a repository refuse one whose
   `lfs.repositoryformatversion` isn't 0, with exit code 128, and set it to 0
   when it's unset, as upstream does. These include `clone`, `pull`, `fetch`,
   `checkout`, `status`, `migrate` and the filters. Only `git lfs track` did.
-- `git lfs migrate import`, `export` and `info` print upstream's progress
-  lines on stderr, such as `Rewriting commits: 100% (2/2), done.`, and
-  nothing on stdout but `info`'s table. They printed the old ref values and
-  a summary of what they converted instead.
+- `git lfs migrate import`, `export` and `info` print upstream's progress lines
+  on stderr, such as `Rewriting commits: 100% (2/2), done.`, and nothing on
+  stdout but `info`'s table. They printed the old ref values and a summary of
+  what they converted instead.
 - `git lfs ls-files`, `git lfs fsck` and `git lfs migrate` accept refs whose
   names aren't UTF-8, as arguments and with `--include-ref` and
   `--exclude-ref`, as upstream does. `git lfs migrate import --no-rewrite`
   accepts such file names. They refused them as invalid UTF-8.
 - A lockable file whose name isn't UTF-8 is made read-only by the hooks and
-  `git lfs track --lockable`, as upstream does. `git lfs track` no longer
-  fails with "Error marking ... modified" for such a file, and quotes its
-  name as upstream does.
+  `git lfs track --lockable`, as upstream does. `git lfs track` no longer fails
+  with "Error marking ... modified" for such a file, and quotes its name as
+  upstream does.
 - `git lfs ls-files` prints a file name that isn't UTF-8 with its bytes, as
   upstream does, except in `--json`. It replaced them with U+FFFD.
-- `git lfs checkout`, `git lfs lock` and `git lfs unlock` accept a path
-  that isn't UTF-8, as upstream does, and `lock` and `unlock` print it with
-  its bytes. They refused it as invalid UTF-8.
-- `--include` and `--exclude` patterns that aren't UTF-8 are accepted by
-  `git lfs fetch`, `pull`, `ls-files` and `migrate`, as upstream does, and
-  match the files they name.
-- `git lfs track` and `git lfs untrack` accept a pattern that isn't UTF-8,
-  as upstream does. It's written to `.gitattributes` with its bytes, and
-  `git lfs track` lists such patterns with their bytes. `git lfs untrack`
-  quotes a pattern as upstream does.
+- `git lfs checkout`, `git lfs lock` and `git lfs unlock` accept a path that
+  isn't UTF-8, as upstream does, and `lock` and `unlock` print it with its
+  bytes. They refused it as invalid UTF-8.
+- `--include` and `--exclude` patterns that aren't UTF-8 are accepted by `git
+  lfs fetch`, `pull`, `ls-files` and `migrate`, as upstream does, and match the
+  files they name.
+- `git lfs track` and `git lfs untrack` accept a pattern that isn't UTF-8, as
+  upstream does. It's written to `.gitattributes` with its bytes, and `git lfs
+  track` lists such patterns with their bytes. `git lfs untrack` quotes a
+  pattern as upstream does.
 - `git lfs fsck` prints a file name that isn't UTF-8 with its bytes in a
   corrupt object's line, and `fsck` and `git lfs checkout` quote names as
   upstream does where they quote them. They replaced such bytes with U+FFFD.
-- `git lfs status` quotes file names as Git does, as upstream does, so a
-  name with bytes above 0x7f, such as `café.dat`, prints as
-  `"caf\303\251.dat"`. Set `core.quotepath` to false to print the bytes.
-  Objects to be pushed are listed with the bytes of their names, unquoted,
-  as upstream lists them.
+- `git lfs status` quotes file names as Git does, as upstream does, so a name
+  with bytes above 0x7f, such as `café.dat`, prints as `"caf\303\251.dat"`. Set
+  `core.quotepath` to false to print the bytes.  Objects to be pushed are
+  listed with the bytes of their names, unquoted, as upstream lists them.
 
 ## [0.16.0] - 2026-12-05
 
