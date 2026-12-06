@@ -8,10 +8,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use git_lfs_git::attr::PathPatterns;
 use git_lfs_git::scanner::{PointerEntry, scan_index_pointers, scan_pointers, scan_tree};
 use git_lfs_pointer::VERSION_LATEST;
 use git_lfs_store::Store;
-use globset::GlobSet;
 use serde::Serialize;
 
 use crate::humanize::format_bytes;
@@ -50,9 +50,9 @@ pub struct Options {
     /// deleted are listed too.
     pub deleted: bool,
     /// `--include`.
-    pub include: Option<GlobSet>,
+    pub include: Option<PathPatterns>,
     /// `--exclude`.
-    pub exclude: Option<GlobSet>,
+    pub exclude: Option<PathPatterns>,
     pub format: Format,
 }
 

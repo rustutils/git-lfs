@@ -750,12 +750,35 @@ impl PathPatterns {
     /// Whether any pattern matches the file at `path`, relative to the
     /// repository root and separated by slashes.
     pub fn is_match(&self, path: &str) -> bool {
+        self.matches(path, false)
+    }
+
+    /// Whether any pattern matches the file at `path` or a directory it's
+    /// in, as `.gitignore` patterns do.
+    ///
+    /// So `sub` matches `top/sub/a.bin`, and `a/*.bin` matches `a/x.bin`
+    /// but not `a/b/c.bin`.
+    pub fn is_match_or_in_dir(&self, path: &str) -> bool {
+        if self.matches(path, false) {
+            return true;
+        }
+        let mut dir = path;
+        while let Some(i) = dir.rfind('/') {
+            dir = &dir[..i];
+            if self.matches(dir, true) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn matches(&self, path: &str, is_dir: bool) -> bool {
         let basename = path.rfind('/').map(|i| i + 1);
         self.patterns.iter().any(|p| {
             p.matches_repo_relative_path(
                 path.into(),
                 basename,
-                Some(false),
+                Some(is_dir),
                 self.case,
                 gix_glob::wildmatch::Mode::NO_MATCH_SLASH_LITERAL,
             )

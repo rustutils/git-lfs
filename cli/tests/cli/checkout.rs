@@ -913,6 +913,64 @@ fn checkout_pointer_extension_not_configured() {
     run.has("extension 'caseinverter' is not configured");
 }
 
+/// Path arguments match as `.gitignore` patterns do. From the root, `sub`
+/// matches a directory of that name at any depth, and `a/*.bin` only files
+/// right in `a`. From a subdirectory, they're anchored there.
+#[test]
+fn checkout_patterns_match_as_gitignore() {
+    let t = Test::new();
+    let repo = t.init("checkout-gitignore-patterns");
+    repo.lfs(["track", "*.bin"]).ok();
+    let files = ["sub/b.bin", "top/sub/a.bin", "a/x.bin", "a/b/c.bin"];
+    for path in files {
+        repo.write(path, path);
+    }
+    repo.commit_all("files");
+
+    for (dir, pattern, expected) in [
+        (".", "sub", "sub/b.bin top/sub/a.bin"),
+        (".", "/sub", "sub/b.bin"),
+        (".", "a/*.bin", "a/x.bin"),
+        (".", "b", "a/b/c.bin"),
+        ("a", "b", "a/b/c.bin"),
+        ("a", ".", "a/x.bin a/b/c.bin"),
+        ("top", "sub", "top/sub/a.bin"),
+        ("a", "../sub", "sub/b.bin top/sub/a.bin"),
+    ] {
+        for path in files {
+            let pointer = repo.git(["cat-file", "-p", &format!("HEAD:{path}")]).ok();
+            repo.write(path, pointer.stdout_bytes());
+        }
+        repo.at(dir).lfs(["checkout", pattern]).ok();
+        let written: Vec<_> = files
+            .into_iter()
+            .filter(|path| repo.read(path) == *path)
+            .collect();
+        assert_eq!(written.join(" "), expected, "checkout {pattern} in {dir}");
+    }
+}
+
+/// `.` in a subdirectory means only that directory, not one of the same
+/// name elsewhere. Upstream also checks out `top/a/b.bin` from `a`.
+#[test]
+fn checkout_dot_in_a_subdirectory_means_only_it() {
+    let t = Test::new();
+    let repo = t.init("checkout-dot-in-subdirectory");
+    repo.lfs(["track", "*.bin"]).ok();
+    for path in ["a/a.bin", "top/a/b.bin"] {
+        repo.write(path, path);
+    }
+    repo.commit_all("files");
+    for path in ["a/a.bin", "top/a/b.bin"] {
+        let pointer = repo.git(["cat-file", "-p", &format!("HEAD:{path}")]).ok();
+        repo.write(path, pointer.stdout_bytes());
+    }
+
+    repo.at("a").lfs(["checkout", "."]).ok();
+    assert_eq!(repo.read("a/a.bin"), "a/a.bin");
+    assert_ne!(repo.read("top/a/b.bin"), "top/a/b.bin");
+}
+
 /// An invalid pattern fails, so a typo isn't taken as a pattern that
 /// matches nothing. Upstream matches nothing and exits 0.
 #[test]

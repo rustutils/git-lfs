@@ -18,6 +18,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- Include and exclude patterns (`-I`, `-X`, `lfs.fetchinclude` and
+  `lfs.fetchexclude`) and `git lfs checkout`'s path arguments match as
+  `.gitignore` patterns do, as upstream's do. `sub` matches a directory named
+  `sub` at any depth, `/sub` only at the root, and `a/*.bin` only the files
+  right in `a`. They ignore case if `core.ignorecase` is set.
 - Ctrl-C prints `Exiting because of "interrupt" signal.` and exits with code
   130, as upstream does. Transfers stop first, so a custom adapter gets
   `terminate` and can clean up. A second Ctrl-C exits at once.

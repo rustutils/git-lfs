@@ -662,6 +662,51 @@ fn ls_files_with_a_submodule() {
     assert_eq!(run.stdout(), format!("{} * a.dat\n", &oid("a\n")[..10]));
 }
 
+/// `-I` and `-X` patterns match as `.gitignore` patterns do: one without
+/// a slash matches at any depth, one with a slash is anchored at the root,
+/// a `*` doesn't match a slash, and a directory matches what's in it.
+#[test]
+fn ls_files_patterns_match_as_gitignore() {
+    let t = Test::new();
+    let repo = t.init("ls-files-gitignore-patterns");
+    repo.lfs(["track", "*.bin"]).ok();
+    for path in [
+        "sub/b.bin",
+        "top/sub/a.bin",
+        "a/x.bin",
+        "a/b/c.bin",
+        "dïr/d.bin",
+    ] {
+        repo.write(path, path);
+    }
+    repo.commit_all("files");
+
+    let all = "a/b/c.bin a/x.bin dïr/d.bin sub/b.bin top/sub/a.bin";
+    for (pattern, included) in [
+        ("sub", "sub/b.bin top/sub/a.bin"),
+        ("sub/", "sub/b.bin top/sub/a.bin"),
+        ("/sub", "sub/b.bin"),
+        ("a/*.bin", "a/x.bin"),
+        ("a", "a/b/c.bin a/x.bin"),
+        ("x.bin", "a/x.bin"),
+        ("**/c.bin", "a/b/c.bin"),
+        ("top/**", "top/sub/a.bin"),
+        ("dï*", "dïr/d.bin"),
+        ("SUB", ""),
+    ] {
+        let names = |flag: &str| {
+            let run = repo.lfs(["ls-files", "-n", flag, pattern]).ok();
+            run.stdout().lines().collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names("-I"), included, "-I {pattern}");
+        let excluded: Vec<_> = all
+            .split(' ')
+            .filter(|p| !included.split(' ').any(|i| i == *p))
+            .collect();
+        assert_eq!(names("-X"), excluded.join(" "), "-X {pattern}");
+    }
+}
+
 /// An invalid pattern in `-I` or `-X` fails, so a typo isn't taken as a
 /// pattern that matches nothing. Upstream matches nothing and exits 0.
 #[test]

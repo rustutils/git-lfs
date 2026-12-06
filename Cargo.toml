@@ -67,7 +67,6 @@ ruzstd         = "0.9"
 rustls         = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
 base64         = "0.22"
 flate2         = "1"
-globset        = "0.4"
 tempfile       = "3"
 gix-attributes = "0.32"
 gix-glob       = "0.25"

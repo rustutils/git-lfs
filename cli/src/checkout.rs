@@ -16,9 +16,9 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use git_lfs_git::attr::PathPatterns;
 use git_lfs_git::scanner::scan_index_lfs;
 use git_lfs_pointer::Pointer;
-use globset::{Glob, GlobSetBuilder};
 
 use crate::checkout_file::{
     NotLocal, Outcome, checkout_entry, filter_installed, refresh_index, write_object,
@@ -38,16 +38,9 @@ pub enum CheckoutError {
     /// A path argument is outside the repository.
     #[error("path is outside the repository: {0}")]
     OutsideRepo(String),
-    /// A path argument isn't a valid pattern.
-    #[error("invalid pattern {pattern:?}: {source}")]
-    Pattern {
-        pattern: String,
-        #[source]
-        source: globset::Error,
-    },
-    /// The patterns couldn't be combined.
-    #[error("can't build the pattern set")]
-    PatternSet(#[source] globset::Error),
+    /// A path argument has a `[` that isn't closed.
+    #[error("invalid pattern {0:?}: unclosed character class")]
+    Pattern(String),
     /// `--to` without the conflicted file in the index. Upstream's wording.
     #[error(
         "Could not checkout (are you not in the middle of a merge?): Git can't resolve ref: {0:?}"
@@ -134,24 +127,22 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     // One entry per OID, possibly with several paths.
     let pointers = scan_index_lfs(repo)?;
 
-    let glob_set = if opts.paths.is_empty() {
+    let patterns = if opts.paths.is_empty() {
         None
     } else {
-        let mut builder = GlobSetBuilder::new();
+        let mut patterns = Vec::new();
         for pat in &opts.paths {
             // Patterns are matched as text, as the paths below are.
             let pat = pat.to_string_lossy().into_owned();
-            let glob_pats = resolve_user_pattern(repo.cwd(), &repo_root, &pat)
-                .ok_or_else(|| CheckoutError::OutsideRepo(pat.clone()))?;
-            for gp in glob_pats {
-                let glob = Glob::new(&gp).map_err(|source| CheckoutError::Pattern {
-                    pattern: pat.clone(),
-                    source,
-                })?;
-                builder.add(glob);
+            if crate::fetch::has_unclosed_bracket(&pat) {
+                return Err(CheckoutError::Pattern(pat));
             }
+            let rooted = resolve_user_pattern(repo.cwd(), &repo_root, &pat)
+                .ok_or_else(|| CheckoutError::OutsideRepo(pat.clone()))?;
+            patterns.push(rooted);
         }
-        Some(builder.build().map_err(CheckoutError::PatternSet)?)
+        let ignore_case = repo.config().bool("core.ignorecase", false);
+        Some(PathPatterns::new(patterns, ignore_case))
     };
 
     // The shell tests grep the `filepathfilter:` trace lines.
@@ -159,9 +150,9 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     for p in &pointers {
         for rel in &p.paths {
             let s = rel.to_string_lossy();
-            let accepted = match &glob_set {
+            let accepted = match &patterns {
                 None => true,
-                Some(set) => set.is_match(s.as_ref()),
+                Some(patterns) => patterns.is_match_or_in_dir(&s),
             };
             let verb = if accepted { "accepting" } else { "rejecting" };
             log::trace!("filepathfilter: {verb} {s:?}");
@@ -230,14 +221,15 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     Ok(())
 }
 
-/// Turn a path argument into repo-relative glob patterns.
+/// Turn a path argument into a pattern relative to the repository root, as
+/// upstream does.
 ///
 /// The argument is relative to `cwd`, and may start with `./` or `../`.
-/// `.` and `..` mean everything under that directory, a trailing `/` means
-/// everything under it, and anything else matches a file or everything
-/// under a directory of that name. Returns `None` if the path leaves the
-/// repository.
-fn resolve_user_pattern(cwd: &Path, repo_root: &Path, pat: &str) -> Option<Vec<String>> {
+/// From the root, it's used as given, so `sub` matches a directory of that
+/// name at any depth, as a `.gitignore` pattern does. From a subdirectory,
+/// it's anchored there. `.` and `..` mean everything under that directory.
+/// Returns `None` if the path leaves the repository.
+fn resolve_user_pattern(cwd: &Path, repo_root: &Path, pat: &str) -> Option<String> {
     let cwd_canon = cwd.canonicalize().ok()?;
     let root_canon = repo_root.canonicalize().ok()?;
     let cwd_rel = cwd_canon
@@ -281,23 +273,15 @@ fn resolve_user_pattern(cwd: &Path, repo_root: &Path, pat: &str) -> Option<Vec<S
     }
     let prefix = prefix_parts.join("/");
 
-    let dir_only = remaining.ends_with('/');
+    // A trailing slash means the directory's contents, which a pattern
+    // without it matches too.
     let remaining = remaining.trim_end_matches('/');
-
-    let combined = match (prefix.is_empty(), remaining.is_empty()) {
-        (true, true) => "**".to_string(),
-        (true, false) => remaining.to_string(),
-        (false, true) => format!("{prefix}/**"),
-        (false, false) => format!("{prefix}/{remaining}"),
-    };
-    if combined == "**" || combined.ends_with("/**") {
-        return Some(vec![combined]);
-    }
-    if dir_only {
-        return Some(vec![format!("{combined}/**")]);
-    }
-    let subtree = format!("{combined}/**");
-    Some(vec![combined, subtree])
+    Some(match (prefix.is_empty(), remaining.is_empty()) {
+        (true, true) => "**".to_owned(),
+        (true, false) => remaining.to_owned(),
+        (false, true) => format!("/{prefix}"),
+        (false, false) => format!("/{prefix}/{remaining}"),
+    })
 }
 
 /// The merge stage selected by `--base`, `--ours`, or `--theirs`.

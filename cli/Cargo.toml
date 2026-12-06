@@ -21,7 +21,6 @@ base64     = { workspace = true }
 cbc        = { workspace = true }
 clap       = { version = "4", features = ["derive", "wrap_help"] }
 des        = "0.9"
-globset    = { workspace = true }
 md-5       = { workspace = true }
 reflink-copy = "0.1.33"
 reqwest    = { workspace = true }

@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git_lfs_api::ObjectSpec;
+use git_lfs_git::attr::PathPatterns;
 use git_lfs_git::scanner::{PointerEntry, scan_pointers};
 use git_lfs_store::Store;
 use git_lfs_transfer::Report;
-use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
 
 use crate::LfsFetcher;
@@ -517,7 +517,7 @@ fn print_json_transfers(
 pub(crate) fn fetch_filter_set(
     config: &git_lfs_git::Config,
     config_key: &str,
-) -> Result<Option<GlobSet>, FetchCommandError> {
+) -> Result<Option<PathPatterns>, FetchCommandError> {
     build_pattern_set(config, &[], config_key)
 }
 
@@ -530,12 +530,12 @@ pub(crate) fn build_pattern_set(
     config: &git_lfs_git::Config,
     cli: &[String],
     config_key: &str,
-) -> Result<Option<GlobSet>, FetchCommandError> {
+) -> Result<Option<PathPatterns>, FetchCommandError> {
     if !cli.is_empty() {
-        return pattern_set(cli);
+        return pattern_set(config, cli);
     }
     match config.get(config_key) {
-        Some(value) => pattern_set(&[value.to_owned()]),
+        Some(value) => pattern_set(config, &[value.to_owned()]),
         None => Ok(None),
     }
 }
@@ -544,41 +544,61 @@ pub(crate) fn build_pattern_set(
 /// fallback.
 ///
 /// Each value is a comma-separated list. Returns `None` if they hold no
-/// patterns.
-pub(crate) fn pattern_set(values: &[String]) -> Result<Option<GlobSet>, FetchCommandError> {
+/// patterns. The patterns match as `.gitignore` patterns do, as upstream's
+/// include and exclude patterns: see [`PathPatterns::is_match_or_in_dir`].
+/// They ignore case if `core.ignorecase` is set.
+///
+/// A pattern with a `[` that isn't closed fails, so a typo isn't taken as
+/// a pattern that matches nothing.
+pub(crate) fn pattern_set(
+    config: &git_lfs_git::Config,
+    values: &[String],
+) -> Result<Option<PathPatterns>, FetchCommandError> {
     let raw: Vec<&str> = values
         .iter()
         .flat_map(|s| s.split(','))
         .map(str::trim)
         .filter(|s| !s.is_empty())
+        // A trailing slash means the directory's contents, which a pattern
+        // without it matches too. Keep a lone slash.
+        .map(|p| p.strip_suffix('/').filter(|s| !s.is_empty()).unwrap_or(p))
         .collect();
     if raw.is_empty() {
         return Ok(None);
     }
-    let mut builder = GlobSetBuilder::new();
-    for &pat in &raw {
-        // A trailing slash means the directory's contents. Drop it so the
-        // ancestor check in `matches_with_prefix` matches. Keep a lone
-        // slash.
-        let mut normalized: &str = pat
-            .strip_suffix('/')
-            .filter(|s| !s.is_empty())
-            .unwrap_or(pat);
-        // A leading slash anchors the pattern at the repository root.
-        // Globset paths have no leading slash, so drop it.
-        if let Some(rest) = normalized.strip_prefix('/')
-            && !rest.is_empty()
-        {
-            normalized = rest;
-        }
-        let glob = Glob::new(normalized)
-            .map_err(|e| FetchCommandError::Usage(format!("invalid pattern {pat:?}: {e}")))?;
-        builder.add(glob);
+    if let Some(pat) = raw.iter().find(|p| has_unclosed_bracket(p)) {
+        return Err(FetchCommandError::Usage(format!(
+            "invalid pattern {pat:?}: unclosed character class"
+        )));
     }
-    let set = builder
-        .build()
-        .map_err(|e| FetchCommandError::Usage(format!("pattern set build failed: {e}")))?;
-    Ok(Some(set))
+    Ok(Some(PathPatterns::new(
+        raw,
+        config.bool("core.ignorecase", false),
+    )))
+}
+
+/// Whether `pattern` has a `[` without a `]` to close it. A `]` right
+/// after the `[`, or after `[!` or `[^`, is part of the class.
+pub(crate) fn has_unclosed_bracket(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '[' => {
+                let rest = chars.as_str();
+                let rest = rest.strip_prefix(['!', '^']).unwrap_or(rest);
+                let start = usize::from(rest.starts_with(']'));
+                match rest[start..].find(']') {
+                    Some(end) => chars = rest[start + end + 1..].chars(),
+                    None => return true,
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Whether any of `paths` passes [`path_passes_filter`].
@@ -587,8 +607,8 @@ pub(crate) fn pattern_set(values: &[String]) -> Result<Option<GlobSet>, FetchCom
 /// An object with no known path passes.
 pub(crate) fn paths_pass_filter(
     paths: &[PathBuf],
-    include: &Option<GlobSet>,
-    exclude: &Option<GlobSet>,
+    include: &Option<PathPatterns>,
+    exclude: &Option<PathPatterns>,
 ) -> bool {
     if paths.is_empty() {
         return path_passes_filter(None, include, exclude);
@@ -600,53 +620,26 @@ pub(crate) fn paths_pass_filter(
 
 /// Whether `path` matches `include` (if set) and doesn't match `exclude`.
 ///
-/// `None` always passes.
+/// `None` always passes. The path is matched as text, with bytes that
+/// aren't UTF-8 replaced, as the patterns are.
 pub(crate) fn path_passes_filter(
     path: Option<&Path>,
-    include: &Option<GlobSet>,
-    exclude: &Option<GlobSet>,
+    include: &Option<PathPatterns>,
+    exclude: &Option<PathPatterns>,
 ) -> bool {
     let Some(path) = path else { return true };
+    let path = path.to_string_lossy().replace('\\', "/");
     if let Some(inc) = include
-        && !matches_with_prefix(path, inc)
+        && !inc.is_match_or_in_dir(&path)
     {
         return false;
     }
     if let Some(exc) = exclude
-        && matches_with_prefix(path, exc)
+        && exc.is_match_or_in_dir(&path)
     {
         return false;
     }
     true
-}
-
-/// Whether `set` matches `path`, its file name, or one of its parent
-/// directories.
-///
-/// So `big/b/b1.big` matches `big/b/*.big`, `b*.big`, and `big/b`, much
-/// like upstream's `filepathfilter`. The path is matched as text, with
-/// bytes that aren't UTF-8 replaced, as the patterns are.
-fn matches_with_prefix(path: &Path, set: &GlobSet) -> bool {
-    let text = path.to_string_lossy();
-    let path = Path::new(text.as_ref());
-    if set.is_match(path) {
-        return true;
-    }
-    let basename = path.file_name().map(Path::new).unwrap_or(path);
-    if set.is_match(basename) {
-        return true;
-    }
-    let mut ancestor = path.parent();
-    while let Some(a) = ancestor {
-        if a.as_os_str().is_empty() {
-            break;
-        }
-        if set.is_match(a) {
-            return true;
-        }
-        ancestor = a.parent();
-    }
-    false
 }
 
 /// Print a progress meter's first line, `<verb> LFS objects:   0% (0/N), 0
@@ -878,4 +871,19 @@ fn all_local_refs(cwd: &Path) -> Result<Vec<String>, FetchCommandError> {
         .iter()
         .map(|r| crate::ref_args::rev(cwd, r))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_unclosed_bracket;
+
+    #[test]
+    fn unclosed_brackets() {
+        for pattern in ["[abc", "a/[", "[!", "[]", "[!]", "[a]["] {
+            assert!(has_unclosed_bracket(pattern), "{pattern}");
+        }
+        for pattern in ["[abc]", "[]]", "[!]x]", "[^a]", "\\[", "a]", "*.bin"] {
+            assert!(!has_unclosed_bracket(pattern), "{pattern}");
+        }
+    }
 }

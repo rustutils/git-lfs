@@ -1271,8 +1271,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 name_only,
                 all,
                 deleted,
-                include: fetch::pattern_set(&lossy(&include))?,
-                exclude: fetch::pattern_set(&lossy(&exclude))?,
+                include: fetch::pattern_set(repo.config(), &lossy(&include))?,
+                exclude: fetch::pattern_set(repo.config(), &lossy(&exclude))?,
                 format,
             };
             ls_files::run(repo, &refs, &opts)?;
