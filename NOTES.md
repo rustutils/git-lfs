@@ -124,6 +124,9 @@ come from reading the code.
   `git lfs status x` exits 0 there, and checks them for a few, such as
   `prune`. Likewise `git lfs uninstall` refuses a mode other than `hooks`,
   where upstream ignores it and removes the global config.
+- **`git lfs update` removes an unknown `lfs.<url>.access` that is set
+  twice.** Upstream leaves both values. `update_lfs_url_access_set_twice`
+  fails against upstream.
 - **Outside a repository, `git lfs logs`, `merge-driver` and
   `standalone-file` stop** with `Not in a Git repository.`, as `dedup`
   does. Upstream runs them, and its `git lfs logs clear` then deletes
