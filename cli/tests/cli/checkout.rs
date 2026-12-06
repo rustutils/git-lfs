@@ -1174,3 +1174,24 @@ fn checkout_skips_a_file_that_is_not_utf8() {
     let run = repo.lfs(["checkout"]).ok();
     run.has("Skipped checkout for \"\\xffa.bin\", content not local.");
 }
+
+/// A failed index update after the files are written is reported and
+/// logged, but the command succeeds, as the files were checked out.
+#[test]
+fn checkout_reports_a_failed_index_update() {
+    let t = Test::new();
+    let repo = t.init("checkout-index-locked");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("a");
+    let pointer = repo.git(["cat-file", "-p", "HEAD:a.dat"]).ok();
+    repo.write("a.dat", pointer.stdout_bytes());
+    repo.write(".git/index.lock", "");
+
+    repo.lfs(["checkout"])
+        .ok()
+        .has("Error updating the Git index:")
+        .has("Errors logged to");
+    assert_eq!(repo.read("a.dat"), "a\n");
+    assert_eq!(crate::logs::log_files(&repo).len(), 1);
+}

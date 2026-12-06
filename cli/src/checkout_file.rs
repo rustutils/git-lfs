@@ -228,9 +228,26 @@ fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static
     Ok(())
 }
 
+/// `git update-index` failed after the files were written. Upstream's
+/// wording.
+#[derive(Debug, thiserror::Error)]
+#[error("Error updating the Git index:")]
+pub struct IndexUpdateFailed(#[source] pub CommandError);
+
 /// Have Git take the new stat data of `paths`, relative to `repo_root`,
 /// so the rewritten files don't show as modified.
-pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandError> {
+///
+/// A failure, such as with the index locked, is printed and logged, as
+/// upstream does, but doesn't fail the command: the files are written.
+pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) {
+    if let Err(e) = try_refresh_index(repo_root, paths) {
+        let e = IndexUpdateFailed(e);
+        eprint!("{}", crate::error::render(&e));
+        crate::logs::crash(&crate::error::trace(&e));
+    }
+}
+
+fn try_refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandError> {
     if paths.is_empty() {
         return Ok(());
     }
@@ -238,10 +255,11 @@ pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandE
     command
         .arg("-C")
         .arg(repo_root)
+        // With `-q`, a path that is still modified isn't an error.
         .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = command
         .spawn()
         .map_err(|e| CommandError::spawn(&command, e))?;
@@ -253,7 +271,11 @@ pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandE
                 .map_err(|e| CommandError::io(&command, e))?;
         }
     }
-    // It fails when a path is still modified, which isn't an error here.
-    child.wait().map_err(|e| CommandError::io(&command, e))?;
+    let out = child
+        .wait_with_output()
+        .map_err(|e| CommandError::io(&command, e))?;
+    if !out.status.success() {
+        return Err(CommandError::from_output(&command, &out));
+    }
     Ok(())
 }

@@ -682,3 +682,20 @@ fn pull_pointer_extension() {
     );
     clone.assert_local_object(&inverted, 3);
 }
+
+/// A failed index update after the files are written is reported and
+/// logged, but the command succeeds, as the files were pulled.
+#[test]
+fn pull_reports_a_failed_index_update() {
+    let t = Test::new();
+    t.remote_with_file("pull-index-locked", "a.dat");
+    let repo = t.clone_skip_smudge("pull-index-locked", "clone");
+    repo.write(".git/index.lock", "");
+
+    repo.lfs(["pull"])
+        .ok()
+        .has("Error updating the Git index:")
+        .has("Errors logged to");
+    assert_eq!(repo.read("a.dat"), "a.dat\n");
+    assert_eq!(crate::logs::log_files(&repo).len(), 1);
+}

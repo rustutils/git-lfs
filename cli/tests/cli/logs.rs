@@ -90,7 +90,7 @@ fn logs_outside_git_repository() {
 }
 
 /// The logs in `repo`'s `.git/lfs/logs`, by name.
-fn log_files(repo: &crate::harness::Repo) -> Vec<std::path::PathBuf> {
+pub(crate) fn log_files(repo: &crate::harness::Repo) -> Vec<std::path::PathBuf> {
     let Ok(entries) = std::fs::read_dir(repo.git_dir().join("lfs/logs")) else {
         return Vec::new();
     };

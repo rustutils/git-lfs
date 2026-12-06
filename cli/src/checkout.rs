@@ -32,9 +32,6 @@ pub enum CheckoutError {
     Fetcher(#[from] crate::fetcher::FetcherError),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    /// Git couldn't take the new stat data of the files written.
-    #[error("can't update the index")]
-    RefreshIndex(#[from] git_lfs_git::CommandError),
     /// A path argument is outside the repository.
     #[error("path is outside the repository: {0}")]
     OutsideRepo(String),
@@ -209,15 +206,15 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
         }
     }
 
-    // Refresh the index so the rewritten files don't show as modified.
-    refresh_index(&repo_root, &refreshed_paths)?;
-
     // The final line of upstream's progress meter.
     let percent = (materialized * 100).checked_div(total).unwrap_or(100);
     eprintln!(
         "Checking out LFS objects: {percent:>3}% ({materialized}/{total}), {}",
         crate::humanize::format_bytes(materialized_bytes)
     );
+
+    // Refresh the index so the rewritten files don't show as modified.
+    refresh_index(&repo_root, &refreshed_paths);
     Ok(())
 }
 

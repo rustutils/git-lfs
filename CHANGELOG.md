@@ -18,6 +18,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ### Fixed
 
+- `git lfs checkout` and `pull` report a failure to update Git's index after
+  writing the files, such as when the index is locked, with `Error updating
+  the Git index:` and a log, as upstream does. They said nothing.
 - `git lfs status` names the upstream branch `origin/main` when a local
   branch has that name too, as upstream does. It printed
   `remotes/origin/main`.
