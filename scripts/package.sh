@@ -115,7 +115,7 @@ target() {
 
 checksums() {
     cd "$DIST"
-    rm -f SHA256SUMS SHA256SUMS.asc
+    rm -f SHA256SUMS
     sha256sum -- * > SHA256SUMS
 }
 

@@ -83,11 +83,9 @@ they run on any distribution. To install the latest into `~/.local`:
     curl -fsSL https://gitlab.com/rustutils/git-lfs/-/releases/permalink/latest/downloads/git-lfs-x86_64-linux.tar.zst \
       | tar --zstd -x --strip-components=1 -C ~/.local
 
-To check a download, get `SHA256SUMS` and `SHA256SUMS.asc` from the same
-release, and the [signing key][key]. Then, in the directory with the files:
+To check a download, get `SHA256SUMS` from the same release, and run this in
+the directory with the files:
 
-    gpg --import rustutils.asc
-    gpg --verify SHA256SUMS.asc SHA256SUMS
     sha256sum --check --ignore-missing SHA256SUMS
 
 **Cargo** (any platform with a Rust toolchain):
@@ -127,6 +125,5 @@ MIT, with attribution to the upstream Git LFS contributors. See
 [upstream]: https://github.com/git-lfs/git-lfs
 [v3.8.1]: https://github.com/git-lfs/git-lfs/tree/v3.8.1
 [pkg]: https://pkg.rustutils.com
-[key]: https://pkg.rustutils.com/rustutils.asc
 [releases]: https://gitlab.com/rustutils/git-lfs/-/releases
 [nextest]: https://nexte.st
