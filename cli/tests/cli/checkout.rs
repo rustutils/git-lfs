@@ -1183,6 +1183,10 @@ fn checkout_reports_a_failed_index_update() {
     let repo = t.init("checkout-index-locked");
     repo.lfs(["track", "*.dat"]).ok();
     repo.write("a.dat", "a\n");
+    // Git without nanosecond timestamps, such as Ubuntu's, would see the
+    // file checkout writes within the same second as unchanged, and
+    // wouldn't need the index.
+    repo.age(&["a.dat"]);
     repo.commit_all("a");
     let pointer = repo.git(["cat-file", "-p", "HEAD:a.dat"]).ok();
     repo.write("a.dat", pointer.stdout_bytes());
