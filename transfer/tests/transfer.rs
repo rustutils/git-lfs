@@ -1,7 +1,8 @@
-//! End-to-end tests for the transfer queue. Wiremock impersonates both
-//! the LFS server (`/objects/batch`) and the storage backend
-//! (`/storage/{oid}`), so we exercise the full pipeline:
-//! batch → action URL → byte movement → store / verify.
+//! Tests of the transfer queue against a wiremock server.
+//!
+//! The server stands in for the LFS API (`/objects/batch`) and for the
+//! storage host (`/storage/{oid}`), so a test covers the batch request,
+//! the transfers at the action URLs, and the store or verify step.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,9 +19,7 @@ use url::Url;
 use wiremock::matchers::{body_bytes, body_json, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-// ---------- helpers --------------------------------------------------------
-
-/// Pre-known fixture: SHA-256("abc") = ba78... ; content = b"abc".
+/// The OID of [`ABC_BYTES`].
 const ABC_OID: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
 fn oid(hex: &str) -> Oid {
@@ -57,8 +56,6 @@ fn drain(rx: &mut UnboundedReceiver<Event>) -> Vec<Event> {
     }
     out
 }
-
-// ---------- downloads ------------------------------------------------------
 
 #[tokio::test]
 async fn download_happy_path_writes_verified_bytes_to_store() {
@@ -232,7 +229,7 @@ async fn download_object_listed_twice_is_transferred_once() {
 #[tokio::test]
 async fn download_hash_mismatch_is_failed_and_not_retried() {
     let server = MockServer::start().await;
-    // Server returns wrong content — won't hash to ABC_OID.
+    // The server sends content that doesn't hash to ABC_OID.
     let download_url = format!("{}/storage/{ABC_OID}", server.uri());
 
     Mock::given(method("POST"))
@@ -284,8 +281,8 @@ async fn download_5xx_retries_then_succeeds() {
         .mount(&server)
         .await;
 
-    // First GET returns 503; subsequent attempts return the body. Wiremock's
-    // first-match-wins semantics make this work without ordering tricks.
+    // The first GET answers 503 and the later ones send the body. Wiremock
+    // uses the first mock that matches and still has responses left.
     Mock::given(method("GET"))
         .and(path(format!("/storage/{ABC_OID}")))
         .respond_with(FlakyResponder::new(vec![
@@ -522,8 +519,6 @@ async fn download_action_header_is_forwarded() {
     assert!(report.is_complete_success(), "{:?}", report.failed);
 }
 
-// ---------- uploads --------------------------------------------------------
-
 #[tokio::test]
 async fn upload_happy_path_streams_object_bytes() {
     let server = MockServer::start().await;
@@ -549,7 +544,7 @@ async fn upload_happy_path_streams_object_bytes() {
         .await;
 
     let (_tmp, store, transfer) = make_transfer(&server);
-    // Stage the bytes locally first — uploads stream from the store.
+    // Uploads stream from the store, so the object goes there first.
     let (oid, _) = store.insert(&mut ABC_BYTES.to_vec().as_slice()).unwrap();
     assert_eq!(oid.to_string(), ABC_OID);
 
@@ -942,7 +937,7 @@ async fn upload_verify_failure_marks_transfer_failed() {
         .mount(&server)
         .await;
 
-    // Verify returns 422 — not retryable.
+    // Verify answers 422, which isn't retried.
     Mock::given(method("POST"))
         .and(path("/verify"))
         .respond_with(ResponseTemplate::new(422))
@@ -958,8 +953,6 @@ async fn upload_verify_failure_marks_transfer_failed() {
         .unwrap();
     assert_eq!(report.failed.len(), 1);
 }
-
-// ---------- mixed batches --------------------------------------------------
 
 #[tokio::test]
 async fn mixed_success_and_failure_in_one_batch() {
@@ -1002,20 +995,15 @@ async fn mixed_success_and_failure_in_one_batch() {
     assert_eq!(report.failed[0].0, oid(other_oid));
 }
 
-// ---------- empty batch ----------------------------------------------------
-
 #[tokio::test]
 async fn empty_batch_returns_empty_report_without_calling_api() {
     let server = MockServer::start().await;
-    // No mocks registered: any HTTP call would 404. The point is to verify
-    // we short-circuit before making one.
+    // No mocks are registered, so any request would get a 404.
     let (_tmp, _store, transfer) = make_transfer(&server);
     let report = transfer.download(vec![], None, None).await.unwrap();
     assert!(report.is_complete_success());
     assert!(report.succeeded.is_empty());
 }
-
-// ---------- helpers: flaky responder for retry tests ----------------------
 
 /// Returns each template in sequence, sticking on the last one for any
 /// further requests. Used to simulate transient failures.
@@ -1037,9 +1025,8 @@ impl FlakyResponder {
 
 impl Respond for FlakyResponder {
     fn respond(&self, _req: &Request) -> ResponseTemplate {
-        // try_lock: this responder runs sync inside wiremock, so we can't
-        // await here. The Mutex contention is negligible — wiremock
-        // serializes responder invocations in practice.
+        // A responder isn't async, so this can't await the lock. Wiremock
+        // calls responders one at a time, so `try_lock` succeeds.
         let mut guard = match self.templates.try_lock() {
             Ok(g) => g,
             Err(_) => return self.fallback.clone(),
@@ -1047,8 +1034,6 @@ impl Respond for FlakyResponder {
         guard.pop().unwrap_or_else(|| self.fallback.clone())
     }
 }
-
-// ---------- Retry-After limit ----------------------------------------------
 
 #[tokio::test]
 async fn retry_after_beyond_max_retry_time_fails_at_once() {
@@ -1075,8 +1060,6 @@ async fn retry_after_beyond_max_retry_time_fails_at_once() {
     );
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
-
-// ---------- unknown OIDs ---------------------------------------------------
 
 #[tokio::test]
 async fn object_the_batch_didnt_ask_for_is_not_uploaded() {
@@ -1168,8 +1151,6 @@ async fn failed_retry_round_keeps_what_succeeded() {
     assert_eq!(report.succeeded, vec![oid(ABC_OID)]);
     assert!(store.contains(oid(ABC_OID)));
 }
-
-// ---------- response edge cases --------------------------------------------
 
 /// Mount a batch endpoint on `server` that answers with `objects`.
 async fn mount_batch(server: &MockServer, transfer: &str, objects: serde_json::Value) {
@@ -1437,8 +1418,6 @@ async fn tus_upload_offsets() {
     assert!(err.contains("\"x\""), "{err}");
 }
 
-// ---------- custom adapters ------------------------------------------------
-
 /// Download `abc` through a custom adapter, a shell script that answers
 /// `init` with `init` and the download request with the lines of `replies`,
 /// and return the failure. `{dir}` in a reply is the script's directory.
@@ -1532,8 +1511,6 @@ async fn custom_adapter_protocol_errors() {
         assert!(err.contains(&expected), "{replies:?}: {err}");
     }
 }
-
-// ---------- cancelling -----------------------------------------------------
 
 /// Wait up to ten seconds for `rx` to yield an event that `matches`.
 async fn wait_for(rx: &mut UnboundedReceiver<Event>, matches: impl Fn(&Event) -> bool) {

@@ -1,19 +1,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use git_lfs_api::HeaderSource;
+
+use crate::custom::CustomAdapter;
+
 /// Rewrites an action URL from the batch response before it's used.
 ///
 /// Lets the caller apply `url.<base>.insteadOf` rules when
 /// `lfs.transfer.enablehrefrewrite` is set.
 pub type UrlRewriter = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
-pub use git_lfs_api::HeaderSource;
-
 /// Looks up a setting for a URL, such as
 /// `lfs.transfer.<url>.httpDownloadEncoding`.
 pub type UrlSetting = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
-
-use crate::custom::CustomAdapter;
 
 /// Settings for the transfer queue.
 #[derive(Clone)]
@@ -36,8 +36,9 @@ pub struct TransferConfig {
     /// each delay is cut by up to half at random. Default 250 ms, as in
     /// upstream.
     pub initial_backoff: Duration,
-    /// Upper bound for the backoff delay. Default 10 s, as for upstream's
-    /// `lfs.transfer.maxRetryDelay`.
+    /// Upper bound for the backoff delay.
+    ///
+    /// Default 10 s, as for upstream's `lfs.transfer.maxRetryDelay`.
     pub backoff_max: Duration,
     /// The longest `Retry-After` delay to wait for.
     ///
@@ -74,14 +75,15 @@ pub struct TransferConfig {
     ///
     /// The CLI passes the `http.extraHeader` settings.
     pub extra_headers: Option<HeaderSource>,
-    /// The `Accept-Encoding` to ask for on each download URL, from
-    /// `lfs.transfer.<url>.httpDownloadEncoding`: `gzip` or `zstd`.
+    /// The `Accept-Encoding` to ask for on each download URL.
     ///
+    /// From `lfs.transfer.<url>.httpDownloadEncoding`: `gzip` or `zstd`.
     /// Unset means `gzip`. Any other value fails the download, as in
     /// upstream. A resumed download asks for no encoding.
     pub download_encoding: Option<UrlSetting>,
-    /// Credentials for action URLs that answer 401. Without it, a 401
-    /// fails the object.
+    /// Credentials for action URLs that answer 401.
+    ///
+    /// Without it, a 401 fails the object.
     pub action_auth: Option<Arc<dyn crate::ActionAuth>>,
     /// Custom transfer adapters to offer the server, from
     /// `lfs.customtransfer.<name>.*`.

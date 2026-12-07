@@ -19,8 +19,9 @@ where they stopped.
 Two transfer methods are implemented: HTTPS, and the pure-SSH protocol of
 `git-lfs-transfer`, which runs batch requests, transfers, and locking over SSH.
 SSH remotes try pure SSH first, and fall back to HTTPS through
-`git-lfs-authenticate` if the server doesn't support it. The tus and custom
-transfer adapters aren't implemented yet.
+`git-lfs-authenticate` if the server doesn't support it. Over HTTPS, the server
+can also pick resumable tus.io uploads, or a custom transfer adapter, which is
+a program that moves the objects itself.
 
-[git-lfs-api]: https://crates.io/crates/git-lfs-api [git-lfs-store]:
-https://crates.io/crates/git-lfs-store
+[git-lfs-api]: https://crates.io/crates/git-lfs-api
+[git-lfs-store]: https://crates.io/crates/git-lfs-store

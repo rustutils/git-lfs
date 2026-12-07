@@ -883,8 +883,8 @@ mod tests {
     // These exercise the pkt-line framed read/write primitives
     // without spawning a subprocess. Each builds a fresh stream
     // over a `Cursor<Vec<u8>>` (canned server response) plus a
-    // `Vec<u8>` (capture of what the client would send) so we can
-    // assert both the parsed result and the wire shape.
+    // `Vec<u8>` (capture of what the client would send), to check
+    // both the parsed result and the bytes sent.
 
     use std::io::Cursor;
 
@@ -1125,12 +1125,11 @@ mod tests {
         result.expect("handshake").expect("quit");
     }
 
-    /// End-to-end test against a tiny "remote" implemented as a
-    /// shell script. We invoke it as `sh <path>` rather than chmod
-    /// +x'ing it because the +x path races with the kernel under
-    /// parallel test execution (ETXTBSY between chmod and exec).
+    /// A handshake and a quit against a remote that is a shell script.
+    ///
     /// The program is the shell command `sh <path>`, as with
-    /// `GIT_SSH_COMMAND="sh /path/to/script"`.
+    /// `GIT_SSH_COMMAND="sh /path/to/script"`. Running the script itself
+    /// can fail with "text file busy" when tests run in parallel.
     ///
     /// Wire sizes in bytes, including the flush:
     /// - client "version 1": 4 + len("version 1\n") + 4 = 18

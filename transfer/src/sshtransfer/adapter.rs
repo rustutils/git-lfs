@@ -480,8 +480,8 @@ mod tests {
         assert_eq!(actions.verify.as_ref().unwrap().id.as_deref(), Some("v1"));
 
         let def = out.iter().find(|o| o.oid_text() == "def").unwrap();
-        // noop ⇒ no actions populated, mirroring HTTP batch convention
-        // for "server already has it".
+        // `noop` leaves the actions out, which over HTTP means the
+        // server already has the object.
         assert!(def.actions.is_none());
     }
 

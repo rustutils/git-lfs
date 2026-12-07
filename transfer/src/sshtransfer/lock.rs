@@ -346,8 +346,8 @@ mod tests {
 
     #[test]
     fn parse_single_incomplete_fields_returns_no_lock() {
-        // Missing `ownername`: upstream's "len(seen) != 4" guard
-        // says we shouldn't claim a parseable lock back.
+        // Without `ownername` there's no lock, as with upstream's
+        // `len(seen) != 4` check.
         let resp = parse_single_response(
             201,
             vec![

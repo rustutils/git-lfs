@@ -15,23 +15,18 @@ use crate::sshtransfer::connection::ConnectionError;
 use crate::sshtransfer::pool::Pool;
 
 /// Transport the queue uses for batch requests and object transfers.
-///
-/// The HTTP variant boxes the API client to keep the enum small.
 #[derive(Clone)]
 pub(crate) enum Backend {
-    /// Batch requests through `api`, object transfers through `http`.
-    Http {
-        /// LFS batch API client.
-        api: Box<ApiClient>,
-        /// Clients for action-URL transfers.
-        http: HttpClients,
-    },
+    /// Batch requests and object transfers over HTTP.
+    Http(HttpTransport),
     /// Pure SSH, with an optional HTTP fallback. See [`SshBackend`].
     Ssh(Arc<SshBackend>),
 }
 
 /// HTTP clients for one endpoint, used as the fallback of an
 /// [`SshBackend`].
+///
+/// The API client is boxed to keep the transport enums small.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct HttpTransport {
@@ -99,7 +94,7 @@ impl SshBackend {
         let backend = self.clone();
         match tokio::task::spawn_blocking(move || backend.dispatch(op)).await {
             Ok(transport) => transport,
-            Err(e) => Transport::NoFallback(ConnectionError::Task(std::sync::Arc::new(e))),
+            Err(e) => Transport::NoFallback(ConnectionError::Task(Arc::new(e))),
         }
     }
 

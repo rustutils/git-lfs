@@ -16,8 +16,9 @@
 //! renewed the same way. Interrupted downloads resume from the partial file
 //! with a `Range` request.
 //!
-//! The constructor picks how bytes move. [`Transfer::new`] uses HTTPS: batch requests go through the [`git_lfs_api`] client and objects
-//! go to the action URLs the server returns. [`Transfer::new_ssh`] uses the
+//! The constructor picks how bytes move. [`Transfer::new`] uses HTTPS:
+//! batch requests go through the [`git_lfs_api`] client and objects go to
+//! the action URLs the server returns. [`Transfer::new_ssh`] uses the
 //! pure-SSH protocol in [`sshtransfer`] (see the [SSH transfer
 //! spec][ssh-spec]), which runs batch requests and transfers over a pool of
 //! SSH connections. Its [`SshBackend`](backend::SshBackend) can carry an
@@ -32,7 +33,7 @@
 //! Pass a channel to receive [`Event`]s as objects start, make progress,
 //! and finish. The returned [`Report`] lists every object as succeeded or
 //! failed with its [`TransferError`], so one bad object doesn't stop the
-//! rest. The call itself returns an error only when the batch as a whole
+//! rest. It also lists the OIDs the server answered for unasked. The call itself returns an error only when the batch as a whole
 //! fails, such as a failed batch request. If objects were done before that,
 //! the error is a [`TransferError::Partial`] that lists them.
 //!

@@ -126,10 +126,7 @@ impl Transfer {
         http: HttpClients,
     ) -> Self {
         Self {
-            backend: Backend::Http {
-                api: Box::new(api),
-                http,
-            },
+            backend: Backend::Http(HttpTransport::new(api, http)),
             store: Arc::new(store),
             config,
             cancel: CancellationToken::new(),
@@ -195,7 +192,7 @@ impl Transfer {
             req = req.with_ref(r);
         }
         match &self.backend {
-            Backend::Http { api, .. } => self.batch_with_retry(api, &req).await,
+            Backend::Http(http) => self.batch_with_retry(&http.api, &req).await,
             Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(op).await {
                 Transport::Pool(pool) => ssh::batch(pool, &req).await,
                 Transport::Http(http) => self.batch_with_retry(&http.api, &req).await,
@@ -418,8 +415,8 @@ impl Transfer {
                     .map(|o| ObjectResult::new(o.oid, o.size))
                     .collect(),
             ),
-            Backend::Http { api, .. } => {
-                until_cancelled(&self.cancel, self.batch_with_retry(api, &req)).await?
+            Backend::Http(http) => {
+                until_cancelled(&self.cancel, self.batch_with_retry(&http.api, &req)).await?
             }
             // SSH batch requests aren't retried: a failure there means
             // the SSH session itself is broken.
@@ -915,10 +912,7 @@ fn action_auth<'a>(
 /// Pick the transport for `dir`.
 async fn resolve_transport(backend: &Backend, dir: Dir) -> Transport {
     match backend {
-        Backend::Http { api, http } => Transport::Http(HttpTransport {
-            api: api.clone(),
-            http: http.clone(),
-        }),
+        Backend::Http(http) => Transport::Http(http.clone()),
         Backend::Ssh(ssh_backend) => ssh_backend.dispatch_async(dir.into()).await,
     }
 }
