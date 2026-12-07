@@ -133,7 +133,7 @@ impl ActionAuth for StorageAuth {
 }
 
 /// Whether two URLs have the same scheme, host, and port.
-fn same_origin(a: &Url, b: &Url) -> bool {
+pub(crate) fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && a.host_str() == b.host_str() && a.port() == b.port()
 }
 

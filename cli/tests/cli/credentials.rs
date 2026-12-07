@@ -845,3 +845,33 @@ fn wrong_credentials_from_the_helper() {
     assert_eq!(run.count("creds: git credential reject"), 0, "{run}");
     t.assert_server_objects(name, &[], &[&oid("push a\n")]);
 }
+
+/// A Git remote on another port of the endpoint's host is another origin,
+/// so its `credential.<url>.useHttpPath` doesn't apply to storage requests.
+#[test]
+fn credentials_for_storage_ignore_remote_on_another_port() {
+    let t = Test::new();
+    let name = "requirecreds-other-port";
+    t.write_creds(
+        &format!("127.0.0.1--{name}.git-info-lfs"),
+        ":requirecreds:pass",
+    );
+    let repo = branch_with_file(&t, name, name, "main", ("a.dat", "a"));
+    let endpoint = format!("{}/{name}.git/info/lfs", t.server().url());
+    repo.git(["config", "lfs.url", &endpoint]).ok();
+    repo.git(["config", "lfs.locksverify", "false"]).ok();
+    let other = "http://127.0.0.1:1";
+    repo.git(["config", "remote.origin.url", &format!("{other}/{name}")])
+        .ok();
+    repo.git([
+        "config",
+        &format!("credential.{other}.useHttpPath"),
+        "false",
+    ])
+    .ok();
+
+    repo.lfs(["push", "origin", "main"])
+        .ok()
+        .has("Uploading LFS objects: 100% (1/1), 1 B");
+    t.assert_server_objects(name, &[&oid("a")], &[]);
+}

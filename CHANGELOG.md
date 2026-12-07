@@ -44,6 +44,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - Directories under `.git/lfs` that already exist keep their permissions, as
   upstream does. Only the ones a command creates get theirs from
   `core.sharedRepository` or the umask.
+- Credentials for a storage request use the `credential.<url>.*` settings of
+  the Git remote only when it has the endpoint's scheme, host and port, as
+  upstream does. Before, a remote on another port of that host counted.
 
 ## [0.17.0] - 2026-12-06
 

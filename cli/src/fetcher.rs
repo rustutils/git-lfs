@@ -514,11 +514,8 @@ fn build_api_client_with(
     // this URL in prompts and the credentials-not-found error too.
     let mut resolved_cred_url = None;
     if matches!(initial_auth, Auth::None) {
-        let mut git_url = git_remote_url(repo, remote, operation).filter(|gu| {
-            gu.scheme() == url.scheme()
-                && gu.host_str() == url.host_str()
-                && gu.port() == url.port()
-        });
+        let mut git_url = git_remote_url(repo, remote, operation)
+            .filter(|gu| crate::action_auth::same_origin(gu, &url));
         if let Some(gu) = git_url.as_mut() {
             initial_auth = take_url_basic_auth(gu);
         }
@@ -614,7 +611,7 @@ fn storage_auth(
     let remote_url = git_remote_url(repo, remote, operation);
     let mut helper_url = remote_url
         .clone()
-        .filter(|r| r.scheme() == endpoint.scheme() && r.host_str() == endpoint.host_str())
+        .filter(|r| crate::action_auth::same_origin(r, &endpoint))
         .unwrap_or_else(|| endpoint.clone());
     let _ = helper_url.set_username("");
     let _ = helper_url.set_password(None);
