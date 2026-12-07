@@ -7,6 +7,7 @@
 //! SHA-256 of the working-tree file), as upstream does. `--porcelain` prints
 //! one line per path, and `--json` lists only changes to LFS files.
 
+use crate::error::{FileAction, FileError};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -23,7 +24,7 @@ pub enum StatusError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    File(#[from] crate::error::FileError),
     #[error("could not serialize JSON: {0}")]
     Json(#[from] serde_json::Error),
     /// Run outside any repository. The caller exits 128.
@@ -458,7 +459,7 @@ fn blob_info(
             // Replaced by a directory. Upstream shows this as deleted.
             Ok(BlobInfo::deleted())
         }
-        Err(e) => Err(e.into()),
+        Err(e) => Err(FileError::new(FileAction::Read, path, e).into()),
     }
 }
 

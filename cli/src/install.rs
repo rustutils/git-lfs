@@ -1,6 +1,7 @@
 //! `git lfs install` and `git lfs uninstall`: set or remove the LFS filter
 //! config and Git hooks.
 
+use crate::error::{FileAction, FileError};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -130,7 +131,7 @@ pub enum InstallError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    File(#[from] crate::error::FileError),
     /// A filter setting has a value install doesn't recognize.
     ///
     /// The message matches upstream's, which t-install.sh greps for.
@@ -254,7 +255,7 @@ pub(crate) fn install_all_hooks(
     opts: &InstallOptions,
 ) -> Result<(), InstallError> {
     let hooks_dir = effective_hooks_dir(repo)?;
-    fs::create_dir_all(&hooks_dir)?;
+    fs::create_dir_all(&hooks_dir).map_err(FileError::at(FileAction::CreateDir, &hooks_dir))?;
     // Check every hook before writing any, so a conflict leaves them all
     // as they were. Upstream writes the hooks before the conflicting one.
     if !opts.force {
@@ -321,7 +322,7 @@ pub fn try_install_hooks(repo: &git_lfs_git::Repo) -> Result<(), InstallError> {
     // Without `core.hooksPath`, hooks from a linked worktree go in the
     // main `.git/hooks`, as t-worktree.sh checks.
     let hooks_dir = effective_hooks_dir(repo)?;
-    fs::create_dir_all(&hooks_dir)?;
+    fs::create_dir_all(&hooks_dir).map_err(FileError::at(FileAction::CreateDir, &hooks_dir))?;
     for hook in HOOKS {
         let path = hooks_dir.join(hook);
         match classify_hook(&path, hook)? {
@@ -348,13 +349,13 @@ pub enum HookStatus {
 }
 
 /// Classify the file at `hook_path`, the hook named `hook`.
-pub fn classify_hook(hook_path: &Path, hook: &str) -> io::Result<HookStatus> {
+pub fn classify_hook(hook_path: &Path, hook: &str) -> Result<HookStatus, FileError> {
     // A hook needn't be UTF-8. One that isn't is someone else's, so it's
     // a conflict, shown with the other bytes replaced.
     let existing = match fs::read(hook_path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(HookStatus::Missing),
-        Err(e) => return Err(e),
+        Err(e) => return Err(FileError::new(FileAction::Read, hook_path, e)),
     };
     if existing.trim().is_empty() {
         return Ok(HookStatus::Missing);
@@ -453,9 +454,9 @@ fn install_one_hook(
     }
 }
 
-fn write_hook(path: &Path, content: &str) -> io::Result<()> {
-    fs::write(path, content)?;
-    set_executable(path)
+fn write_hook(path: &Path, content: &str) -> Result<(), FileError> {
+    fs::write(path, content).map_err(FileError::at(FileAction::Write, path))?;
+    set_executable(path).map_err(FileError::at(FileAction::SetPermissions, path))
 }
 
 #[cfg(unix)]
@@ -532,7 +533,9 @@ fn uninstall_all_hooks(repo: &git_lfs_git::Repo) -> Result<(), InstallError> {
 fn uninstall_one_hook(hooks_dir: &Path, hook: &str) -> Result<(), InstallError> {
     let path = hooks_dir.join(hook);
     match classify_hook(&path, hook)? {
-        HookStatus::Current | HookStatus::Legacy => Ok(fs::remove_file(&path)?),
+        HookStatus::Current | HookStatus::Legacy => {
+            Ok(fs::remove_file(&path).map_err(FileError::at(FileAction::Remove, &path))?)
+        }
         HookStatus::Missing | HookStatus::Conflict { .. } => Ok(()),
     }
 }

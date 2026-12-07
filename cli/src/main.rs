@@ -341,14 +341,13 @@ pub(crate) fn verify_repository_version(repo: &git_lfs_git::Repo) -> Option<u8> 
 
 /// The exit code of a hook command, after printing why one that wasn't
 /// run by Git won't run, on stdout like upstream.
-fn hook_exit_code(result: Result<(), hooks::HookError>) -> Result<u8, Box<dyn std::error::Error>> {
+fn hook_exit_code(result: Result<(), hooks::HookError>) -> u8 {
     match result {
-        Ok(()) => Ok(0),
-        Err(e @ hooks::HookError::NotRunByGit(_)) => {
+        Ok(()) => 0,
+        Err(e) => {
             println!("{e}");
-            Ok(1)
+            1
         }
-        Err(e) => Err(e.into()),
     }
 }
 
@@ -746,13 +745,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             }
         }
         Command::PostCheckout(PostCheckoutArgs { args }) => {
-            return hook_exit_code(hooks::post_checkout(repo, &args));
+            return Ok(hook_exit_code(hooks::post_checkout(repo, &args)));
         }
         Command::PostCommit(PostCommitArgs { args: _ }) => {
             hooks::post_commit(repo);
         }
         Command::PostMerge(PostMergeArgs { args }) => {
-            return hook_exit_code(hooks::post_merge(repo, &args));
+            return Ok(hook_exit_code(hooks::post_merge(repo, &args)));
         }
         Command::PrePush(PrePushArgs {
             remote,
@@ -760,7 +759,9 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             dry_run,
         }) => {
             let Some(remote) = remote else {
-                return hook_exit_code(Err(hooks::HookError::NotRunByGit("pre-push")));
+                return Ok(hook_exit_code(Err(hooks::HookError::NotRunByGit(
+                    "pre-push",
+                ))));
             };
             let stdin = io::stdin().lock();
             let outcome = pre_push::pre_push(repo, &remote, stdin, dry_run)?;

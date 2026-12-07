@@ -47,7 +47,7 @@ pub fn pre_push<R: BufRead>(
     // A ref name needn't be UTF-8. Only the remote's is kept, for the
     // batch request, where upstream's JSON replaces the bad bytes too.
     for line in stdin.split(b'\n') {
-        let line = line.map_err(PushCommandError::Io)?;
+        let line = line.map_err(PushCommandError::Stdin)?;
         let line = String::from_utf8_lossy(&line);
         let parts: Vec<&str> = line.split_whitespace().collect();
         if parts.len() < 4 {

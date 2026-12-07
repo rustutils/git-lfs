@@ -1,6 +1,7 @@
 //! `git lfs dedup`: replace LFS files in the working tree with
 //! copy-on-write clones of their stored objects.
 
+use crate::error::{FileAction, FileError};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -104,7 +105,7 @@ enum SkipError {
     #[error("{} has no parent directory", .0.display())]
     NoParent(std::path::PathBuf),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    File(#[from] crate::error::FileError),
 }
 
 /// Replace `dest` with a clone of the object `oid`, keeping its mode.
@@ -120,7 +121,9 @@ fn dedup_file(
     if !store.contains_with_size(oid, size) {
         return Err(SkipError::NoObject);
     }
-    let permissions = fs::metadata(dest)?.permissions();
+    let permissions = fs::metadata(dest)
+        .map_err(FileError::at(FileAction::Read, dest))?
+        .permissions();
     // The empty object has no file to clone, and an empty file shares
     // nothing anyway.
     if size == 0 {
@@ -131,10 +134,14 @@ fn dedup_file(
         .ok_or_else(|| SkipError::NoParent(dest.to_owned()))?;
     let scratch = tempfile::Builder::new()
         .prefix(".git-lfs-dedup")
-        .tempdir_in(dir)?;
+        .tempdir_in(dir)
+        .map_err(FileError::at(FileAction::CreateTemp, dir))?;
     let clone = scratch.path().join("clone");
-    reflink_copy::reflink(store.object_path(oid), &clone)?;
-    fs::set_permissions(&clone, permissions)?;
-    fs::rename(&clone, dest)?;
+    reflink_copy::reflink(store.object_path(oid), &clone)
+        .map_err(FileError::at(FileAction::Create, &clone))?;
+    fs::set_permissions(&clone, permissions)
+        .map_err(FileError::at(FileAction::SetPermissions, &clone))?;
+    let to = dest.to_owned();
+    fs::rename(&clone, dest).map_err(FileError::at(FileAction::Rename { to }, &clone))?;
     Ok(())
 }

@@ -5,6 +5,7 @@
 //! writable adds only the owner's write bit, and making it read-only
 //! removes all write bits.
 
+use crate::error::{FileAction, FileError};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -57,6 +58,19 @@ pub enum FetchLocksError {
     Verify(crate::lock_client::LockClientError),
 }
 
+/// Why the mode of the lockable files couldn't be set.
+#[derive(Debug, thiserror::Error)]
+pub enum LockableError {
+    /// The files in the index couldn't be listed.
+    #[error("can't list the files in the index")]
+    ListFiles(#[source] git_lfs_git::CommandError),
+    /// The attributes files couldn't be read.
+    #[error("can't read the attributes files")]
+    Attributes(#[source] git_lfs_git::FileError),
+    #[error(transparent)]
+    File(#[from] FileError),
+}
+
 /// Add our locks on the default remote's server to `found`, over HTTP or
 /// pure SSH, whichever the lock commands use.
 ///
@@ -85,7 +99,12 @@ pub fn our_locks_from_server(
 
 /// Make each lockable path in `paths` writable if its lock is held, and
 /// read-only otherwise.
-pub fn apply_modes<I>(cwd: &Path, paths: I, attrs: &AttrSet, held: &HeldLocks) -> io::Result<()>
+pub fn apply_modes<I>(
+    cwd: &Path,
+    paths: I,
+    attrs: &AttrSet,
+    held: &HeldLocks,
+) -> Result<(), FileError>
 where
     I: IntoIterator<Item = PathBuf>,
 {
@@ -104,7 +123,7 @@ where
 ///
 /// `git lfs lock` calls this after taking a lock, and `git lfs track
 /// --not-lockable` to undo an earlier read-only mode.
-pub fn force_writable(cwd: &Path, path: impl AsRef<Path>) -> io::Result<()> {
+pub fn force_writable(cwd: &Path, path: impl AsRef<Path>) -> Result<(), FileError> {
     chmod_writable(cwd, path.as_ref(), true)
 }
 
@@ -113,7 +132,7 @@ pub fn enforce_readonly_if_lockable(
     cwd: &Path,
     attrs: &AttrSet,
     path: impl AsRef<Path>,
-) -> io::Result<()> {
+) -> Result<(), FileError> {
     let path = path.as_ref();
     if !attrs.is_lockable(&path.to_string_lossy()) {
         return Ok(());
@@ -126,11 +145,11 @@ pub fn enforce_readonly_if_lockable(
 /// The post-merge hook calls this, and the other hooks when they can't
 /// tell what changed. The locks are only looked up if some file is
 /// lockable.
-pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
+pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> Result<(), LockableError> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    let files = git_lfs_git::index::ls_files(repo.cwd(), None).map_err(io::Error::other)?;
+    let files = git_lfs_git::index::ls_files(repo.cwd(), None).map_err(LockableError::ListFiles)?;
     enforce_paths(repo, files)
 }
 
@@ -138,11 +157,11 @@ pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
 /// the work tree's root.
 ///
 /// The locks are only looked up if some file is lockable.
-pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<PathBuf>) -> io::Result<()> {
+pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<PathBuf>) -> Result<(), LockableError> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    let attrs = AttrSet::from_workdir(repo.cwd()).map_err(io::Error::other)?;
+    let attrs = AttrSet::from_workdir(repo.cwd()).map_err(LockableError::Attributes)?;
     if !files
         .iter()
         .any(|f| attrs.is_lockable(&f.to_string_lossy()))
@@ -150,7 +169,7 @@ pub fn enforce_paths(repo: &git_lfs_git::Repo, files: Vec<PathBuf>) -> io::Resul
         return Ok(());
     }
     let held = HeldLocks::load(repo);
-    apply_modes(repo.cwd(), files, &attrs, &held)
+    Ok(apply_modes(repo.cwd(), files, &attrs, &held)?)
 }
 
 /// Whether lockable files should be made read-only.
@@ -170,7 +189,10 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
 ///
 /// `git lfs track` uses this to find the files whose lockable state it
 /// just changed.
-pub fn ls_files_matching(cwd: &Path, pattern: &OsStr) -> io::Result<Vec<PathBuf>> {
+pub fn ls_files_matching(
+    cwd: &Path,
+    pattern: &OsStr,
+) -> Result<Vec<PathBuf>, git_lfs_git::CommandError> {
     // A leading `/` anchors a `.gitattributes` pattern at the root, but in
     // a pathspec it's an absolute path that git rejects, so it's dropped.
     let bytes = pattern.as_encoded_bytes();
@@ -179,15 +201,15 @@ pub fn ls_files_matching(cwd: &Path, pattern: &OsStr) -> io::Result<Vec<PathBuf>
         .filter(|s| !s.is_empty())
         .unwrap_or(bytes);
     let pathspec = crate::ref_args::from_bytes(stripped);
-    git_lfs_git::index::ls_files(cwd, Some(&pathspec)).map_err(io::Error::other)
+    git_lfs_git::index::ls_files(cwd, Some(&pathspec))
 }
 
-fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
+fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> Result<(), FileError> {
     let full = cwd.join(path);
     let meta = match fs::metadata(&full) {
         Ok(m) => m,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
+        Err(e) => return Err(FileError::new(FileAction::Read, full, e)),
     };
     if !meta.is_file() {
         return Ok(());
@@ -209,7 +231,7 @@ fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     perms.set_readonly(!writable);
-    fs::set_permissions(&full, perms)
+    fs::set_permissions(&full, perms).map_err(FileError::at(FileAction::SetPermissions, &full))
 }
 
 #[cfg(test)]

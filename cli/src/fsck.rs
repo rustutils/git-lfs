@@ -32,8 +32,6 @@ pub enum FsckError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error(transparent)]
     Fetch(#[from] crate::fetch::FetchCommandError),
     #[error(transparent)]
     Store(#[from] git_lfs_store::StoreError),

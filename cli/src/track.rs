@@ -1,6 +1,7 @@
 //! Reading and writing the LFS patterns in a `.gitattributes` file, for
 //! `git lfs track` and `git lfs untrack`.
 
+use crate::error::{FileAction, FileError};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -20,7 +21,7 @@ const FORBIDDEN_PREFIXES: &[&str] = &[".git", ".lfs"];
 #[derive(Debug, thiserror::Error)]
 pub enum TrackError {
     #[error(transparent)]
-    Io(#[from] io::Error),
+    File(#[from] crate::error::FileError),
     #[error("failed to commit .gitattributes: {0}")]
     Persist(#[source] tempfile::PersistError),
 }
@@ -158,7 +159,7 @@ impl Attributes {
                 lines: Vec::new(),
                 eol: None,
             }),
-            Err(e) => Err(e.into()),
+            Err(e) => Err(FileError::new(FileAction::Read, path, e).into()),
         }
     }
 
@@ -242,14 +243,17 @@ impl Attributes {
         // replaced through a temporary file that takes over its mode, and
         // a symbolic link is written through, not replaced.
         let Ok(target) = fs::canonicalize(&target) else {
-            fs::write(&target, content)?;
+            fs::write(&target, content).map_err(FileError::at(FileAction::Write, &target))?;
             return Ok(());
         };
-        let permissions = fs::metadata(&target)?.permissions();
+        let permissions = fs::metadata(&target)
+            .map_err(FileError::at(FileAction::Read, &target))?
+            .permissions();
         let dir = target.parent().unwrap_or(cwd);
-        let tmp = NamedTempFile::new_in(dir)?;
-        fs::write(tmp.path(), content)?;
-        fs::set_permissions(tmp.path(), permissions)?;
+        let tmp = NamedTempFile::new_in(dir).map_err(FileError::at(FileAction::CreateTemp, dir))?;
+        fs::write(tmp.path(), content).map_err(FileError::at(FileAction::Write, tmp.path()))?;
+        fs::set_permissions(tmp.path(), permissions)
+            .map_err(FileError::at(FileAction::SetPermissions, tmp.path()))?;
         tmp.persist(target).map_err(TrackError::Persist)?;
         Ok(())
     }

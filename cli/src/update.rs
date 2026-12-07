@@ -25,8 +25,6 @@ const HOOKS: &[&str] = &["pre-push", "post-checkout", "post-commit", "post-merge
 pub enum UpdateError {
     #[error(transparent)]
     Install(#[from] install::InstallError),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
     /// The command was run outside a repository.
     #[error("Not in a Git repository.")]
     NotInRepo,

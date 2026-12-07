@@ -24,6 +24,7 @@
 //! `YYYYMMDDTHHMMSS.NNNNNNNNN.log`, so sorting them by name sorts them by
 //! time.
 
+use crate::error::{FileAction, FileError};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,7 @@ pub enum LogsError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    File(#[from] crate::error::FileError),
     #[error("Error reading log: {0}")]
     Read(String),
 }
@@ -77,7 +78,7 @@ pub fn show(repo: &git_lfs_git::Repo, name: &str) -> Result<u8, LogsError> {
 pub fn clear(repo: &git_lfs_git::Repo) -> Result<u8, LogsError> {
     let dir = log_dir(repo)?;
     if dir.exists() {
-        fs::remove_dir_all(&dir)?;
+        fs::remove_dir_all(&dir).map_err(FileError::at(FileAction::Remove, &dir))?;
     }
     println!("Cleared {}", dir.display());
     Ok(0)

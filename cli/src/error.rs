@@ -282,6 +282,12 @@ pub enum FileAction {
     CreateDir,
     /// Moving a file to `to`.
     Rename { to: PathBuf },
+    /// Creating a temporary file or directory in a directory.
+    CreateTemp,
+    /// Setting a file's permissions.
+    SetPermissions,
+    /// Making a directory the current one.
+    Enter,
 }
 
 impl FileError {
@@ -292,6 +298,12 @@ impl FileError {
             path: path.into(),
             source,
         }
+    }
+
+    /// A function that turns an [`io::Error`] into the error for `action`
+    /// on `path`, for `map_err`.
+    pub fn at(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
+        |source| Self::new(action, path, source)
     }
 
     /// What was being done.
@@ -313,6 +325,9 @@ impl FileError {
             FileAction::Remove => format!("removing {path}"),
             FileAction::CreateDir => format!("creating directory {path}"),
             FileAction::Rename { to } => format!("moving {path} to {}", to.display()),
+            FileAction::CreateTemp => format!("creating a temporary file in {path}"),
+            FileAction::SetPermissions => format!("setting the permissions of {path}"),
+            FileAction::Enter => format!("entering directory {path}"),
         }
     }
 }
@@ -344,6 +359,9 @@ impl Hint for FileError {
                 "write to that file's directory"
             }
             FileAction::CreateDir => "create that directory",
+            FileAction::CreateTemp => "write to that directory",
+            FileAction::SetPermissions => "change that file",
+            FileAction::Enter => "enter that directory",
             FileAction::Rename { .. } => "write to both directories",
         };
         io_hint(&self.source, what)

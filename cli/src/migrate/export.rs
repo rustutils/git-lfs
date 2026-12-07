@@ -73,7 +73,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 
     // The marks are needed to move other refs, not just for
     // `--object-map`.
-    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
+    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::MarksFile)?;
 
     let mut object_map = super::rewritten::create_object_map(opts.object_map.as_deref())?;
 
@@ -99,7 +99,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
-            .map_err(MigrateError::Io)?;
+            .map_err(MigrateError::WriteObjectMap)?;
     }
 
     refresh_working_tree(repo)?;

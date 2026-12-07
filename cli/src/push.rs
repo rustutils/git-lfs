@@ -26,8 +26,9 @@ pub enum PushCommandError {
     Fetcher(#[from] crate::fetcher::FetcherError),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
+    /// The refs Git sends the pre-push hook couldn't be read.
+    #[error("can't read standard input")]
+    Stdin(#[source] std::io::Error),
     #[error("upload failed: {0}")]
     Fetch(#[source] git_lfs_filter::FetchError),
     /// The LFS endpoint couldn't be worked out.

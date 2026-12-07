@@ -34,8 +34,9 @@ pub enum LockCommandError {
     ReadCachedLocks(#[source] std::io::Error),
     #[error("Error while retrieving locks: {0}")]
     ParseCachedLocks(#[source] serde_json::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
+    /// The async runtime couldn't be started.
+    #[error("can't start the async runtime")]
+    Runtime(#[source] std::io::Error),
     /// Neither or both of `--id` and paths were given. Upstream's wording,
     /// which the shell tests grep for.
     #[error("Exactly one of --id or a set of paths must be provided")]
@@ -107,7 +108,7 @@ pub fn lock(
         }
         return Ok(true);
     }
-    let runtime = Arc::new(build_runtime()?);
+    let runtime = Arc::new(build_runtime().map_err(LockCommandError::Runtime)?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
     let root = crate::work_tree(repo)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
@@ -234,7 +235,7 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
         return Ok(());
     }
 
-    let runtime = Arc::new(build_runtime()?);
+    let runtime = Arc::new(build_runtime().map_err(LockCommandError::Runtime)?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
 
     if opts.verify {
@@ -400,7 +401,7 @@ pub fn unlock(
         return Err(LockCommandError::IdOrPaths);
     }
 
-    let runtime = Arc::new(build_runtime()?);
+    let runtime = Arc::new(build_runtime().map_err(LockCommandError::Runtime)?);
     let client = build_lock_client(repo, opts.remote.as_deref(), runtime.clone())?;
     let root = crate::work_tree(repo)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;

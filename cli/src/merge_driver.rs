@@ -10,6 +10,7 @@
 //! The merge program's exit code is returned, since a nonzero code means
 //! there were conflicts.
 
+use crate::error::{FileAction, FileError};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -30,7 +31,10 @@ pub enum MergeDriverError {
     #[error(transparent)]
     Fetcher(#[from] crate::fetcher::FetcherError),
     #[error(transparent)]
-    Io(#[from] io::Error),
+    File(#[from] crate::error::FileError),
+    /// The merge program couldn't be started.
+    #[error("can't run the merge program")]
+    Program(#[source] io::Error),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
@@ -73,13 +77,14 @@ pub fn run<'a>(
     let fetcher = LfsFetcher::from_repo(repo, &store)?;
 
     let tmp_dir = store.tmp_dir();
-    fs::create_dir_all(&tmp_dir)?;
+    fs::create_dir_all(&tmp_dir).map_err(FileError::at(FileAction::CreateDir, &tmp_dir))?;
 
     // The temporary files are deleted when these guards drop.
     let a_tmp = resolve_input(&tmp_dir, "A", current, &store, &fetcher, &extensions)?;
     let o_tmp = resolve_input(&tmp_dir, "O", ancestor, &store, &fetcher, &extensions)?;
     let b_tmp = resolve_input(&tmp_dir, "B", other, &store, &fetcher, &extensions)?;
-    let d_tmp = NamedTempFile::new_in(&tmp_dir)?;
+    let d_tmp =
+        NamedTempFile::new_in(&tmp_dir).map_err(FileError::at(FileAction::CreateTemp, &tmp_dir))?;
 
     let mut specifiers: HashMap<char, String> = HashMap::new();
     specifiers.insert('A', a_tmp.path().display().to_string());
@@ -91,13 +96,17 @@ pub fn run<'a>(
     let program = opts.program.unwrap_or(DEFAULT_PROGRAM);
     let formatted = format_percent_sequences(program, &specifiers);
 
-    let status = Command::new("sh").args(["-c", &formatted]).status()?;
+    let status = Command::new("sh")
+        .args(["-c", &formatted])
+        .status()
+        .map_err(MergeDriverError::Program)?;
     // A nonzero exit means conflicts. The output, conflict markers and
     // all, is still cleaned and written.
     let exit_status = status.code().unwrap_or(1) as u8;
 
-    let mut input = File::open(d_tmp.path())?;
-    let out_file = File::create(output)?;
+    let mut input =
+        File::open(d_tmp.path()).map_err(FileError::at(FileAction::Read, d_tmp.path()))?;
+    let out_file = File::create(output).map_err(FileError::at(FileAction::Create, output))?;
     let mut output_writer = BufWriter::new(out_file);
     // Extensions get the `--current` path as `%f`, since that's the file
     // Git writes the result to.
@@ -108,7 +117,9 @@ pub fn run<'a>(
         Path::new(current),
         &extensions,
     )?;
-    output_writer.flush()?;
+    output_writer
+        .flush()
+        .map_err(FileError::at(FileAction::Write, output))?;
 
     Ok(exit_status)
 }
@@ -125,11 +136,13 @@ fn resolve_input(
 ) -> Result<NamedTempFile, MergeDriverError> {
     let tmp = tempfile::Builder::new()
         .prefix(&format!("merge-driver-{tag}-"))
-        .tempfile_in(tmp_dir)?;
+        .tempfile_in(tmp_dir)
+        .map_err(FileError::at(FileAction::CreateTemp, tmp_dir))?;
 
     // Smudge copies content that isn't a pointer as it is.
-    let mut src = File::open(path)?;
-    let mut dst = File::create(tmp.path())?;
+    let mut src = File::open(path).map_err(FileError::at(FileAction::Read, path))?;
+    let mut dst =
+        File::create(tmp.path()).map_err(FileError::at(FileAction::Create, tmp.path()))?;
     let res = smudge_with_fetch(
         store,
         &mut src,
@@ -145,7 +158,8 @@ fn resolve_input(
         }
         Err(e) => return Err(e.into()),
     }
-    dst.flush()?;
+    dst.flush()
+        .map_err(FileError::at(FileAction::Write, tmp.path()))?;
     Ok(tmp)
 }
 

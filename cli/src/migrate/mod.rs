@@ -47,7 +47,14 @@ pub enum MigrateError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    File(#[from] crate::error::FileError),
+    /// A temporary file for the marks of `git fast-import` couldn't be
+    /// made.
+    #[error("can't create a temporary file for the marks")]
+    MarksFile(#[source] std::io::Error),
+    /// The question about the working copy couldn't be asked.
+    #[error("can't ask whether to override the working copy")]
+    Prompt(#[source] std::io::Error),
     #[error(transparent)]
     Store(#[from] git_lfs_store::StoreError),
     /// The attributes files couldn't be read.
@@ -73,6 +80,9 @@ pub enum MigrateError {
     /// The `--object-map` file couldn't be created.
     #[error("could not create object map file")]
     ObjectMap(#[source] crate::error::FileError),
+    /// The `--object-map` file couldn't be written.
+    #[error("could not write the object map file")]
+    WriteObjectMap(#[source] std::io::Error),
     /// Some refs couldn't be moved to their rewritten commits. The source
     /// is the first failure.
     #[error("could not move every ref to its rewritten commit: {}", refs.join(", "))]

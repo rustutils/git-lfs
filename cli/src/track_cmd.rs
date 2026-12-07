@@ -22,7 +22,14 @@ pub enum TrackCommandError {
     #[error("--lockable and --not-lockable are mutually exclusive")]
     LockableConflict,
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    File(#[from] crate::error::FileError),
+    /// The files in the index that match a pattern couldn't be listed.
+    #[error("can't list the files that match {pattern:?}")]
+    ListFiles {
+        pattern: String,
+        #[source]
+        source: git_lfs_git::CommandError,
+    },
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
     /// The attributes files couldn't be read.
@@ -222,7 +229,12 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     for p in &outcome.patterns {
         let restage = !matches!(p.result, TrackResult::AlreadyTracked);
         let pattern = crate::ref_args::from_bytes(&p.pattern);
-        let matches = lockable::ls_files_matching(args.repo.cwd(), &pattern)?;
+        let matches = lockable::ls_files_matching(args.repo.cwd(), &pattern).map_err(|source| {
+            TrackCommandError::ListFiles {
+                pattern: pattern.to_string_lossy().into_owned(),
+                source,
+            }
+        })?;
         if restage {
             if args.verbose {
                 println!(

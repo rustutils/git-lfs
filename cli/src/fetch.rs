@@ -35,8 +35,6 @@ pub enum FetchCommandError {
     Fetcher(#[from] crate::fetcher::FetcherError),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
     #[error("could not serialize JSON: {0}")]
     Json(#[source] serde_json::Error),
     #[error("fetch failed: {0}")]

@@ -21,8 +21,6 @@ pub enum PullCommandError {
     Fetch(#[from] FetchCommandError),
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
     /// Some objects failed to download. Holds the endpoint URL.
     #[error("Failed to fetch some objects from '{0}'")]
     FetchFailures(String),

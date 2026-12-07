@@ -162,10 +162,11 @@ fn confirm_override(
             out,
             "override changes in your working copy?  \
              All uncommitted changes will be lost! [y/N] "
-        )?;
-        out.flush()?;
+        )
+        .and_then(|()| out.flush())
+        .map_err(MigrateError::Prompt)?;
         let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
+        if input.read_line(&mut line).map_err(MigrateError::Prompt)? == 0 {
             return Ok(false);
         }
         match line.trim() {
@@ -174,7 +175,7 @@ fn confirm_override(
             _ => {}
         }
         if !line.ends_with('\n') {
-            writeln!(out)?;
+            writeln!(out).map_err(MigrateError::Prompt)?;
         }
     }
 }

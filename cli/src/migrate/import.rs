@@ -13,6 +13,7 @@
 //! Every mode refuses to run with uncommitted changes unless `--yes` is
 //! given.
 
+use crate::error::{FileAction, FileError};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
@@ -79,7 +80,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
 
-    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
+    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::MarksFile)?;
 
     // `--include` patterns become `.gitattributes` lines as given, but
     // escaped. Deriving them from each path's extension would
@@ -126,7 +127,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
-            .map_err(MigrateError::Io)?;
+            .map_err(MigrateError::WriteObjectMap)?;
     }
 
     refresh_working_tree(repo)?;
@@ -169,7 +170,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     }
 
     let store = crate::open_store(repo)?;
-    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
+    let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::MarksFile)?;
     let stats = super::pipeline::run_pipeline(
         repo.cwd(),
         &include_refs,
@@ -209,7 +210,10 @@ fn import_no_rewrite(
         return Err(MigrateError::NoRewriteNeedsHead);
     }
 
-    let repo_root = crate::work_tree(repo)?.canonicalize()?;
+    let repo_root = crate::work_tree(repo)?;
+    let repo_root = repo_root
+        .canonicalize()
+        .map_err(FileError::at(FileAction::Read, &repo_root))?;
     // Each path must already be tracked by the working tree's
     // attributes. The shell tests grep these errors.
     let attrs = git_lfs_git::AttrSet::from_workdir(&repo_root)?;
@@ -232,7 +236,9 @@ fn import_no_rewrite(
         }
         // Resolve `..` and symlinks first, so a path like `../x` that
         // leaves the repository isn't taken for one inside it.
-        let abs = abs.canonicalize()?;
+        let abs = abs
+            .canonicalize()
+            .map_err(FileError::at(FileAction::Read, &abs))?;
 
         let rel = abs
             .strip_prefix(&repo_root)
@@ -251,7 +257,7 @@ fn import_no_rewrite(
     let mut stats = Stats::default();
 
     for abs in &files {
-        let bytes = std::fs::read(abs)?;
+        let bytes = std::fs::read(abs).map_err(FileError::at(FileAction::Read, abs))?;
         if Pointer::parse(&bytes).is_ok() {
             continue;
         }
@@ -261,7 +267,8 @@ fn import_no_rewrite(
             .insert_verified(oid, &mut bytes.as_slice())
             .map_err(MigrateError::Store)?;
         let pointer_text = Pointer::new(oid, size).encode();
-        std::fs::write(abs, pointer_text.as_bytes())?;
+        std::fs::write(abs, pointer_text.as_bytes())
+            .map_err(FileError::at(FileAction::Write, abs))?;
         stats.blobs_converted += 1;
         stats.bytes_converted += size;
     }

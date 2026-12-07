@@ -17,8 +17,6 @@ pub enum HookError {
     /// Holds the hook's name. The message is upstream's.
     #[error("This should be run through Git's {0} hook.  Run `git lfs update` to install it.")]
     NotRunByGit(&'static str),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
 }
 
 /// Run `post-checkout <prev-sha> <post-sha> <flag>`.
@@ -62,7 +60,10 @@ pub fn post_merge(repo: &git_lfs_git::Repo, args: &[String]) -> Result<(), HookE
 /// ran the hook.
 fn fix_write_flags(repo: &git_lfs_git::Repo, hook: &str) {
     if let Err(e) = lockable::enforce_workdir(repo) {
-        eprintln!("Warning: {hook} locked file check failed: {e}");
+        eprint!(
+            "Warning: {hook} locked file check failed: {}",
+            crate::error::trace(&e)
+        );
     }
 }
 
@@ -82,6 +83,9 @@ fn fix_changed(repo: &git_lfs_git::Repo, hook: &str, from: &str, to: Option<&str
         }
     };
     if let Err(e) = lockable::enforce_paths(repo, files) {
-        eprintln!("Warning: {hook} locked file check failed: {e}");
+        eprint!(
+            "Warning: {hook} locked file check failed: {}",
+            crate::error::trace(&e)
+        );
     }
 }

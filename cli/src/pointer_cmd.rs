@@ -9,6 +9,7 @@
 //!
 //! t-pointer.sh checks which stream each line goes to and in what order.
 
+use crate::error::{FileAction, FileError};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 
@@ -20,7 +21,11 @@ use sha2::Sha256;
 #[derive(Debug, thiserror::Error)]
 pub enum PointerError {
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    File(#[from] crate::error::FileError),
+    #[error("can't write to standard error")]
+    Stderr(#[source] std::io::Error),
+    #[error("can't read standard input")]
+    Stdin(#[source] std::io::Error),
     #[error(transparent)]
     Clean(#[from] CleanError),
     #[error("cannot combine --strict with --no-strict")]
@@ -100,24 +105,25 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
         // Flush before switching streams, so output merged with `2>&1`
         // keeps its order.
         let mut e = stderr.lock();
-        writeln!(e, "Git LFS pointer for {}", path.display())?;
+        writeln!(e, "Git LFS pointer for {}", path.display()).map_err(PointerError::Stderr)?;
         if use_extensions {
             writeln!(
                 e,
                 "warning: Using LFS extensions, use --no-extensions for a plain pointer."
-            )?;
+            )
+            .map_err(PointerError::Stderr)?;
         }
-        writeln!(e)?;
-        e.flush()?;
+        writeln!(e).map_err(PointerError::Stderr)?;
+        e.flush().map_err(PointerError::Stderr)?;
         print!("{encoded}");
         crate::stdio::flush_stdout();
         if comparing {
             // The extra blank line separates this from the next section.
             let blob_oid = git_blob_oid(encoded.as_bytes());
-            writeln!(e)?;
-            writeln!(e, "Git blob OID: {blob_oid}")?;
-            writeln!(e)?;
-            e.flush()?;
+            writeln!(e).map_err(PointerError::Stderr)?;
+            writeln!(e, "Git blob OID: {blob_oid}").map_err(PointerError::Stderr)?;
+            writeln!(e).map_err(PointerError::Stderr)?;
+            e.flush().map_err(PointerError::Stderr)?;
             built_oid = Some(blob_oid);
         }
     }
@@ -143,7 +149,9 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
             return Ok(1);
         }
         let mut bytes = Vec::new();
-        std::io::stdin().read_to_end(&mut bytes)?;
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(PointerError::Stdin)?;
         Some(("STDIN".to_owned(), bytes))
     } else {
         None
@@ -152,7 +160,9 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
     let mut compared_has_extensions = false;
     if let Some((name, bytes)) = given {
         something = true;
-        let Some(section) = emit_compared_section(&stderr, &name, &bytes, comparing)? else {
+        let Some(section) = emit_compared_section(&stderr, &name, &bytes, comparing)
+            .map_err(PointerError::Stderr)?
+        else {
             return Ok(1);
         };
         compared_oid = section.blob_oid;
@@ -164,19 +174,20 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
         && a != b
     {
         let mut e = stderr.lock();
-        writeln!(e)?;
-        writeln!(e, "Pointers do not match")?;
+        writeln!(e).map_err(PointerError::Stderr)?;
+        writeln!(e, "Pointers do not match").map_err(PointerError::Stderr)?;
         if use_extensions || compared_has_extensions {
-            writeln!(e, "note: Mismatch may be due to differing LFS extensions.")?;
+            writeln!(e, "note: Mismatch may be due to differing LFS extensions.")
+                .map_err(PointerError::Stderr)?;
         }
-        e.flush()?;
+        e.flush().map_err(PointerError::Stderr)?;
         return Ok(1);
     }
 
     if !something {
         let mut e = stderr.lock();
-        writeln!(e, "Nothing to do!")?;
-        e.flush()?;
+        writeln!(e, "Nothing to do!").map_err(PointerError::Stderr)?;
+        e.flush().map_err(PointerError::Stderr)?;
         return Ok(1);
     }
     Ok(0)
@@ -263,10 +274,14 @@ fn run_check(opts: &Options) -> Result<i32, PointerError> {
         (Some(_), true) => {
             return Err(PointerError::CheckFileWithStdin);
         }
-        (Some(path), false) => std::fs::read(path)?,
+        (Some(path), false) => {
+            std::fs::read(path).map_err(FileError::at(FileAction::Read, path))?
+        }
         (None, true) => {
             let mut buf = Vec::new();
-            std::io::stdin().read_to_end(&mut buf)?;
+            std::io::stdin()
+                .read_to_end(&mut buf)
+                .map_err(PointerError::Stdin)?;
             buf
         }
         (None, false) => {

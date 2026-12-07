@@ -9,6 +9,7 @@
 //! With `--bare` or `--no-checkout`, the objects for the current ref are
 //! fetched without a checkout, as in upstream.
 
+use crate::error::{FileAction, FileError};
 use std::path::{Path, PathBuf};
 
 use crate::fetch;
@@ -37,8 +38,11 @@ pub enum CloneError {
     /// The hooks couldn't be installed in the clone.
     #[error(transparent)]
     Hooks(#[from] install::InstallError),
+    /// `git clone` or `git submodule` couldn't be run.
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Git(#[from] git_lfs_git::CommandError),
+    #[error(transparent)]
+    File(#[from] crate::error::FileError),
 }
 
 /// The command line split into what `git clone` gets and what this
@@ -86,7 +90,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
     let clonedir = derive_clone_dir(cwd, &decoded.positional)?;
     // Like upstream, work from inside the clone. Child processes, such as
     // a custom transfer adapter for a local remote, start there too.
-    std::env::set_current_dir(&clonedir)?;
+    std::env::set_current_dir(&clonedir).map_err(FileError::at(FileAction::Enter, &clonedir))?;
     let repo = &crate::open_repo(&clonedir);
     let _config = repo.config();
     if let Some(code) = crate::verify_repository_version(repo) {

@@ -20,8 +20,6 @@ use crate::humanize::format_bytes;
 pub enum LsFilesError {
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
     #[error("could not serialize JSON: {0}")]
     Json(#[from] serde_json::Error),
 }

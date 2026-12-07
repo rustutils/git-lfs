@@ -1,7 +1,6 @@
 //! Git's own dealings with remotes: fetching, listing tags, and cloning.
 
 use std::ffi::OsStr;
-use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
@@ -46,20 +45,27 @@ pub fn fetch(cwd: &Path, remotes: &[String]) -> Result<(), CommandError> {
 
 /// Run `git clone <args>` in `cwd`, with each of `config` set through
 /// `-c`, and Git's output going to ours.
-pub fn clone<S: AsRef<OsStr>>(cwd: &Path, config: &[&str], args: &[S]) -> io::Result<ExitStatus> {
+pub fn clone<S: AsRef<OsStr>>(
+    cwd: &Path,
+    config: &[&str],
+    args: &[S],
+) -> Result<ExitStatus, CommandError> {
     let mut command = Command::new("git");
     command.current_dir(cwd);
     for setting in config {
         command.args(["-c", setting]);
     }
-    command.arg("clone").args(args).status()
+    command.arg("clone").args(args);
+    command
+        .status()
+        .map_err(|e| CommandError::spawn(&command, e))
 }
 
 /// Run `command` in each submodule of the repository at `cwd`, and in
 /// theirs, with the output going to ours.
-pub fn submodule_foreach(cwd: &Path, command: &str) -> io::Result<ExitStatus> {
-    Command::new("git")
-        .current_dir(cwd)
-        .args(["submodule", "foreach", "--recursive", command])
-        .status()
+pub fn submodule_foreach(cwd: &Path, command: &str) -> Result<ExitStatus, CommandError> {
+    let mut git = Command::new("git");
+    git.current_dir(cwd)
+        .args(["submodule", "foreach", "--recursive", command]);
+    git.status().map_err(|e| CommandError::spawn(&git, e))
 }
