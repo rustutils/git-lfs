@@ -2,6 +2,7 @@
 //!
 //! A [`Pointer`] records a file's [`Oid`] (its SHA-256 hash), its size, and
 //! any [`Extension`]s that transformed it. The [spec] has the full format.
+//! [`Oid::digest`] and [`copy_and_hash`] compute the OID of some content.
 //!
 //! [`Pointer::parse`] reads a pointer from a Git blob, and [`Pointer::encode`]
 //! writes one. Parsing accepts some variations that encoding never produces:
@@ -36,7 +37,9 @@ mod oid;
 
 pub use oid::{CopyError, EMPTY_HEX, Oid, OidParseError, copy_and_hash};
 
-/// The version URL we always emit. Older aliases parse but re-encode to this.
+/// The version URL that encoding writes.
+///
+/// Parsing also accepts older URLs, which re-encode to this one.
 pub const VERSION_LATEST: &str = "https://git-lfs.github.com/spec/v1";
 
 /// The size limit for pointer files.
@@ -90,8 +93,9 @@ pub struct Extension {
 }
 
 impl Extension {
-    /// Build an extension entry. `oid` is the extension's input when
-    /// cleaning.
+    /// Build an extension.
+    ///
+    /// `oid` is the SHA-256 of the extension's input when cleaning.
     pub fn new(name: impl Into<String>, priority: u8, oid: Oid) -> Self {
         Self {
             name: name.into(),
@@ -289,7 +293,8 @@ fn parse_oid_value(value: &str) -> Result<Oid, MalformedReason> {
 }
 
 fn parse_size(value: &str) -> Result<u64, MalformedReason> {
-    // Parsing as u64 already rejects signs, whitespace, and non-digits.
+    // Parsing as u64 rejects `-`, whitespace, and non-digits. It accepts a
+    // leading `+`, as upstream does.
     value
         .parse::<u64>()
         .map_err(|_| MalformedReason::InvalidSize(value.into()))
@@ -337,25 +342,39 @@ impl DecodeError {
 pub enum NotAPointerReason {
     /// The input is [`MAX_POINTER_SIZE`] bytes or larger.
     #[error("size {size} bytes is not below the {MAX_POINTER_SIZE}-byte cutoff")]
-    TooLarge { size: usize },
+    TooLarge {
+        /// The input's size in bytes.
+        size: usize,
+    },
     /// The input isn't valid UTF-8.
     #[error("input is not valid UTF-8")]
     NotUtf8,
     /// The input doesn't mention git-lfs or its older names.
     #[error("missing git-lfs spec marker")]
     MissingHeader,
-    /// A line (counting from 1) has no space between key and value.
+    /// A line has no space between key and value.
     #[error("line {line} has no key/value separator")]
-    MalformedLine { line: usize },
+    MalformedLine {
+        /// The line's number, counting from 1.
+        line: usize,
+    },
     /// There's no version line.
     #[error("missing version line")]
     MissingVersion,
-    /// The first line isn't the version line.
+    /// A key that isn't an extension comes before the version line.
     #[error("first key is {got:?}, expected version")]
-    NotVersionFirst { got: String },
-    /// A line (counting from 1) follows the size line.
+    NotVersionFirst {
+        /// The key found instead.
+        got: String,
+    },
+    /// A line follows the size line.
     #[error("extra content on line {line}: {content:?}")]
-    ExtraLine { line: usize, content: String },
+    ExtraLine {
+        /// The line's number, counting from 1.
+        line: usize,
+        /// The line's text.
+        content: String,
+    },
 }
 
 /// Why a pointer is malformed.
@@ -367,7 +386,12 @@ pub enum MalformedReason {
     InvalidVersion(String),
     /// A line's key is out of place.
     #[error("expected key {expected:?}, got {got:?}")]
-    UnexpectedKey { expected: &'static str, got: String },
+    UnexpectedKey {
+        /// The key that should have come next.
+        expected: &'static str,
+        /// The key found instead.
+        got: String,
+    },
     /// The `oid` or `size` line is missing.
     #[error("missing required {0:?} line")]
     MissingField(&'static str),
@@ -553,7 +577,7 @@ mod tests {
             "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345",
             // CRLF line endings
             "version https://git-lfs.github.com/spec/v1\r\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\r\nsize 12345\r\n",
-            // trailing whitespace on a line
+            // whitespace at the end of the input
             "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345   \n",
         ];
         for case in cases {

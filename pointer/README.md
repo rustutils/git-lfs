@@ -4,8 +4,9 @@ Parse and encode Git LFS pointer files.
 
 A pointer is a small text file that stands in for a large file in a Git
 repository. It records the file's SHA-256 OID, its size, and optionally a list
-of extensions. This crate parses and encodes that format, with no I/O and no
-Git dependency. The [spec](../docs/spec.md) has the full grammar.
+of extensions. This crate parses and encodes that format, and computes the OID
+of a buffer or a stream. It never touches the filesystem or Git. The
+[spec](../docs/spec.md) has the full grammar.
 
 Parsing is lenient: CRLF line endings, whitespace at the start or end,
 unsorted extensions, and older version URLs are accepted. Encoding always

@@ -44,7 +44,7 @@ repository   = "https://gitlab.com/rustutils/git-lfs"
 homepage     = "https://rustutils.gitlab.io/git-lfs/"
 
 [workspace.dependencies]
-# internal crates, so that consumers can dependen on them with workspace = true
+# internal crates, so that consumers can depend on them with workspace = true
 # and we have a single place to set the versions.
 git-lfs-pointer  = { path = "pointer",  version = "0.17.0" }
 git-lfs-store    = { path = "store",    version = "0.17.0" }
