@@ -21,7 +21,6 @@
 
 use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit};
-use base64::Engine as _;
 use md5::{Digest, Md5};
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer};
@@ -164,47 +163,15 @@ fn derive_key(passphrase: &[u8], salt: &[u8], len: usize) -> Vec<u8> {
     out
 }
 
-/// Find a PEM block with `Proc-Type: 4,ENCRYPTED`.
+/// Read the first PEM block as an encrypted key.
 ///
-/// Returns `None` when the first block isn't encrypted.
+/// Returns `None` when it has no `Proc-Type: 4,ENCRYPTED` header, or isn't
+/// PEM at all.
 fn parse_encrypted(pem: &[u8]) -> Result<Option<EncryptedKey>, KeyError> {
-    let text = String::from_utf8_lossy(pem);
-    let mut lines = text.lines().map(str::trim_end);
-    let Some(label) = lines.find_map(|l| {
-        l.strip_prefix("-----BEGIN ")
-            .and_then(|l| l.strip_suffix("-----"))
-    }) else {
+    let Ok(block) = pem::parse(pem) else {
         return Ok(None);
     };
-    let label = label.to_owned();
-
-    let mut headers = Vec::new();
-    let mut body = String::new();
-    let mut in_headers = true;
-    for line in lines {
-        if line.starts_with("-----END ") {
-            break;
-        }
-        if in_headers {
-            if line.is_empty() {
-                in_headers = false;
-                continue;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                headers.push((k.trim().to_owned(), v.trim().to_owned()));
-                continue;
-            }
-            in_headers = false;
-        }
-        body.push_str(line.trim());
-    }
-
-    let header = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-    };
+    let header = |name| block.headers().get(name);
     if header("Proc-Type") != Some("4,ENCRYPTED") {
         return Ok(None);
     }
@@ -218,17 +185,15 @@ fn parse_encrypted(pem: &[u8]) -> Result<Option<EncryptedKey>, KeyError> {
     if iv.len() != cipher.block_len() {
         return Err(KeyError::Malformed("IV has the wrong length"));
     }
-    let data = base64::engine::general_purpose::STANDARD
-        .decode(&body)
-        .map_err(|_| KeyError::Malformed("bad base64"))?;
+    let data = block.contents();
     if data.is_empty() || !data.len().is_multiple_of(cipher.block_len()) {
         return Err(KeyError::Malformed("data isn't a whole number of blocks"));
     }
     Ok(Some(EncryptedKey {
-        label,
+        label: block.tag().to_owned(),
         cipher,
         iv,
-        data,
+        data: data.to_vec(),
     }))
 }
 

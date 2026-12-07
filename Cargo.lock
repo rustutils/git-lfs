@@ -662,6 +662,7 @@ dependencies = [
  "libc",
  "log",
  "md-5",
+ "pem",
  "reflink-copy",
  "reqwest",
  "rustls",
