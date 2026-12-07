@@ -7,7 +7,7 @@
 //! SHA-256 of the working-tree file), as upstream does. `--porcelain` prints
 //! one line per path, and `--json` lists only changes to LFS files.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use git_lfs_git::cat_file::CatFileBatch;
@@ -68,7 +68,7 @@ struct BlobInfo {
     kind: BlobKind,
     /// The first seven hex digits of the hash, or a word such as
     /// `deleted` in its place.
-    sha7: Option<String>,
+    sha7: String,
 }
 
 impl BlobInfo {
@@ -76,7 +76,7 @@ impl BlobInfo {
     fn deleted() -> Self {
         Self {
             kind: BlobKind::File,
-            sha7: Some("deleted".to_owned()),
+            sha7: "deleted".to_owned(),
         }
     }
 }
@@ -89,7 +89,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     let Ok(repo_root) = repo.work_tree() else {
         return Err(StatusError::NotInWorkTree);
     };
-    let head = current_head(cwd);
+    let head = crate::ref_args::resolve(cwd, "HEAD");
     // Before the first commit, every staged file is an addition.
     let has_head = head.is_some();
     // Git's empty tree stands in for HEAD then.
@@ -271,10 +271,7 @@ fn print_entry_line(
 }
 
 fn render_blob(b: &BlobInfo) -> String {
-    match &b.sha7 {
-        Some(sha) => format!("{}: {sha}", b.kind.label()),
-        None => b.kind.label().to_owned(),
-    }
+    format!("{}: {}", b.kind.label(), b.sha7)
 }
 
 fn emit_porcelain(
@@ -313,7 +310,7 @@ fn porcelain_line(e: &DiffEntry, quote_path: bool) -> Vec<u8> {
 
 #[derive(Debug, Serialize)]
 struct JsonOutput {
-    files: std::collections::BTreeMap<String, JsonEntry>,
+    files: BTreeMap<String, JsonEntry>,
 }
 
 #[derive(Debug, Serialize)]
@@ -333,22 +330,16 @@ fn emit_json(
     // has the bytes that aren't UTF-8 replaced.
     let show = |name: &[u8]| String::from_utf8_lossy(&git_quote(name, quote_path)).into_owned();
     let mut batch = CatFileBatch::spawn(repo_root)?;
-    let mut files = std::collections::BTreeMap::new();
+    let mut files = BTreeMap::new();
     for e in unstaged.iter().chain(staged.iter()) {
         let from = blob_info_from(repo_root, &mut batch, e)?;
         if from.kind != BlobKind::Lfs {
             continue;
         }
         let key = show(e.path_bytes());
-        let entry = match e.status {
-            'R' | 'C' => JsonEntry {
-                status: e.status.to_string(),
-                from: Some(show(&e.src_name_bytes)),
-            },
-            _ => JsonEntry {
-                status: e.status.to_string(),
-                from: None,
-            },
+        let entry = JsonEntry {
+            status: e.status.to_string(),
+            from: matches!(e.status, 'R' | 'C').then(|| show(&e.src_name_bytes)),
         };
         files.entry(key).or_insert(entry);
     }
@@ -406,22 +397,8 @@ fn relativize(from: &[&[u8]], to: &[u8]) -> Vec<u8> {
     out
 }
 
-fn current_head(cwd: &Path) -> Option<String> {
-    crate::ref_args::resolve(cwd, "HEAD")
-}
-
 fn current_branch(cwd: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["symbolic-ref", "--short", "-q", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
+    run_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
 }
 
 /// Classify the source side of a change.
@@ -462,20 +439,20 @@ fn blob_info(
         let Some(blob) = batch.read(sha)? else {
             return Ok(BlobInfo {
                 kind: BlobKind::Missing,
-                sha7: Some("<missing>".to_owned()),
+                sha7: "<missing>".to_owned(),
             });
         };
         if let Ok(p) = Pointer::parse(&blob.content) {
             return Ok(BlobInfo {
                 kind: BlobKind::Lfs,
-                sha7: Some(short(&p.oid.to_string())),
+                sha7: short(&p.oid.to_string()),
             });
         }
         // Upstream shows the content's SHA-256, not the blob ID.
         let sha = Oid::digest(&blob.content).to_string();
         return Ok(BlobInfo {
             kind: BlobKind::Git,
-            sha7: Some(short(&sha)),
+            sha7: short(&sha),
         });
     }
 
@@ -491,7 +468,7 @@ fn blob_info(
             let sha = oid.to_string();
             Ok(BlobInfo {
                 kind: BlobKind::File,
-                sha7: Some(short(&sha)),
+                sha7: short(&sha),
             })
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BlobInfo::deleted()),

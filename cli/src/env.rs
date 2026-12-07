@@ -6,9 +6,7 @@
 //! Like upstream, it warns about `lfs.*` keys set more than once with
 //! different values.
 
-use std::path::Path;
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use git_lfs_git::Config;
 use git_lfs_git::endpoint::{Operation, SshInfo, resolve_endpoint, resolve_endpoint_for};
@@ -226,7 +224,7 @@ fn without_password(url: &str) -> String {
 /// one or the one the branch tracks, every remote gets a line with its
 /// name.
 fn emit_endpoints(repo: &git_lfs_git::Repo) {
-    let remotes = remotes(repo.cwd());
+    let remotes = repo.remotes().unwrap_or_default();
     let default_is_origin =
         git_lfs_git::endpoint::default_remote(repo).is_ok_and(|remote| remote == "origin");
     let has_origin = remotes.iter().any(|r| r == "origin");
@@ -235,7 +233,7 @@ fn emit_endpoints(repo: &git_lfs_git::Repo) {
     if default_is_origin && (has_origin || has_default_url) {
         print_endpoint(repo, "Endpoint", None);
     }
-    for r in &remotes {
+    for r in remotes {
         if default_is_origin && r == "origin" {
             continue;
         }
@@ -278,13 +276,11 @@ fn emit_paths_in_repo(repo: &git_lfs_git::Repo, git_dir: &Path, common_dir: &Pat
     let lfs_dir = repo.lfs_dir().unwrap_or_else(|_| common_dir.join("lfs"));
     let media_dir = lfs_dir.join("objects");
     let tmp_dir = lfs_dir.join("tmp");
-    let working_dir = working_dir(repo.cwd());
 
-    if let Some(wd) = working_dir {
-        println!("LocalWorkingDir={}", wd.display());
-    } else {
+    match repo.work_tree() {
+        Ok(dir) => println!("LocalWorkingDir={}", dir.display()),
         // A bare repository.
-        println!("LocalWorkingDir=");
+        Err(_) => println!("LocalWorkingDir="),
     }
     println!("LocalGitDir={}", git_dir.display());
     // In a linked worktree, the Git directory is
@@ -459,42 +455,6 @@ fn clean_paths(config: &Config, key: &str) -> Vec<String> {
 
 fn git_version() -> String {
     crate::git_version::output().unwrap_or_else(|| "git version unknown".to_owned())
-}
-
-fn working_dir(cwd: &Path) -> Option<std::path::PathBuf> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(s))
-    }
-}
-
-fn remotes(cwd: &Path) -> Vec<String> {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .arg("remote")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter(|l| !l.is_empty())
-                .map(String::from)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

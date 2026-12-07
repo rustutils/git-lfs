@@ -248,25 +248,24 @@ fn parse<'a>(root: &'a Command, words: &'a [String]) -> Result<Parsed<'a>, Strin
 /// That's `--name=<value>` or `-x=<value>` in the completed word, or a
 /// flag without `=` as the previous word.
 fn flag_value_target<'a>(words: &[String], to_complete: &'a str) -> Option<(String, &'a str)> {
+    // The long name of `--name`, or the last letter of `-xyz`.
+    let name = |flag: &str| match flag.strip_prefix("--") {
+        Some(long) => Some(long.to_owned()),
+        None => flag.chars().last().map(String::from),
+    };
     if to_complete.starts_with('-') {
         let (flag, value) = to_complete.split_once('=')?;
-        let name = match flag.strip_prefix("--") {
-            Some(long) => long.to_owned(),
-            None => flag.chars().last()?.to_string(),
-        };
-        return Some((name, value));
+        return Some((name(flag)?, value));
     }
     let prev = words.last()?;
-    let is_flag = (prev.len() >= 3 && prev.as_bytes()[1] == b'-' && prev.starts_with('-'))
-        || (prev.len() >= 2 && prev.starts_with('-') && prev.as_bytes()[1] != b'-');
+    let is_flag = match prev.strip_prefix("--") {
+        Some(long) => !long.is_empty(),
+        None => prev.len() >= 2 && prev.starts_with('-'),
+    };
     if !is_flag || prev.contains('=') {
         return None;
     }
-    let name = match prev.strip_prefix("--") {
-        Some(long) => long.to_owned(),
-        None => prev.chars().last()?.to_string(),
-    };
-    Some((name, to_complete))
+    Some((name(prev)?, to_complete))
 }
 
 /// The flag of `cmd` with long name `name`, or short name if `name` is
@@ -291,11 +290,19 @@ fn takes_value(arg: &Arg) -> bool {
 
 /// Complete a flag's value from its possible values, or else as a file.
 fn complete_value(arg: &Arg, typed: &str) -> Completions {
+    let mut out = Completions::new(DEFAULT);
+    push_possible_values(&mut out, arg, typed);
+    out
+}
+
+/// Add the possible values of `arg` that start with `typed`. An argument
+/// with possible values doesn't complete files.
+fn push_possible_values(out: &mut Completions, arg: &Arg, typed: &str) {
     let possible = arg.get_possible_values();
     if possible.is_empty() {
-        return Completions::new(DEFAULT);
+        return;
     }
-    let mut out = Completions::new(NO_FILE_COMP);
+    out.directive = NO_FILE_COMP;
     for v in possible.iter().filter(|v| !v.is_hide_set()) {
         if v.get_name().starts_with(typed) {
             out.push(
@@ -304,7 +311,6 @@ fn complete_value(arg: &Arg, typed: &str) -> Completions {
             );
         }
     }
-    out
 }
 
 /// List the flags of the command that match `typed`, global ones first.
@@ -381,18 +387,7 @@ fn complete_noun(root: &Command, parsed: &Parsed<'_>, typed: &str) -> Completion
     if let Some(arg) = first_positional
         && parsed.positionals.is_empty()
     {
-        let possible = arg.get_possible_values();
-        if !possible.is_empty() {
-            out.directive = NO_FILE_COMP;
-            for v in possible.iter().filter(|v| !v.is_hide_set()) {
-                if v.get_name().starts_with(typed) {
-                    out.push(
-                        v.get_name().to_owned(),
-                        v.get_help().map(ToString::to_string),
-                    );
-                }
-            }
-        }
+        push_possible_values(&mut out, arg, typed);
     }
     out
 }

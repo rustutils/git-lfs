@@ -77,8 +77,7 @@ const FILTER_KEYS_SKIP_SMUDGE: &[(&str, &str)] = &[
 /// `--skip-smudge` works without `--force`.
 fn upgradeables_for(key: &str, skip_smudge: bool) -> &'static [&'static str] {
     match (key, skip_smudge) {
-        ("filter.lfs.clean", false) => &["git-lfs clean %f"],
-        ("filter.lfs.clean", true) => &["git-lfs clean %f"],
+        ("filter.lfs.clean", _) => &["git-lfs clean %f"],
         ("filter.lfs.smudge", false) => &[
             "git-lfs smudge %f",
             "git-lfs smudge --skip %f",
@@ -182,21 +181,13 @@ fn set_filter_config(cwd: &Path, opts: &InstallOptions) -> Result<(), InstallErr
         let needs_set = match current.as_deref() {
             None | Some("") => true,
             Some(v) if v == *wanted => false,
-            Some(v) if opts.force => {
-                let _ = v;
-                true
-            }
+            Some(v) if opts.force || upgradeables_for(key, opts.skip_smudge).contains(&v) => true,
             Some(v) => {
-                let upgradeables = upgradeables_for(key, opts.skip_smudge);
-                if upgradeables.contains(&v) {
-                    true
-                } else {
-                    return Err(InstallError::FilterAttribute {
-                        key: (*key).into(),
-                        existing: v.to_owned(),
-                        wanted: (*wanted).into(),
-                    });
-                }
+                return Err(InstallError::FilterAttribute {
+                    key: (*key).into(),
+                    existing: v.to_owned(),
+                    wanted: (*wanted).into(),
+                });
             }
         };
         if needs_set {
@@ -228,7 +219,7 @@ fn scoped_get(
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset or invalid key, 2 a key without a section, and
         // 128 or 129 an unreadable scope.
-        Some(1) | Some(2) | Some(128) | Some(129) => Ok(None),
+        Some(1 | 2 | 128 | 129) => Ok(None),
         _ => Err(get_config(
             key,
             git_lfs_git::CommandError::from_output(&command, &out),
@@ -253,53 +244,35 @@ fn scoped_set(
     key: &str,
     value: &str,
 ) -> Result<(), InstallError> {
-    let scope_arg = scope.config_arg();
-    let args = vec![
-        "config".into(),
-        scope_arg.clone(),
-        "--replace-all".into(),
-        key.into(),
-        value.into(),
-    ];
+    scoped_write(cwd, scope, &["--replace-all", key, value], &[0])
+}
+
+fn scoped_unset(cwd: &Path, scope: &InstallScope, key: &str) -> Result<(), InstallError> {
+    // 5 means the key wasn't set.
+    scoped_write(cwd, scope, &["--unset-all", key], &[0, 5])
+}
+
+/// Run `git config <scope> <rest>`, which must exit with one of `ok`.
+fn scoped_write(
+    cwd: &Path,
+    scope: &InstallScope,
+    rest: &[&str],
+    ok: &[i32],
+) -> Result<(), InstallError> {
+    let mut args = vec!["config".to_owned(), scope.config_arg()];
+    args.extend(rest.iter().map(|arg| (*arg).to_owned()));
     let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
-        .arg("config")
-        .arg(&scope_arg)
-        .args(["--replace-all", key, value])
+        .args(&args)
         .output()?;
-    if out.status.success() {
+    if out.status.code().is_some_and(|code| ok.contains(&code)) {
         Ok(())
     } else {
         Err(InstallError::ConfigCommandFailed {
             args,
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
         })
-    }
-}
-
-fn scoped_unset(cwd: &Path, scope: &InstallScope, key: &str) -> Result<(), InstallError> {
-    let scope_arg = scope.config_arg();
-    let args = vec![
-        "config".into(),
-        scope_arg.clone(),
-        "--unset-all".into(),
-        key.into(),
-    ];
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .arg("config")
-        .arg(&scope_arg)
-        .args(["--unset-all", key])
-        .output()?;
-    match out.status.code() {
-        // 5 means the key wasn't set.
-        Some(0) | Some(5) => Ok(()),
-        _ => Err(InstallError::ConfigCommandFailed {
-            args,
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        }),
     }
 }
 
@@ -349,7 +322,7 @@ pub fn print_hook_conflict(hook: &str, existing: &str) {
 /// `HookDir`, or else `hooks` in the common Git directory. A relative
 /// `core.hooksPath` is resolved the way Git does: against the working tree
 /// root, or against the Git directory in a bare repository.
-pub fn effective_hooks_dir(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, InstallError> {
+pub fn effective_hooks_dir(repo: &git_lfs_git::Repo) -> Result<PathBuf, InstallError> {
     if let Some(hookspath) = repo.config().get("core.hookspath")
         && !hookspath.is_empty()
     {
@@ -378,10 +351,9 @@ pub fn try_install_hooks(repo: &git_lfs_git::Repo) -> Result<(), InstallError> {
     fs::create_dir_all(&hooks_dir)?;
     for hook in HOOKS {
         let path = hooks_dir.join(hook);
-        let wanted = HOOK_TEMPLATE.replace("{{Command}}", hook);
         match classify_hook(&path, hook)? {
             HookStatus::Missing | HookStatus::Current | HookStatus::Legacy => {
-                write_hook(&path, &wanted)?;
+                write_hook(&path, &current_template(hook))?;
             }
             HookStatus::Conflict { .. } => {}
         }
@@ -414,8 +386,7 @@ pub fn classify_hook(hook_path: &Path, hook: &str) -> io::Result<HookStatus> {
     if existing.trim().is_empty() {
         return Ok(HookStatus::Missing);
     }
-    let wanted = HOOK_TEMPLATE.replace("{{Command}}", hook);
-    if existing.trim() == wanted.trim() {
+    if existing.trim() == current_template(hook).trim() {
         return Ok(HookStatus::Current);
     }
     let normalized = strip_leading_indent(&existing);
@@ -496,23 +467,16 @@ fn install_one_hook(
     opts: &InstallOptions,
 ) -> Result<(), InstallError> {
     let path = hooks_dir.join(hook);
-    let wanted = HOOK_TEMPLATE.replace("{{Command}}", hook);
     match classify_hook(&path, hook)? {
         HookStatus::Current => Ok(()),
-        HookStatus::Missing | HookStatus::Legacy => {
-            write_hook(&path, &wanted)?;
-            Ok(())
-        }
         // Without `force`, `install_all_hooks` has already rejected this.
-        HookStatus::Conflict { existing } if opts.force => {
-            let _ = existing;
-            write_hook(&path, &wanted)?;
-            Ok(())
-        }
-        HookStatus::Conflict { existing } => Err(InstallError::HookConflict {
+        HookStatus::Conflict { existing } if !opts.force => Err(InstallError::HookConflict {
             hook: hook.into(),
             existing,
         }),
+        HookStatus::Missing | HookStatus::Legacy | HookStatus::Conflict { .. } => {
+            Ok(write_hook(&path, &current_template(hook))?)
+        }
     }
 }
 

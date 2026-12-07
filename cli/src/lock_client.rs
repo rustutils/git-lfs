@@ -10,7 +10,6 @@
 //! An SSH pool starts on the first request for its operation and is never
 //! shut down. Like upstream, there is one for each operation.
 
-use crate::fetcher::SetupError;
 use std::sync::{Arc, Mutex};
 
 use git_lfs_api::{
@@ -18,12 +17,12 @@ use git_lfs_api::{
     ListLocksFilter, Lock, LockList, Owner, Ref, VerifyLocksRequest, VerifyLocksResponse,
 };
 use git_lfs_creds::Operation;
-use git_lfs_transfer::sshtransfer::connection::ConnectionError;
+use git_lfs_transfer::sshtransfer::connection::{Connection, ConnectionError};
 use git_lfs_transfer::sshtransfer::lock as ssh_lock;
 use git_lfs_transfer::sshtransfer::pool::Pool;
 use tokio::runtime::Runtime;
 
-use crate::fetcher::SshPools;
+use crate::fetcher::{SetupError, SshPools};
 
 /// Closure that starts the SSH lock pool for an operation.
 ///
@@ -107,7 +106,7 @@ pub struct VerifyPage {
 /// Lock client over HTTP, pure SSH, or pure SSH with HTTP fallback.
 pub enum LockClient {
     Http(HttpLockClient),
-    Ssh(SshLockClient),
+    Ssh(Arc<SshLockClient>),
     /// Pure SSH, or HTTP if the SSH pool can't start.
     Negotiate(NegotiateLockClient),
 }
@@ -120,7 +119,7 @@ impl LockClient {
 
     /// Build a pure-SSH client. The pool starts on the first request.
     pub fn ssh(spawner: SshLockPoolSpawner) -> Self {
-        Self::Ssh(SshLockClient::new(spawner))
+        Self::Ssh(Arc::new(SshLockClient::new(spawner)))
     }
 
     /// Build a client that tries pure SSH on the first request and uses
@@ -140,15 +139,20 @@ impl LockClient {
         })
     }
 
+    /// The transport for a request on a connection for `op`.
+    fn backend(&self, op: Operation) -> Backend<'_> {
+        match self {
+            Self::Http(c) => Backend::Http(c),
+            Self::Ssh(c) => Backend::Ssh(c.clone()),
+            Self::Negotiate(c) => c.resolve(op),
+        }
+    }
+
     /// Create a lock for `path` scoped to `refspec` (if set).
     pub fn create_lock(&self, path: &str, refspec: Option<&str>) -> Result<Lock, LockClientError> {
-        match self {
-            LockClient::Http(c) => c.create_lock(path, refspec),
-            LockClient::Ssh(c) => c.create_lock(path, refspec),
-            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
-                ResolvedLockBackend::Ssh(s) => s.create_lock(path, refspec),
-                ResolvedLockBackend::Http => c.http.create_lock(path, refspec),
-            },
+        match self.backend(Operation::Upload) {
+            Backend::Http(c) => c.create_lock(path, refspec),
+            Backend::Ssh(c) => c.create_lock(path, refspec),
         }
     }
 
@@ -162,39 +166,35 @@ impl LockClient {
         refspec: Option<&str>,
         force: bool,
     ) -> Result<Lock, LockClientError> {
-        match self {
-            LockClient::Http(c) => c.delete_lock(id, refspec, force),
-            LockClient::Ssh(c) => c.delete_lock(id, refspec, force),
-            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
-                ResolvedLockBackend::Ssh(s) => s.delete_lock(id, refspec, force),
-                ResolvedLockBackend::Http => c.http.delete_lock(id, refspec, force),
-            },
+        match self.backend(Operation::Upload) {
+            Backend::Http(c) => c.delete_lock(id, refspec, force),
+            // The protocol has a `force` argument, but upstream's
+            // `sshLockClient.Unlock` doesn't send it either.
+            Backend::Ssh(c) => c.delete_lock(id, refspec),
         }
     }
 
     /// List one page of locks. The caller follows `next_cursor`.
     pub fn list_locks(&self, filter: &ListLocksFilter) -> Result<LockPage, LockClientError> {
-        match self {
-            LockClient::Http(c) => c.list_locks(filter),
-            LockClient::Ssh(c) => c.list_locks(filter),
-            LockClient::Negotiate(c) => match c.resolve(Operation::Download) {
-                ResolvedLockBackend::Ssh(s) => s.list_locks(filter),
-                ResolvedLockBackend::Http => c.http.list_locks(filter),
-            },
+        match self.backend(Operation::Download) {
+            Backend::Http(c) => c.list_locks(filter),
+            Backend::Ssh(c) => c.list_locks(filter),
         }
     }
 
     /// List one page of locks split into ours and theirs.
     pub fn verify_locks(&self, req: &VerifyLocksRequest) -> Result<VerifyPage, LockClientError> {
-        match self {
-            LockClient::Http(c) => c.verify_locks(req),
-            LockClient::Ssh(c) => c.verify_locks(req),
-            LockClient::Negotiate(c) => match c.resolve(Operation::Upload) {
-                ResolvedLockBackend::Ssh(s) => s.verify_locks(req),
-                ResolvedLockBackend::Http => c.http.verify_locks(req),
-            },
+        match self.backend(Operation::Upload) {
+            Backend::Http(c) => c.verify_locks(req),
+            Backend::Ssh(c) => c.verify_locks(req),
         }
     }
+}
+
+/// The transport a request goes over.
+enum Backend<'a> {
+    Http(&'a HttpLockClient),
+    Ssh(Arc<SshLockClient>),
 }
 
 /// HTTP lock client that runs the async [`ApiClient`] calls on a runtime.
@@ -289,47 +289,44 @@ impl SshLockClient {
         Ok(pool)
     }
 
+    /// Run `request` on a connection for `op`, and put the connection
+    /// back if a whole response was read, whatever its status.
+    fn with_connection<T>(
+        &self,
+        op: Operation,
+        request: impl FnOnce(&mut Connection) -> Result<T, ConnectionError>,
+    ) -> Result<T, LockClientError> {
+        let pool = self.pool(op)?;
+        let mut guard = pool.acquire()?;
+        let response = request(guard.connection())?;
+        guard.release();
+        Ok(response)
+    }
+
     fn create_lock(&self, path: &str, refspec: Option<&str>) -> Result<Lock, LockClientError> {
-        let pool = self.pool(Operation::Upload)?;
         let mut opts = ssh_lock::LockOptions::default();
         opts.refname = refspec.map(str::to_owned);
-        let mut guard = pool.acquire().map_err(LockClientError::from)?;
-        let resp = ssh_lock::lock(guard.connection(), path, &opts)?;
-        // A whole response was read, whatever its status.
-        guard.release();
+        let resp =
+            self.with_connection(Operation::Upload, |conn| ssh_lock::lock(conn, path, &opts))?;
         translate_lock_response(resp)
     }
 
-    fn delete_lock(
-        &self,
-        id: &str,
-        refspec: Option<&str>,
-        _force: bool,
-    ) -> Result<Lock, LockClientError> {
-        // The protocol has a `force` argument, but upstream's
-        // `sshLockClient.Unlock` doesn't send it either.
-        let pool = self.pool(Operation::Upload)?;
+    fn delete_lock(&self, id: &str, refspec: Option<&str>) -> Result<Lock, LockClientError> {
         let mut opts = ssh_lock::UnlockOptions::default();
         opts.refname = refspec.map(str::to_owned);
-        let mut guard = pool.acquire().map_err(LockClientError::from)?;
-        let resp = ssh_lock::unlock(guard.connection(), id, &opts)?;
-        // A whole response was read, whatever its status.
-        guard.release();
+        let resp =
+            self.with_connection(Operation::Upload, |conn| ssh_lock::unlock(conn, id, &opts))?;
         translate_lock_response(resp)
     }
 
     fn list_locks(&self, filter: &ListLocksFilter) -> Result<LockPage, LockClientError> {
-        let pool = self.pool(Operation::Download)?;
         let mut f = ssh_lock::ListFilter::default();
         f.path = filter.path.clone();
         f.id = filter.id.clone();
         f.cursor = filter.cursor.clone();
         f.limit = filter.limit;
         f.refname = filter.refspec.clone();
-        let mut guard = pool.acquire().map_err(LockClientError::from)?;
-        let resp = ssh_lock::list(guard.connection(), &f)?;
-        // A whole response was read, whatever its status.
-        guard.release();
+        let resp = self.with_connection(Operation::Download, |conn| ssh_lock::list(conn, &f))?;
         let mut page = translate_list_response(resp, filter.path.is_some())?;
         // Scutiger ignores the `id` argument and lists every lock, so the
         // page is filtered here.
@@ -342,15 +339,11 @@ impl SshLockClient {
     fn verify_locks(&self, req: &VerifyLocksRequest) -> Result<VerifyPage, LockClientError> {
         // SSH has no verify command. On an upload connection, `list-lock`
         // adds an `owner` line to each lock saying ours or theirs.
-        let pool = self.pool(Operation::Upload)?;
         let mut f = ssh_lock::ListFilter::default();
         f.cursor = req.cursor.clone();
         f.limit = req.limit;
         f.refname = req.r#ref.as_ref().map(|r| r.name.clone());
-        let mut guard = pool.acquire().map_err(LockClientError::from)?;
-        let resp = ssh_lock::list(guard.connection(), &f)?;
-        // A whole response was read, whatever its status.
-        guard.release();
+        let resp = self.with_connection(Operation::Upload, |conn| ssh_lock::list(conn, &f))?;
         if !(200..300).contains(&resp.status) {
             return Err(LockClientError::SshStatus {
                 status: resp.status,
@@ -392,30 +385,24 @@ enum NegotiateState {
     Fallback,
 }
 
-/// The transport [`NegotiateLockClient::resolve`] picked.
-enum ResolvedLockBackend {
-    Ssh(Arc<SshLockClient>),
-    Http,
-}
-
 impl NegotiateLockClient {
-    fn resolve(&self, op: Operation) -> ResolvedLockBackend {
+    fn resolve(&self, op: Operation) -> Backend<'_> {
         let mut state = self.state.lock().unwrap();
         match &*state {
-            NegotiateState::Ssh(s) => return ResolvedLockBackend::Ssh(s.clone()),
-            NegotiateState::Fallback => return ResolvedLockBackend::Http,
+            NegotiateState::Ssh(s) => return Backend::Ssh(s.clone()),
+            NegotiateState::Fallback => return Backend::Http(&self.http),
             NegotiateState::Untried => {}
         }
         let ssh = SshLockClient::new(self.spawner.clone());
         match ssh.pool(op) {
             Ok(_) => {
-                let arc = Arc::new(ssh);
-                *state = NegotiateState::Ssh(arc.clone());
-                ResolvedLockBackend::Ssh(arc)
+                let ssh = Arc::new(ssh);
+                *state = NegotiateState::Ssh(ssh.clone());
+                Backend::Ssh(ssh)
             }
             Err(_) => {
                 *state = NegotiateState::Fallback;
-                ResolvedLockBackend::Http
+                Backend::Http(&self.http)
             }
         }
     }
@@ -426,24 +413,18 @@ impl NegotiateLockClient {
 /// A 409 becomes [`LockClientError::Conflict`], as it is over HTTP.
 fn translate_lock_response(resp: ssh_lock::LockResponse) -> Result<Lock, LockClientError> {
     let status = resp.status;
-    let is_success = (200..300).contains(&status);
-    if is_success {
-        if let Some(spec) = resp.lock {
-            return Ok(lock_from_spec(spec));
-        }
-        return Err(LockClientError::MissingLock { status });
-    }
-    if status == 409 {
-        let existing = resp.lock.map(lock_from_spec);
-        return Err(LockClientError::Conflict {
-            existing,
+    let lock = resp.lock.map(lock_from_spec);
+    match status {
+        200..300 => lock.ok_or(LockClientError::MissingLock { status }),
+        409 => Err(LockClientError::Conflict {
+            existing: lock,
             message: resp.message.unwrap_or_else(|| "conflict".into()),
-        });
+        }),
+        _ => Err(LockClientError::SshStatus {
+            status,
+            message: resp.message.unwrap_or_default(),
+        }),
     }
-    Err(LockClientError::SshStatus {
-        status,
-        message: resp.message.unwrap_or_default(),
-    })
 }
 
 /// Turn an SSH `list-lock` response into a [`LockPage`].
