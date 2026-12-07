@@ -16,9 +16,11 @@
 //! directory inside the repository as their first argument and run `git`
 //! there.
 //!
-//! Functions that run `git` return an [`Error`] saying what failed, such
-//! as reading a tree. Its source is a [`CommandError`] naming the `git`
-//! command, and that one's source says why it failed.
+//! Most functions that run `git` return an [`Error`] saying what failed,
+//! such as reading a tree. Its source is a [`CommandError`] naming the
+//! `git` command, and that one's source says why it failed. A function
+//! whose caller knows better what it was for, such as
+//! [`index::checkout_head`], returns the [`CommandError`] alone.
 
 use std::path::Path;
 use std::process::Command;

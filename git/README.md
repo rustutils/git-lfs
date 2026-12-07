@@ -17,8 +17,11 @@ need:
 - Endpoints: find a remote's LFS server URL the same way upstream does.
 - Refs and history: resolve refspecs, walk commits, and find the LFS pointers
   reachable from a set of refs.
-- Objects: long-running `git cat-file` processes for reading blobs, and a
-  parser for `git diff-index` output.
+- Objects: long-running `git cat-file` processes for reading blobs, reads
+  and writes of single objects, and a parser for `git diff-index` output.
+- Index and working tree: list files, check for changes, and stage, commit
+  and check out.
+- Rewriting: start `git fast-export` and `git fast-import`.
 - Attributes: a `.gitattributes` parser and matcher, built on gix-attributes
   and gix-glob.
 - Packet lines: the framing used by Git's long-running filter protocol.
