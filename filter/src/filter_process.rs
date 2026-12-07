@@ -1,6 +1,6 @@
 //! Git's long-running filter protocol.
 //!
-//! After a handshake, git sends clean and smudge requests over pkt-line
+//! After a handshake, Git sends clean and smudge requests over pkt-line
 //! framing, and each one is answered with [`clean`] or [`smudge_with_fetch`].
 //!
 //! When Git offers the `delay` capability, as in a checkout, a smudge
@@ -101,8 +101,9 @@ pub struct SmudgeRequest<'a> {
     /// The file's path in the working tree.
     pub pathname: &'a Path,
     /// The commit or tree being checked out, from Git's `treeish`
-    /// metadata. Git leaves it out in some cases, such as a sparse
-    /// checkout.
+    /// metadata.
+    ///
+    /// Git leaves it out in some cases, such as a sparse checkout.
     pub treeish: Option<&'a str>,
 }
 
@@ -166,16 +167,16 @@ where
     }
 }
 
-/// Serve git's long-running filter protocol on `input` and `output`.
+/// Serve Git's long-running filter protocol on `input` and `output`.
 ///
-/// `input` and `output` are usually stdin and stdout. Returns when git
-/// closes its end. A failed clean or smudge is reported to git as
+/// `input` and `output` are usually stdin and stdout. Returns when Git
+/// closes its end. A failed clean or smudge is reported to Git as
 /// `status=error` and the session continues. A malformed request ends it
 /// with an error.
 ///
 /// A file's content is never held in memory whole. A clean request's
-/// content goes to the store as git sends it. A smudge request's content
-/// is read with [`spool`] before the reply starts, since git sends all of
+/// content goes to the store as Git sends it. A smudge request's content
+/// is read with [`spool`] before the reply starts, since Git sends all of
 /// it before reading any reply.
 ///
 /// `fetch` downloads missing objects, as for [`smudge_with_fetch`], and
@@ -191,8 +192,8 @@ where
 /// that aren't UTF-8 replaced. Clean requests are unaffected by either.
 ///
 /// Smudge requests whose content isn't a pointer are passed through, and
-/// their paths are listed on stderr at the end of the session as files that
-/// should have been pointers.
+/// their paths are logged in a warning at the end of the session, as files
+/// that should have been pointers.
 #[allow(clippy::too_many_arguments)]
 pub fn filter_process<R, W, F>(
     store: &Store,
@@ -222,7 +223,7 @@ where
     let mut delayed: HashMap<PathBuf, Pointer> = HashMap::new();
 
     loop {
-        // EOF between requests is how git ends the session.
+        // EOF between requests is how Git ends the session.
         let headers = match read_headers(&mut reader) {
             Ok(Some(h)) => h,
             Ok(None) => break,
@@ -240,8 +241,7 @@ where
         let mut payload = Payload::new(&mut reader);
         let command = headers
             .get("command")
-            .ok_or(FilterProcessError::MissingHeader("command"))?
-            .clone();
+            .ok_or(FilterProcessError::MissingHeader("command"))?;
         let request = SmudgeRequest {
             pathname,
             treeish: headers.get("treeish").map(String::as_str),
@@ -341,28 +341,23 @@ where
     Ok(())
 }
 
+/// Warn about the files that should have been pointers, with upstream's
+/// wording.
 fn report_malformed(malformed: &[PathBuf]) {
-    let stderr = io::stderr();
-    let mut out = stderr.lock();
-    let header = if malformed.len() == 1 {
-        format!(
-            "Encountered {} file that should have been a pointer, but wasn't:\n",
-            malformed.len()
-        )
-    } else {
-        format!(
-            "Encountered {} files that should have been pointers, but weren't:\n",
-            malformed.len()
-        )
+    let mut message = match malformed.len() {
+        1 => "Encountered 1 file that should have been a pointer, but wasn't:".to_owned(),
+        n => format!("Encountered {n} files that should have been pointers, but weren't:"),
     };
-    let _ = out.write_all(header.as_bytes());
     for name in malformed {
-        let _ = writeln!(out, "\t{}", name.display());
+        message.push_str(&format!("\n\t{}", name.display()));
     }
+    log::warn!("{message}");
 }
 
-/// Exchange versions and capabilities with Git. Returns whether Git
-/// offered the `delay` capability, which is then ours too.
+/// Exchange versions and capabilities with Git.
+///
+/// Returns whether Git offered the `delay` capability, which is then ours
+/// too.
 fn handshake<R: Read, W: Write>(
     reader: &mut pktline::Reader<R>,
     writer: &mut pktline::Writer<W>,
@@ -413,6 +408,7 @@ fn handshake<R: Read, W: Write>(
 }
 
 /// A request's headers.
+#[derive(Default)]
 struct Headers {
     /// Every header but `pathname`, with any bytes that aren't UTF-8
     /// replaced.
@@ -425,19 +421,13 @@ struct Headers {
 fn read_headers<R: Read>(
     reader: &mut pktline::Reader<R>,
 ) -> Result<Option<Headers>, FilterProcessError> {
-    let Some(first) = read_header(reader)? else {
-        // Git doesn't send a bare flush here. Treat it as the end.
-        return Ok(None);
-    };
-    let mut headers = Headers {
-        map: HashMap::new(),
-        pathname: PathBuf::new(),
-    };
-    headers.insert(&first);
+    // Git doesn't send a bare flush here. Without a header before it,
+    // treat it as the end.
+    let mut headers: Option<Headers> = None;
     while let Some(line) = read_header(reader)? {
-        headers.insert(&line);
+        headers.get_or_insert_default().insert(&line);
     }
-    Ok(Some(headers))
+    Ok(headers)
 }
 
 impl Headers {
@@ -469,15 +459,19 @@ fn read_header<R: Read>(reader: &mut pktline::Reader<R>) -> io::Result<Option<Ve
     Ok(Some(bytes))
 }
 
-/// The content of one request: the data of each packet up to the flush
-/// packet, read from git as it's needed.
+/// The content of one request.
+///
+/// This is the data of each packet up to the flush packet, read from Git
+/// as it's needed.
 struct Payload<'a, R: Read> {
     reader: &'a mut pktline::Reader<R>,
     packet: Vec<u8>,
     position: usize,
     /// Whether the flush packet has been read.
     ended: bool,
-    /// Why reading failed, if it did. The request can't be finished then.
+    /// Why reading failed, if it did.
+    ///
+    /// The request can't be finished then.
     failed: Option<(io::ErrorKind, String)>,
 }
 
@@ -518,7 +512,9 @@ impl<'a, R: Read> Payload<'a, R> {
     }
 
     /// Read past whatever is left, so the next request starts where it
-    /// should. Fails if reading failed at any point, also earlier.
+    /// should.
+    ///
+    /// Fails if reading failed at any point, also earlier.
     fn finish(&mut self) -> io::Result<()> {
         loop {
             self.position = self.packet.len();
@@ -544,7 +540,7 @@ impl<R: Read> Read for Payload<'_, R> {
 ///
 /// The reply is `status=success` and a flush, the content and a flush, then
 /// the final status and a flush. The content is a pointer, so it's made
-/// before any of the reply is written, while git is still sending the file.
+/// before any of the reply is written, while Git is still sending the file.
 fn process_clean<R: Read, W: Write, F: Fetch>(
     store: &Store,
     writer: &mut pktline::Writer<W>,
@@ -557,20 +553,18 @@ fn process_clean<R: Read, W: Write, F: Fetch>(
     let cleaned = clean(store, payload, &mut pointer, pathname, extensions);
     payload.finish()?;
     write_initial_status(writer)?;
-    let failed = cleaned.is_err();
-    if let Err(source) = cleaned {
+    let cleaned = cleaned.map_err(|source| {
         fetch.report(&RequestError::Clean {
             path: pathname.to_owned(),
             source,
         });
-    }
-    let result = run_through_sink(writer, |sink| {
-        if failed {
-            return Err(io::Error::other("clean failed"));
-        }
-        sink.write_all(&pointer)
     });
-    write_final_status(writer, result.is_ok())?;
+    // After a failure there's no content, only its flush.
+    let written = run_through_sink(writer, |sink| match cleaned {
+        Ok(_) => sink.write_all(&pointer),
+        Err(()) => Ok(()),
+    });
+    write_final_status(writer, cleaned.is_ok() && written.is_ok())?;
     Ok(())
 }
 
@@ -682,7 +676,7 @@ mod tests {
         (tmp, store)
     }
 
-    /// Build a stream of pktline packets the way git would send them.
+    /// Build a stream of pktline packets the way Git would send them.
     struct PktBuilder(Vec<u8>);
 
     impl PktBuilder {

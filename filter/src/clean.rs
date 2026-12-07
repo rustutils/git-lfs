@@ -93,7 +93,7 @@ pub enum CleanError {
 /// stage's input OID goes into the pointer as an `ext-N-<name>` line.
 ///
 /// `path` is the working-tree path, substituted for `%f` in extension
-/// commands. It may be empty when git didn't pass one.
+/// commands. It may be empty when Git didn't pass one.
 pub fn clean<R: Read, W: Write>(
     store: &Store,
     input: &mut R,
@@ -202,11 +202,12 @@ fn run_chain<R: Read>(
 
     for ext in extensions {
         input_oids.push(oid);
-        let (prog, args) = crate::extension_command(&ext.clean, path).ok_or_else(|| {
-            CleanError::ExtensionMissingCommand {
-                name: ext.name.clone(),
-            }
-        })?;
+        let (prog, args) =
+            crate::extension::extension_command(&ext.clean, path).ok_or_else(|| {
+                CleanError::ExtensionMissingCommand {
+                    name: ext.name.clone(),
+                }
+            })?;
         let mut child = Command::new(prog)
             .args(&args)
             .stdin(Stages::open(&current).map_err(CleanError::Extensions)?)
@@ -451,11 +452,11 @@ mod tests {
             o => panic!("expected Stored, got {o:?}"),
         };
 
-        // Input was "abc" → SHA-256 well-known.
+        // The input was "abc", whose SHA-256 is well known.
         let abc_oid: Oid = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
             .parse()
             .unwrap();
-        // Output was "ABC" → distinct OID.
+        // The output was "ABC", which has another OID.
         let upper_oid: Oid = "b5d4045c3f466fa91fe2cc6abe79232a1a57cdf104f7a26e716e0a1e2789df78"
             .parse()
             .unwrap();

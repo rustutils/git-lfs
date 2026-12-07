@@ -88,8 +88,8 @@ pub enum SmudgeError {
     ///
     /// Only checked for pointers with extensions. The stored object is
     /// checked against the pointer's OID, and each extension's output
-    /// against the OID that stage had on the clean side. Output from the
-    /// last stage has already been written when this is returned.
+    /// against the OID that stage had on the clean side. Nothing has been
+    /// written when this is returned.
     #[error("OID mismatch for {stage}: expected {expected}, got {actual}")]
     OidMismatch {
         stage: String,
@@ -237,7 +237,7 @@ where
 ///
 /// `spawn_cwd` is the directory extensions run in, or `None` for the
 /// current one. Commands run from a subdirectory pass the work-tree root, so
-/// extensions see the same directory as when git runs the filter.
+/// extensions see the same directory as when Git runs the filter.
 pub fn smudge_object_to<W: Write>(
     store: &Store,
     pointer: &Pointer,
@@ -305,11 +305,12 @@ fn apply_smudge_chain<W: Write>(
     }
 
     for (ext, expected_out_oid) in &chain {
-        let (prog, args) = crate::extension_command(&ext.smudge, path).ok_or_else(|| {
-            SmudgeError::ExtensionMissingCommand {
-                name: ext.name.clone(),
-            }
-        })?;
+        let (prog, args) =
+            crate::extension::extension_command(&ext.smudge, path).ok_or_else(|| {
+                SmudgeError::ExtensionMissingCommand {
+                    name: ext.name.clone(),
+                }
+            })?;
         let mut command = Command::new(prog);
         command
             .args(&args)
@@ -631,7 +632,7 @@ mod tests {
             smudge: "tr A-Z a-z".into(),
         }];
 
-        // Clean "abc" → store "ABC", pointer with ext-0-upper.
+        // Cleaning "abc" stores "ABC", with ext-0-upper in the pointer.
         let mut pointer_buf = Vec::new();
         crate::clean(
             &store,
@@ -642,7 +643,7 @@ mod tests {
         )
         .unwrap();
 
-        // Smudge that pointer back through the extension chain → "abc".
+        // Smudging that pointer runs the extension and gives "abc" back.
         let mut out = Vec::new();
         let outcome = smudge(
             &store,

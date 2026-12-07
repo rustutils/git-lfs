@@ -1,5 +1,8 @@
 //! The pointer extensions to run.
 
+use std::ffi::OsString;
+use std::path::Path;
+
 use git_lfs_git::Config;
 
 /// The commands of one configured pointer extension.
@@ -53,5 +56,45 @@ pub(crate) fn exit_text(code: Option<i32>) -> String {
     match code {
         Some(code) => format!("exited with code {code}"),
         None => "was killed by a signal".to_owned(),
+    }
+}
+
+/// Split an extension's command into the program and its arguments,
+/// with `%f` in each argument replaced by `path`, as upstream does.
+///
+/// Splitting comes first, so a path with spaces stays one argument.
+/// `None` if the command is empty.
+pub(crate) fn extension_command(command: &str, path: &Path) -> Option<(String, Vec<OsString>)> {
+    let mut pieces = command.split_whitespace();
+    let prog = pieces.next()?.to_owned();
+    let args = pieces
+        .map(|piece| {
+            let mut arg = OsString::new();
+            for (i, part) in piece.split("%f").enumerate() {
+                if i > 0 {
+                    arg.push(path);
+                }
+                arg.push(part);
+            }
+            arg
+        })
+        .collect();
+    Some((prog, args))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_with_spaces_stays_one_argument() {
+        let path = Path::new("my file.dat");
+        let (prog, args) = extension_command("foo --file %f --flag=%f.%f", path).unwrap();
+        assert_eq!(prog, "foo");
+        assert_eq!(
+            args,
+            ["--file", "my file.dat", "--flag=my file.dat.my file.dat"]
+        );
+        assert!(extension_command("  ", path).is_none());
     }
 }

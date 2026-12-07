@@ -6,7 +6,7 @@
 //! place. Input that already parses as a pointer is written back unchanged.
 //! [`smudge`] does the reverse: it reads a pointer and writes the object's
 //! content from the store. Input that isn't a pointer passes through. The
-//! [spec] describes how Git LFS hooks into git.
+//! [spec] describes how Git LFS hooks into Git.
 //!
 //! [`smudge`] fails with [`SmudgeError::ObjectMissing`] when the store
 //! doesn't have the object. [`smudge_with_fetch`] instead calls a closure the
@@ -15,7 +15,7 @@
 //! pointer the caller has already parsed, for commands such as pull and
 //! checkout.
 //!
-//! [`filter_process`] serves git's [long-running filter
+//! [`filter_process`] serves Git's [long-running filter
 //! protocol][filter-process], handling many clean and smudge requests in one
 //! process. Missing objects are downloaded with a [`Fetch`]. When Git
 //! allows it, as in a checkout, the files that need one are delayed, and
@@ -31,34 +31,18 @@
 //! [filter-process]: https://git-scm.com/docs/gitattributes#_long_running_filter_process
 //! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
 
-use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 
-/// Split an extension's command into the program and its arguments,
-/// with `%f` in each argument replaced by `path`, as upstream does.
-///
-/// Splitting comes first, so a path with spaces stays one argument.
-/// `None` if the command is empty.
-pub(crate) fn extension_command(command: &str, path: &Path) -> Option<(String, Vec<OsString>)> {
-    let mut pieces = command.split_whitespace();
-    let prog = pieces.next()?.to_owned();
-    let args = pieces
-        .map(|piece| {
-            let mut arg = OsString::new();
-            for (i, part) in piece.split("%f").enumerate() {
-                if i > 0 {
-                    arg.push(path);
-                }
-                arg.push(part);
-            }
-            arg
-        })
-        .collect();
-    Some((prog, args))
-}
+mod clean;
+mod error;
+mod extension;
+mod filter_process;
+pub mod progress;
+mod smudge;
+mod spool;
 
 /// A path as Git sent it, which needn't be UTF-8.
 ///
@@ -93,14 +77,6 @@ pub(crate) fn path_to_bytes(path: &Path) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
-mod clean;
-mod error;
-mod extension;
-mod filter_process;
-pub mod progress;
-mod smudge;
-mod spool;
-
 pub use clean::{CleanError, CleanOutcome, build_pointer_with_extensions, clean};
 pub use error::{FileAction, FileError};
 pub use extension::ExtensionCommands;
@@ -125,39 +101,12 @@ pub type FetchError = Box<dyn std::error::Error + Send + Sync>;
 /// must prepend to the rest of the stream. The pointer is `Some` only if the
 /// whole input was shorter than [`MAX_POINTER_SIZE`] and parsed.
 fn detect_pointer<R: Read>(input: &mut R) -> io::Result<(Vec<u8>, Option<Pointer>)> {
-    let mut head = vec![0u8; MAX_POINTER_SIZE];
-    let mut filled = 0;
-    while filled < head.len() {
-        match input.read(&mut head[filled..])? {
-            0 => break,
-            n => filled += n,
-        }
-    }
-    head.truncate(filled);
-
-    let pointer = if filled < MAX_POINTER_SIZE {
-        Pointer::parse(&head).ok()
-    } else {
-        None
-    };
+    let mut head = Vec::with_capacity(MAX_POINTER_SIZE);
+    input
+        .by_ref()
+        .take(MAX_POINTER_SIZE as u64)
+        .read_to_end(&mut head)?;
+    // Input that fills the limit is too large to parse as a pointer.
+    let pointer = Pointer::parse(&head).ok();
     Ok((head, pointer))
-}
-
-#[cfg(test)]
-mod extension_tests {
-    use std::path::Path;
-
-    use super::extension_command;
-
-    #[test]
-    fn a_path_with_spaces_stays_one_argument() {
-        let path = Path::new("my file.dat");
-        let (prog, args) = extension_command("foo --file %f --flag=%f.%f", path).unwrap();
-        assert_eq!(prog, "foo");
-        assert_eq!(
-            args,
-            ["--file", "my file.dat", "--flag=my file.dat.my file.dat"]
-        );
-        assert!(extension_command("  ", path).is_none());
-    }
 }

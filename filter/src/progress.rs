@@ -48,7 +48,9 @@ impl ProgressLog {
         })
     }
 
-    /// Append one line. A failed write is ignored.
+    /// Append one line.
+    ///
+    /// A failed write is ignored.
     pub fn line(
         &self,
         event: &str,

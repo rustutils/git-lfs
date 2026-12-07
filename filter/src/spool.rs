@@ -8,7 +8,9 @@ use git_lfs_pointer::CopyError;
 
 use crate::error::{FileAction, FileError, copy};
 
-/// The most of [`spool`]'s input kept in memory. Pointers are far smaller.
+/// The most of [`spool`]'s input kept in memory.
+///
+/// Pointers are far smaller.
 const IN_MEMORY: u64 = 1024 * 1024;
 
 /// Input read by [`spool`].

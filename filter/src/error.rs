@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use git_lfs_pointer::{CopyError, Oid};
 use tempfile::NamedTempFile;
 
-/// A filesystem operation that failed: what it was, on which path, and the
+/// A filesystem operation that failed.
+///
+/// It holds what the operation was and on which path, with the
 /// [`io::Error`] as its source.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", self.describe())]
@@ -94,14 +96,15 @@ impl<'a> Stages<'a> {
     pub(crate) fn fill(&self, src: &mut impl Read) -> Result<(NamedTempFile, Oid), FillError> {
         let mut tmp = NamedTempFile::new_in(self.dir)
             .map_err(|e| FillError::File(FileError::new(FileAction::CreateTemp, self.dir, e)))?;
-        let written = match git_lfs_pointer::copy_and_hash(src, tmp.as_file_mut()) {
-            Ok((oid, _)) => tmp.as_file_mut().flush().map(|()| oid),
-            Err(CopyError::Read(e)) => return Err(FillError::Read(e)),
-            Err(e) => Err(e.into_io_error()),
-        };
-        let oid = written
-            .map_err(|e| FillError::File(FileError::new(FileAction::Write, tmp.path(), e)))?;
-        Ok((tmp, oid))
+        match git_lfs_pointer::copy_and_hash(src, tmp.as_file_mut()) {
+            Ok((oid, _)) => Ok((tmp, oid)),
+            Err(CopyError::Read(e)) => Err(FillError::Read(e)),
+            Err(CopyError::Write(e)) => Err(FillError::File(FileError::new(
+                FileAction::Write,
+                tmp.path(),
+                e,
+            ))),
+        }
     }
 
     /// Open a stage to read it back.
