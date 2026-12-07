@@ -132,8 +132,7 @@ fn object_exists(cwd: &Path, oid: &str) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+        .is_ok_and(|s| s.success())
 }
 
 /// Whether `remote` is a URL, an SCP-style `host:path`, a name with an LFS
@@ -153,7 +152,7 @@ fn is_acceptable_remote(repo: &git_lfs_git::Repo, remote: &str) -> bool {
     if git_lfs_git::endpoint::endpoint_for_remote(repo, Some(remote)).is_ok() {
         return true;
     }
-    std::path::Path::new(remote).is_dir()
+    Path::new(remote).is_dir()
 }
 
 #[cfg(test)]

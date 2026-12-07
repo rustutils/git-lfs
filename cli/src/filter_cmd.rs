@@ -125,9 +125,8 @@ pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
     // filters out are smudged to the pointer, as upstream does.
     let include_set = fetch::build_pattern_set(repo.config(), &[], "lfs.fetchinclude")?;
     let exclude_set = fetch::build_pattern_set(repo.config(), &[], "lfs.fetchexclude")?;
-    let path_filter = move |path: &str| -> bool {
-        let p = std::path::Path::new(path);
-        fetch::path_passes_filter(Some(p), &include_set, &exclude_set)
+    let path_filter = move |path: &str| {
+        fetch::path_passes_filter(Some(Path::new(path)), &include_set, &exclude_set)
     };
     git_lfs_filter::filter_process(
         &store,

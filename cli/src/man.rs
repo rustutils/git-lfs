@@ -1,55 +1,34 @@
-//! Per-subcommand documentation extras (man pages + mdbook).
+//! The hand-written parts of each command's documentation.
 //!
-//! The clap derive in [`crate::args`] is the source of truth for the
-//! NAME, SYNOPSIS, and OPTIONS surface; xtask renders that
-//! automatically into both groff (man pages) and markdown (mdbook).
-//! This module owns everything richer: DESCRIPTION prose, EXAMPLES,
-//! NOTES, FILES, SEE ALSO.
+//! The name, synopsis and options of a page come from the clap
+//! definitions in [`crate::args`]. This module adds the rest: the
+//! description, examples, notes and see-also sections, as a
+//! [`ManContent`] per command, looked up with [`extras_for`]. xtask
+//! renders both into the man pages and the manual.
 //!
-//! **Bodies are authored in markdown.** xtask passes them through
-//! verbatim for the markdown output and converts them to groff for
-//! the man pages, so a single source feeds both formats. The
-//! supported markdown vocabulary is intentionally small: paragraphs,
-//! bold and italic, code spans and fenced code blocks, bulleted and
-//! numbered lists. Stick to that and the groff conversion stays
-//! predictable.
+//! The sections are Markdown files in `cli/man/<command>/`, included
+//! with [`include_str!`]. The manual gets them as they are, and the man
+//! pages get them converted to groff. The converter knows paragraphs,
+//! bold and italic, code spans, fenced code blocks, and bulleted and
+//! numbered lists.
 //!
-//! Each subcommand exposes its extras here as a [`ManContent`] entry
-//! in [`extras_for`]. Bodies live under `cli/man/<sub>/*.md` and are
-//! pulled in via [`include_str!`], keeping prose out of `man.rs`.
-//!
-//! Onboarding a new section is two-step:
-//! 1. Drop one or more `.md` files into `cli/man/<subcommand>/`.
-//! 2. Add a match arm in [`extras_for`] referencing them.
-//!
-//! Subcommands without an entry get the auto-generated page with no
-//! extras: still useful, just shorter.
+//! To add a section, put its file in `cli/man/<command>/` and name it in
+//! that command's entry here. A command with no entry gets a page with
+//! only the generated parts.
 
-/// Hand-authored extras for a single command's documentation.
-///
-/// Returned by [`extras_for`] keyed on the subcommand name (or `""`
-/// for the top-level `git-lfs` page). Both fields are markdown; xtask
-/// renders them to either groff or markdown depending on output
-/// format.
+/// The hand-written parts of one command's documentation, in Markdown.
 #[derive(Debug)]
 pub struct ManContent {
-    /// Replaces the auto-generated DESCRIPTION (which is just the short
-    /// `about` from the clap derive). Markdown.
+    /// The description, in place of the command's one-line summary.
     pub description: Option<&'static str>,
 
-    /// Sections appended after OPTIONS, in order. Each entry is
-    /// `(title, markdown body)`. Conventional titles: `EXAMPLES`,
-    /// `FILES`, `ENVIRONMENT`, `NOTES`, `BUGS`, `SEE ALSO`. The title
-    /// becomes a `.SH` in groff and a top-level `##` in markdown.
+    /// The sections after the options, in order, each as its title and
+    /// body, such as `EXAMPLES` or `SEE ALSO`.
     pub extra_sections: &'static [(&'static str, &'static str)],
 }
 
 impl ManContent {
-    /// A [`ManContent`] with no description and no extra sections.
-    ///
-    /// Returned by [`extras_for`] for subcommands that don't have
-    /// hand-authored extras; the caller splices in the empty result
-    /// unconditionally.
+    /// No description and no sections, for a command with no entry.
     pub const fn empty() -> Self {
         Self {
             description: None,
@@ -65,12 +44,7 @@ const ROOT: ManContent = ManContent {
     extra_sections: &[("EXAMPLES", include_str!("../man/root/examples.md"))],
 };
 
-/// Markdown body for the `REPORTING BUGS` section.
-///
-/// xtask appends this to every generated man page and mdbook page, so
-/// the project URL and the "this is the Rust implementation" framing
-/// have a single source of truth. Change here and every page picks it
-/// up on the next regen.
+/// The `REPORTING BUGS` section, which xtask adds to every page.
 pub const REPORTING_BUGS: &str = include_str!("../man/reporting_bugs.md");
 
 const SMUDGE: ManContent = ManContent {
@@ -300,11 +274,8 @@ const EXT: ManContent = ManContent {
     extra_sections: &[("EXAMPLES", include_str!("../man/ext/examples.md"))],
 };
 
-// git-lfs-config(5) is a synthetic page: no clap-derived OPTIONS or
-// DESCRIPTION, everything lives in the extras. The OPTIONS section is
-// built up across several commits; the framing sections
-// (CONFIGURATION FILES, LFSCONFIG, EXAMPLES, SEE ALSO) bracket
-// whatever lands in between.
+// git-lfs-config(5) has no command behind it, so the whole page is
+// written here.
 const CONFIG: ManContent = ManContent {
     description: None,
     extra_sections: &[
@@ -343,12 +314,11 @@ const CONFIG: ManContent = ManContent {
     ],
 };
 
-/// Look up the doc extras for `subcommand`.
+/// The hand-written parts of the page for `subcommand`.
 ///
-/// `subcommand` is the clap subcommand name (e.g. `"fetch"`,
-/// `"checkout"`); pass `""` for the top-level `git-lfs` page. Returns
-/// a reference to [`ManContent::empty`] when there's no entry, so the
-/// caller can always splice unconditionally.
+/// `subcommand` is clap's name for it, such as `fetch` or
+/// `migrate-import`, or an empty string for the top-level `git-lfs`
+/// page. A command with no entry gets [`ManContent::empty`].
 pub fn extras_for(subcommand: &str) -> &'static ManContent {
     match subcommand {
         "smudge" => &SMUDGE,

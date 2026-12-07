@@ -3,8 +3,9 @@
 Results of upstream's shell tests, as of 2026-12-06.
 
 The CLI tests in `cli/tests/cli/` are the reference: every shell test has one
-there, except a Windows-only test in `t-path`. This is the record of the occasional full run of the shell tests.
-`t-usage` checks upstream's usage line and stays failing on purpose.
+there, except a Windows-only test in `t-path`. This is the record of the
+occasional full run of the shell tests. `t-usage` checks upstream's usage
+line and stays failing on purpose.
 
 **855 of 856 tests pass (99%), across 106 suites.**
 
