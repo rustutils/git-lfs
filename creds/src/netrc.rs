@@ -14,7 +14,7 @@
 //!   host, since the file would keep returning the same wrong password.
 //!   `approve` undoes that. The file itself is never written.
 //!
-//! All three print upstream's `netrc: git credential <command> (…)` trace
+//! All three print upstream's `netrc: git credential <command> (...)` trace
 //! lines, which `t-credentials.sh` checks for.
 //!
 //! # Parser
@@ -133,11 +133,12 @@ impl Helper for NetrcCredentialHelper {
         let Some(entry) = self.find_machine(host, ctx.username.as_deref()) else {
             return Ok(None);
         };
-        trace_netrc_fill(
-            &query.protocol,
-            &query.host,
-            &entry.login,
-            &query.path_lossy(),
+        log::trace!(
+            "netrc: git credential fill ({:?}, {:?}, {:?}, {:?})",
+            query.protocol,
+            query.host,
+            entry.login,
+            query.path_lossy()
         );
         Ok(Some(Credentials::new(&entry.login, &entry.password)))
     }
@@ -151,7 +152,7 @@ impl Helper for NetrcCredentialHelper {
             // These came from another helper.
             return Ok(HelperOutcome::Continue);
         }
-        trace_netrc_simple("approve", &query.protocol, &query.host, &query.path_lossy());
+        trace_outcome("approve", query);
         self.skip.lock().unwrap().remove(host);
         Ok(HelperOutcome::Handled)
     }
@@ -164,7 +165,7 @@ impl Helper for NetrcCredentialHelper {
         if entry.login != creds.username || entry.password != creds.password {
             return Ok(HelperOutcome::Continue);
         }
-        trace_netrc_simple("reject", &query.protocol, &query.host, &query.path_lossy());
+        trace_outcome("reject", query);
         self.skip.lock().unwrap().insert(host.to_owned());
         Ok(HelperOutcome::Handled)
     }
@@ -186,41 +187,13 @@ fn strip_port(host: &str) -> &str {
     }
 }
 
-fn trace_netrc_fill(protocol: &str, host: &str, login: &str, path: &str) {
+fn trace_outcome(command: &str, query: &Query) {
     log::trace!(
-        "netrc: git credential fill ({}, {}, {}, {})",
-        go_quote(protocol),
-        go_quote(host),
-        go_quote(login),
-        go_quote(path)
+        "netrc: git credential {command} ({:?}, {:?}, {:?})",
+        query.protocol,
+        query.host,
+        query.path_lossy()
     );
-}
-
-fn trace_netrc_simple(verb: &str, protocol: &str, host: &str, path: &str) {
-    log::trace!(
-        "netrc: git credential {verb} ({}, {}, {})",
-        go_quote(protocol),
-        go_quote(host),
-        go_quote(path)
-    );
-}
-
-/// Quote `s` like Go's `%q` verb, for strings without control characters.
-///
-/// Escapes only `"` and `\`. That covers the URL parts and logins in the
-/// trace lines.
-fn go_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-    out
 }
 
 /// Parse the text of a netrc file into entries.
@@ -468,14 +441,6 @@ mod tests {
         helper.approve(&q, &mismatched).unwrap();
         // Mismatch: skip flag should still be set.
         assert!(helper.fill(&q).unwrap().is_none());
-    }
-
-    #[test]
-    fn go_quote_escapes_specials() {
-        assert_eq!(go_quote("hello"), "\"hello\"");
-        assert_eq!(go_quote(r#"a"b"#), "\"a\\\"b\"");
-        assert_eq!(go_quote(r"a\b"), "\"a\\\\b\"");
-        assert_eq!(go_quote(""), "\"\"");
     }
 
     #[test]

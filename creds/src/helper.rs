@@ -91,7 +91,9 @@ pub enum HelperError {
     /// The helper's program failed.
     #[error(transparent)]
     Command(#[from] crate::CommandError),
-    /// A value can't be sent to the helper safely. Upstream's wording.
+    /// A value can't be sent to the helper safely.
+    ///
+    /// The message is upstream's.
     #[error("credential value for {key} contains {problem}: {value:?}")]
     InvalidValue {
         /// The key, such as `path`.
@@ -172,15 +174,15 @@ pub struct FillContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HelperOutcome {
-    /// This helper handled the call. Don't consult further helpers.
+    /// This helper handled the call, so the helpers after it aren't asked.
     Handled,
-    /// This helper has nothing to add. Consult the next helper.
+    /// This helper has nothing to add, so the next helper is asked.
     Continue,
 }
 
 /// A source of credentials.
 ///
-/// Helpers are `Send + Sync` so one can be shared across concurrent
+/// Helpers are `Send` and `Sync` so one can be shared across concurrent
 /// transfers.
 pub trait Helper: Send + Sync {
     /// Look up credentials for `query`.

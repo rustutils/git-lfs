@@ -25,7 +25,9 @@ pub struct Query {
 }
 
 impl Query {
-    /// Build a query from its parts. See the fields for their forms.
+    /// Build a query from its parts.
+    ///
+    /// See the fields for their forms.
     pub fn new(
         protocol: impl Into<String>,
         host: impl Into<String>,

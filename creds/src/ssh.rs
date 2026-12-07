@@ -15,7 +15,7 @@
 //! [`SshAuthClient::with_retries`] and `lfs.defaulttokenttl` with
 //! [`SshAuthClient::with_default_ttl`].
 //!
-//! The `exec: …`, `ssh cache: …` and `ssh cache expired: …` trace lines use
+//! The `exec: ...`, `ssh cache: ...` and `ssh cache expired: ...` trace lines use
 //! upstream's wording, which `t-batch-transfer.sh`, `t-expired.sh` and
 //! `t-locks.sh` check for.
 //!
@@ -144,15 +144,17 @@ pub enum SshAuthError {
         #[source]
         source: crate::CommandError,
     },
-    /// Running `git-lfs-authenticate` is turned off, as by
-    /// `lfs.sshtransfer=always`. Upstream's wording.
+    /// Running `git-lfs-authenticate` is turned off.
+    ///
+    /// As by `lfs.sshtransfer=always`. The message is upstream's.
     #[error("git-lfs-authenticate has been disabled by request")]
     Disabled,
 }
 
 /// Stderr messages, in lowercase, that mean the server has no
-/// `git-lfs-authenticate`, as in upstream. Some servers, such as Gerrit,
-/// exit with 1 instead of the shell's 127.
+/// `git-lfs-authenticate`, as in upstream.
+///
+/// Some servers, such as Gerrit, exit with 1 instead of the shell's 127.
 const NOT_FOUND_MESSAGES: &[&str] = &[
     "git-lfs-authenticate: not found",
     "git-lfs-authenticate: command not found",
@@ -205,12 +207,10 @@ impl SshProgram {
             }
         }
     }
-}
 
-impl SshProgram {
-    /// The SSH variant to assume when none is configured, from the
-    /// program's name, as upstream guesses it.
+    /// The SSH variant to assume when none is configured.
     ///
+    /// It's guessed from the program's name, as upstream does.
     /// `plink` is PuTTY and `tortoiseplink` is TortoisePlink, ignoring case
     /// and any extension. Anything else is OpenSSH.
     pub fn detect_variant(&self) -> SshVariant {
@@ -251,8 +251,10 @@ fn first_word(command: &str) -> &str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum SshVariant {
-    /// OpenSSH `ssh`, the default. The only variant that multiplexes
-    /// connections and takes `--` before the host.
+    /// OpenSSH `ssh`, the default.
+    ///
+    /// The only variant that multiplexes connections and takes `--`
+    /// before the host.
     #[default]
     Ssh,
     /// A client that takes no options but `-p`.
@@ -384,9 +386,10 @@ impl SshAuthClient {
     }
 
     /// Retry a failed command `retries` times, like upstream's
-    /// `lfs.ssh.retries`. The default is 5.
+    /// `lfs.ssh.retries`.
     ///
-    /// A server without `git-lfs-authenticate` isn't retried.
+    /// The default is 5. A server without `git-lfs-authenticate` isn't
+    /// retried.
     #[must_use]
     pub fn with_retries(mut self, retries: u32) -> Self {
         self.retries = retries;
@@ -423,16 +426,16 @@ impl SshAuthClient {
         let cached = self.cache.lock().unwrap().get(&key).cloned();
         if let Some(c) = cached {
             if !is_expired_within(c.expires_at, Duration::from_secs(5)) {
-                trace(format_args!(
+                log::trace!(
                     "ssh cache: {user_and_host} git-lfs-authenticate {path} {}",
                     operation.as_str()
-                ));
+                );
                 return Ok(c);
             }
-            trace(format_args!(
+            log::trace!(
                 "ssh cache expired: {user_and_host} git-lfs-authenticate {path} {}",
                 operation.as_str()
-            ));
+            );
         }
 
         let tries = self.retries.saturating_add(1);
@@ -442,10 +445,10 @@ impl SshAuthClient {
                 Ok(r) => break r,
                 Err(e @ SshAuthError::Unavailable { .. }) => return Err(e),
                 Err(e) if attempt >= tries => return Err(e),
-                Err(e) => trace(format_args!(
+                Err(e) => log::trace!(
                     "ssh: {user_and_host} failed, error: {} (try: {attempt}/{tries})",
                     crate::error::one_line(&e)
-                )),
+                ),
             }
             attempt += 1;
         };
@@ -464,24 +467,21 @@ impl SshAuthClient {
             .variant
             .leading_args()
             .iter()
-            .map(|a| (*a).to_owned())
+            .map(ToString::to_string)
             .collect();
         argv.extend(self.variant.host_args(port, user_and_host));
         // The remote command is one argument, for the remote shell.
         argv.push(remote_command(path, operation));
         // As the user would type it, without the `sh -c` around a
         // configured command line.
-        let shown = match &self.program {
-            SshProgram::Exe(program) => std::iter::once(program)
-                .chain(&argv)
-                .map(|a| shell_quote(a))
-                .collect::<Vec<_>>()
-                .join(" "),
-            SshProgram::Shell(command) => std::iter::once(command.clone())
-                .chain(argv.iter().map(|a| shell_quote(a).into_owned()))
-                .collect::<Vec<_>>()
-                .join(" "),
+        let mut shown = match &self.program {
+            SshProgram::Exe(program) => shell_quote(program).into_owned(),
+            SshProgram::Shell(command) => command.clone(),
         };
+        for arg in &argv {
+            shown.push(' ');
+            shown.push_str(&shell_quote(arg));
+        }
         let (prog, argv) = self.program.command_line(argv);
 
         log::trace!("{}", exec_trace(&prog, &argv));
@@ -594,8 +594,8 @@ pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
         }
     }
     let tz_secs: i64 = match bytes.get(idx) {
-        Some(b'Z') | Some(b'z') => 0,
-        Some(b'+') | Some(b'-') => {
+        Some(b'Z' | b'z') => 0,
+        Some(b'+' | b'-') => {
             let sign = if bytes[idx] == b'+' { 1 } else { -1 };
             let h: i64 = s.get(idx + 1..idx + 3)?.parse().ok()?;
             let m: i64 = s.get(idx + 4..idx + 6)?.parse().ok()?;
@@ -617,7 +617,7 @@ pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
 /// Days since 1970-01-01 for a proleptic Gregorian date.
 ///
 /// Howard Hinnant's `days_from_civil` algorithm. Public for git-lfs-api,
-/// which parses HTTP dates with it. Not part of the stable API.
+/// which parses HTTP dates with it, and not part of the API.
 #[doc(hidden)]
 pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let y = (if month <= 2 { year - 1 } else { year }) as i64;
@@ -627,10 +627,6 @@ pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146097 + doe - 719468
-}
-
-fn trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
 }
 
 /// The command run on the server, with each word quoted for its shell.
@@ -718,7 +714,8 @@ mod tests {
     fn parse_rfc3339_rejects_garbage() {
         assert!(parse_rfc3339("").is_none());
         assert!(parse_rfc3339("not a timestamp").is_none());
-        assert!(parse_rfc3339("2026-13-99T00:00:00Z").is_some()); // we don't validate ranges
+        // Field ranges aren't checked.
+        assert!(parse_rfc3339("2026-13-99T00:00:00Z").is_some());
     }
 
     #[test]
@@ -759,12 +756,12 @@ mod tests {
     #[test]
     fn is_expired_within_buffer() {
         let now = SystemTime::now();
-        // 10 seconds in the future, with a 5s buffer → not expired.
+        // 10 seconds in the future, with a 5s buffer: not expired.
         assert!(!is_expired_within(
             Some(now + Duration::from_secs(10)),
             Duration::from_secs(5),
         ));
-        // 2 seconds in the future, with a 5s buffer → expired.
+        // 2 seconds in the future, with a 5s buffer: expired.
         assert!(is_expired_within(
             Some(now + Duration::from_secs(2)),
             Duration::from_secs(5),

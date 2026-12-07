@@ -1,6 +1,6 @@
 [package]
 name                   = "git-lfs-creds"
-description            = "Credential helper bridge for Git LFS (git credential fill/approve/reject)"
+description            = "Credential helpers and SSH authentication for Git LFS"
 version.workspace      = true
 edition.workspace      = true
 rust-version.workspace = true

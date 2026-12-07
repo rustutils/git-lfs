@@ -1,11 +1,9 @@
-//! End-to-end tests for [`GitCredentialHelper`] driven by a fake `git`
-//! binary (a shell script).
+//! Tests of [`GitCredentialHelper`] against a fake `git`.
 //!
-//! We script the fake `git` to either echo back canned creds for `fill`,
-//! exit with the documented "no creds" status (128), or record its stdin
-//! to a file we then assert against. This mirrors what real `git
-//! credential` exposes without requiring a configured helper on the test
-//! machine. The fake is a shell script, so these run on Unix only.
+//! The fake is a shell script that prints canned credentials for `fill`,
+//! exits with 128 as Git does when it has none, or records its input for
+//! the test to check. That way no credential helper has to be configured
+//! on the test machine. These run on Unix only.
 #![cfg(unix)]
 
 use std::fs;
@@ -16,8 +14,8 @@ use std::path::Path;
 use git_lfs_creds::{CommandFailure, Credentials, GitCredentialHelper, Helper, HelperError, Query};
 use tempfile::TempDir;
 
-/// Drop a script at `dir/git` that runs `body` and exits. Returns the
-/// path to the script for passing to [`GitCredentialHelper::with_program`].
+/// Write a script that runs `body` to `dir/git`, and return its path
+/// for [`GitCredentialHelper::with_program`].
 fn install_fake_git(dir: &Path, body: &str) -> String {
     let path = dir.join("git");
     let mut f = fs::OpenOptions::new()
@@ -33,12 +31,11 @@ fn install_fake_git(dir: &Path, body: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Wrap `op` in a small retry loop that swallows Linux's `ETXTBSY` /
-/// "Text file busy" — Linux can briefly refuse to `exec` a file that was
-/// written-and-closed moments earlier, even from a different fd. Real
-/// users of `GitCredentialHelper` exec long-installed `git` binaries
-/// where this isn't a problem; the race only shows up in the test's
-/// write-script-then-exec-it pattern.
+/// Run `op`, again if it fails with "text file busy" (`ETXTBSY`).
+///
+/// Linux refuses to run a file that's open for writing. A child that
+/// another test's thread starts can hold a copy of the script's handle
+/// for a moment after it's closed here.
 fn with_etxtbsy_retry<T>(mut op: impl FnMut() -> Result<T, HelperError>) -> Result<T, HelperError> {
     let mut delay_ms = 10;
     for _ in 0..6 {

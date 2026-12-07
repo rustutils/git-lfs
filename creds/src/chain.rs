@@ -13,8 +13,8 @@ use crate::query::Query;
 /// `CredentialHelpers` in `creds/creds.go`.
 ///
 /// A helper whose fill fails doesn't stop the chain, but it isn't asked
-/// again, for fill, approve, or reject. Under `GIT_TRACE`, fill prints
-/// `credential fill error: <err>` to stderr. If no helper finds
+/// again, for fill, approve, or reject. Fill logs the error as a
+/// `credential fill error: <err>` trace line. If no helper finds
 /// credentials, fill returns the last error, as
 /// [`HelperError::Shared`]. That includes an error from an earlier fill, so
 /// a caller still learns why a helper that's no longer asked failed.

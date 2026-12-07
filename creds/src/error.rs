@@ -4,8 +4,9 @@ use std::io;
 
 use crate::ssh::shell_quote;
 
-/// A program that failed, such as `git credential fill` or `ssh`: the
-/// command, and why as its source.
+/// A program that failed, such as `git credential fill` or `ssh`.
+///
+/// It holds the command, with the reason as its source.
 #[derive(Debug, thiserror::Error)]
 #[error("running {command}")]
 pub struct CommandError {

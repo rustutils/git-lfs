@@ -86,8 +86,15 @@ impl GitCredentialHelper {
         write_input(&mut input, query, creds, ctx, self.protect_protocol)?;
         let args = ["credential", subcommand];
         let fail = |failure| CommandError::new(&self.git_program, &args, failure);
-        let mut child =
-            spawn(&self.git_program, subcommand).map_err(|e| fail(CommandFailure::Spawn(e)))?;
+        let mut child = Command::new(&self.git_program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Reading stderr would wait for every process holding it open,
+            // such as the daemon `git credential-cache` starts.
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| fail(CommandFailure::Spawn(e)))?;
         // Git can exit before reading it all, so a failed write is left to
         // the exit status.
         if let Some(mut stdin) = child.stdin.take() {
@@ -139,10 +146,7 @@ impl Helper for GitCredentialHelper {
     }
 }
 
-/// Print upstream's `creds: git credential <sub> (%q, %q, %q)` trace line.
-///
-/// Only with `GIT_TRACE` set, so commands such as `git lfs lock` keep
-/// stderr clean otherwise.
+/// Log upstream's `creds: git credential <sub> (%q, %q, %q)` trace line.
 fn trace_call(subcommand: &str, query: &Query) {
     log::trace!(
         "creds: git credential {subcommand} ({:?}, {:?}, {:?})",
@@ -150,18 +154,6 @@ fn trace_call(subcommand: &str, query: &Query) {
         query.host,
         query.path_lossy()
     );
-}
-
-/// Run `git credential <subcommand>`, with its stderr passed through
-/// rather than read. Reading it would wait for every process holding it
-/// open, such as the daemon `git credential-cache` starts.
-fn spawn(program: &str, subcommand: &str) -> std::io::Result<std::process::Child> {
-    Command::new(program)
-        .args(["credential", subcommand])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
 }
 
 fn write_input(
