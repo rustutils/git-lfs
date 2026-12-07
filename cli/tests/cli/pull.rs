@@ -3,7 +3,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use crate::conflicts::{self, CaseSymlinks, remove};
-use crate::harness::{Repo, Run, Test, oid};
+use crate::harness::{Repo, Run, Test, oid, pointer};
 
 const NAME: &str = "t-pull";
 
@@ -435,6 +435,27 @@ fn pull_with_missing_object() {
         .has(&format!("{a} does not exist"));
     clone.assert_local_object(&oid("A"), 1);
     clone.refute_local_object(&a);
+}
+
+/// When an object fails to download, the files whose objects did are
+/// still checked out, and the failed one stays a pointer.
+#[test]
+fn pull_with_missing_object_checks_out_the_others() {
+    let t = Test::new();
+    setup(&t);
+    let a = oid("a");
+    t.server().delete_object(NAME, &a);
+    let clone = t.clone_skip_smudge(NAME, "pointers");
+    assert_eq!(clone.read("á.dat"), pointer(&oid("A"), 1));
+
+    clone
+        .lfs(["pull"])
+        .fails()
+        .has(&format!("{a} does not exist"));
+
+    assert_eq!(clone.read("á.dat"), "A");
+    assert_eq!(clone.read("dir1/dir.dat"), "dir");
+    assert_eq!(clone.read("a.dat"), pointer(&a, 1));
 }
 
 #[test]

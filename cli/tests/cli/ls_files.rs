@@ -279,6 +279,28 @@ fn ls_files_checked_out_without_the_local_object() {
     assert_ls_files(&repo, &[entry]);
 }
 
+/// A file that holds its pointer in the working tree isn't checked out.
+#[test]
+fn ls_files_with_a_pointer_in_the_working_tree() {
+    let t = Test::new();
+    let repo = tracked(&t, "ls-files-pointer-in-tree");
+    repo.write("a.dat", "a");
+    repo.git(["add", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a.dat"]).ok();
+    let a = oid("a");
+    assert_output(
+        &repo.lfs(["ls-files"]).ok(),
+        &format!("{} * a.dat", &a[..10]),
+    );
+
+    repo.write("a.dat", crate::harness::pointer(&a, 1));
+
+    assert_output(
+        &repo.lfs(["ls-files"]).ok(),
+        &format!("{} - a.dat", &a[..10]),
+    );
+}
+
 #[test]
 fn ls_files_size() {
     let t = Test::new();
@@ -450,7 +472,7 @@ fn ls_files_include_exclude_with_path_cache_settings() {
 fn ls_files_before_first_commit() {
     let t = Test::new();
     let repo = t.init("ls-files-before-first-commit");
-    let run = repo.lfs(["ls-files"]);
+    let run = repo.lfs(["ls-files"]).ok();
     assert_eq!(run.stdout(), "", "{run}");
 }
 

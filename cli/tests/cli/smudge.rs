@@ -60,6 +60,67 @@ fn smudge() {
         run_smudge(&repo, &[], a_pointer()).ok().stdout(),
         "smudge a\n"
     );
+    // And keeps it.
+    repo.assert_local_object(A_OID, 9);
+}
+
+/// Without a remote, `lfs.url` alone says where to download from.
+#[test]
+fn smudge_with_lfs_url_and_no_remote() {
+    let t = Test::new();
+    let name = "t-smudge-lfs-url";
+    a_dat(&t, name, "pushed", true);
+    let repo = t.init("no-remote");
+    repo.git(["config", "lfs.url", &t.endpoint(name)]).ok();
+
+    let run = run_smudge(&repo, &[], a_pointer()).ok();
+
+    assert_eq!(run.stdout(), "smudge a\n");
+    repo.assert_local_object(A_OID, 9);
+}
+
+/// Without a remote or `lfs.url`, smudging an object that isn't local
+/// fails, naming the missing endpoint, and gives back the pointer.
+#[test]
+fn smudge_without_endpoint() {
+    let t = Test::new();
+    let repo = t.init("no-endpoint");
+
+    let run = run_smudge(&repo, &[], a_pointer());
+
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), a_pointer(), "{run}");
+    assert!(
+        run.stderr().ends_with(
+            "can't find the LFS endpoint\n  \
+             -> no LFS endpoint could be determined for remote \"origin\"\n"
+        ),
+        "{run}"
+    );
+}
+
+/// When the server wants credentials and no helper has any, smudge fails
+/// without prompting, and gives back the pointer.
+#[test]
+fn smudge_without_credentials() {
+    let t = Test::new();
+    let name = "requirecreds-smudge";
+    t.write_creds("127.0.0.1", ":requirecreds:pass");
+    let repo = a_dat(&t, name, "repo", true);
+    t.git_config_global("credential.helper", "lfsnoop");
+
+    let run = repo
+        .lfs_command()
+        .args(["smudge"])
+        .stdin(a_pointer())
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .run();
+
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), a_pointer(), "{run}");
+    let not_found = format!("Git credentials for {} not found", t.remote_url(name));
+    assert!(run.stderr().contains(&not_found), "{run}");
+    repo.refute_local_object(A_OID);
 }
 
 /// A leftover temporary file for the object doesn't get in the way.

@@ -124,6 +124,10 @@ fn fetch() {
     assert_fsck_ok(&clone);
 
     clone.lfs(["fetch", "--dry-run"]).ok().lacks("=> a.dat");
+
+    // With everything local, there is nothing to download or to show.
+    let run = clone.lfs(["fetch"]).ok().lacks("Downloading LFS objects");
+    assert_eq!(run.stdout(), "", "{run}");
 }
 
 #[test]

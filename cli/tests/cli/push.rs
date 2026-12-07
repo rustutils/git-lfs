@@ -35,6 +35,30 @@ fn push_with_tracked_ref() {
     repo.lfs(["push", "origin", "main"]).ok();
 }
 
+/// With the remote-tracking branch at an earlier commit, only the objects
+/// of the commits after it are uploaded.
+#[test]
+fn push_only_objects_not_on_the_remote_tracking_ref() {
+    let t = Test::new();
+    let name = "push-after-tracking-ref";
+    let repo = push_repo_setup(&t, name);
+    repo.git(["push", "origin", "main"]).ok();
+    repo.write("b.dat", "push b\n");
+    repo.commit_all("add b.dat");
+
+    let run = repo.lfs(["push", "--dry-run", "origin", "HEAD"]).ok();
+    assert_eq!(
+        run.stdout(),
+        format!("push {} => b.dat\n", oid("push b\n")),
+        "{run}"
+    );
+
+    repo.lfs(["push", "origin", "HEAD"])
+        .ok()
+        .has("Uploading LFS objects: 100% (1/1), 7 B");
+    t.assert_server_objects(name, &[&oid("push a\n"), &oid("push b\n")], &[]);
+}
+
 /// A line of `--stdin` that isn't UTF-8 is an invalid ref like any other. It
 /// used to end the input, so the command saw no refs at all.
 #[test]

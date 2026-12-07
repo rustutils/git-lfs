@@ -45,6 +45,27 @@ fn clean_a_pointer() {
     let run = clean(&repo, &[], pointer(WHATEVER_OID, 9));
 
     assert_eq!(run.stdout(), pointer(WHATEVER_OID, 9));
+    // Nothing is stored.
+    let objects = repo.git_dir().join("lfs/objects");
+    assert!(!objects.exists(), "{}", objects.display());
+}
+
+/// Outside a repository, clean fails and says so, without writing a
+/// pointer.
+#[test]
+fn clean_outside_git_repository() {
+    let t = Test::new();
+
+    let run = t
+        .repo("")
+        .lfs_command()
+        .args(["clean"])
+        .stdin("x")
+        .run()
+        .fails();
+
+    assert_eq!(run.stdout(), "", "{run}");
+    assert!(run.stderr().contains("not a git repository"), "{run}");
 }
 
 #[test]

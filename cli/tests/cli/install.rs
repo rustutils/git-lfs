@@ -156,7 +156,10 @@ fn install_with_upgradeable_settings() {
 #[track_caller]
 pub(crate) fn assert_hooks(repo: &Repo, hooks: &str) {
     for name in HOOKS {
-        assert_eq!(repo.read(&format!("{hooks}/{name}")), hook(name), "{name}");
+        let path = format!("{hooks}/{name}");
+        assert_eq!(repo.read(&path), hook(name), "{name}");
+        let mode = std::fs::metadata(repo.path().join(&path)).unwrap().mode();
+        assert_eq!(mode & 0o777, 0o755, "{name}");
     }
 }
 
@@ -304,7 +307,85 @@ fn install_local() {
 
     assert_default_filters(&repo, &[]);
     assert_default_filters(&repo, &["--local"]);
+    assert_eq!(
+        config(&repo, &["--local"], "filter.lfs.required").as_deref(),
+        Some("true")
+    );
     assert_other_global_filters(&repo);
+
+    // A second time changes nothing.
+    repo.lfs(["install", "--local"]).ok();
+    assert_default_filters(&repo, &["--local"]);
+}
+
+/// `install --local` rewrites old `lfs.<url>.access` values, as `update`
+/// does.
+#[test]
+fn install_local_updates_lfs_url_access() {
+    let t = Test::new();
+    let repo = t.init("install-local-access");
+    let key = "lfs.https://example4.com.access";
+    repo.git(["config", key, "private"]).ok();
+
+    repo.lfs(["install", "--local"])
+        .ok()
+        .has("Updated https://example4.com access from private to basic.");
+
+    assert_eq!(config(&repo, &[], key).as_deref(), Some("basic"));
+}
+
+/// `install --manual` sets the filters and prints what to add to each
+/// hook. It writes no hook and leaves an existing one alone.
+#[test]
+fn install_manual() {
+    let t = Test::new();
+    set_other_global_filters(&t);
+    let repo = t.init("install-manual");
+    repo.write(".git/hooks/pre-push", "#!/bin/sh\necho mine\n");
+
+    let run = repo.lfs(["install", "--local", "--manual"]).ok();
+
+    let stdout = run.stdout();
+    assert!(
+        stdout.contains("Add the following to '.git/hooks/pre-push':"),
+        "{run}"
+    );
+    assert!(stdout.contains("\tgit lfs pre-push \"$@\""), "{run}");
+    assert!(!stdout.contains("Updated Git hooks."), "{run}");
+    assert!(stdout.ends_with("Git LFS initialized.\n"), "{run}");
+    assert_default_filters(&repo, &["--local"]);
+    assert_eq!(repo.read(".git/hooks/pre-push"), "#!/bin/sh\necho mine\n");
+    for name in &HOOKS[1..] {
+        let path = repo.path().join(".git/hooks").join(name);
+        assert!(!path.exists(), "{name} installed");
+    }
+}
+
+/// `--force` and `--manual` together are refused by `install` and by
+/// `update`, which then change neither the config nor the hooks.
+#[test]
+fn install_and_update_refuse_force_with_manual() {
+    let t = Test::new();
+    for args in [
+        &["install", "--local", "--force", "--manual"][..],
+        &["update", "--force", "--manual"],
+    ] {
+        let repo = t.init(&format!("{}-force-manual", args[0]));
+
+        let run = repo.lfs(args);
+
+        assert_eq!(run.code(), Some(2), "{run}");
+        assert!(
+            run.stderr()
+                .contains("You cannot use --force and --manual options together"),
+            "{run}"
+        );
+        for name in HOOKS {
+            let path = repo.path().join(".git/hooks").join(name);
+            assert!(!path.exists(), "{name} installed by {args:?}");
+        }
+        assert_eq!(config(&repo, &["--local"], "filter.lfs.clean"), None);
+    }
 }
 
 #[test]

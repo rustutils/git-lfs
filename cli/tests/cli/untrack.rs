@@ -25,6 +25,39 @@ fn untrack() {
     assert_eq!(repo.read(".gitattributes"), "* annex.backend=SHA512E\n");
 }
 
+/// A pattern that isn't tracked is reported, and `.gitattributes` stays as
+/// it was.
+#[test]
+fn untrack_pattern_that_is_not_tracked() {
+    let t = Test::new();
+    let repo = t.init("untrack-not-tracked");
+    repo.lfs(["track", "*.jpg"]).ok();
+    let attributes = repo.read(".gitattributes");
+
+    repo.lfs(["untrack", "*.png"])
+        .ok()
+        .has(r#""*.png" was not tracked"#);
+
+    assert_eq!(attributes, "*.jpg filter=lfs diff=lfs merge=lfs -text\n");
+    assert_eq!(repo.read(".gitattributes"), attributes);
+}
+
+/// Tracking a pattern again after untracking it leaves one line for it.
+#[test]
+fn untrack_then_track_again() {
+    let t = Test::new();
+    let repo = t.init("untrack-track-again");
+
+    repo.lfs(["track", "*.jpg"]).ok();
+    repo.lfs(["untrack", "*.jpg"]).ok();
+    repo.lfs(["track", "*.jpg"]).ok();
+
+    assert_eq!(
+        repo.read(".gitattributes"),
+        "*.jpg filter=lfs diff=lfs merge=lfs -text\n"
+    );
+}
+
 /// Like Git, it exits 128 outside a repository.
 #[test]
 fn untrack_outside_git_repo() {

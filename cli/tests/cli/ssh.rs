@@ -429,6 +429,54 @@ fn ssh_authentication_with_default_token_ttl() {
     }
 }
 
+/// `lfs.ssh.retries` sets how many times a failed `git-lfs-authenticate`
+/// is run again, and the error is the last run's.
+#[test]
+fn ssh_authentication_with_lfs_ssh_retries() {
+    let t = Test::new();
+    let repo = commit_file(&t, "ssh-retries", "test.dat");
+    repo.remove_local_objects();
+    repo.git(["config", "lfs.url", "ssh://git@example.invalid/repo"])
+        .ok();
+    repo.git(["config", "lfs.sshtransfer", "never"]).ok();
+    // An SSH command that fails as `ssh` itself does, and logs each run.
+    let runs = t.dir().join("ssh-runs");
+    let script = t.dir().join("failing-ssh");
+    std::fs::write(
+        &script,
+        format!(
+            "echo \"$@\" >> '{}'\necho boom >&2\nexit 255\n",
+            runs.display()
+        ),
+    )
+    .unwrap();
+    let ssh_command = format!("sh '{}'", script.display());
+
+    for (retries, expected) in [("2", 3), ("0", 1), ("-1", 1)] {
+        let _ = std::fs::remove_file(&runs);
+        repo.git(["config", "lfs.ssh.retries", retries]).ok();
+
+        let run = repo
+            .lfs_command()
+            .args(["fetch"])
+            .env("GIT_SSH_COMMAND", &ssh_command)
+            .run()
+            .fails()
+            .lacks("malformed");
+
+        let error = format!(
+            "can't authenticate with git@example.invalid over SSH\n  \
+             -> running {ssh_command} git@example.invalid \
+             'git-lfs-authenticate /repo download'\n  \
+             -> exited with code 255: boom\n"
+        );
+        assert!(run.stderr().contains(&error), "{run}");
+        let log = std::fs::read_to_string(&runs).unwrap();
+        assert!(log.contains("git-lfs-authenticate"), "{log}");
+        assert_eq!(log.lines().count(), expected, "retries {retries}: {log}");
+    }
+}
+
 /// Without `GIT_SSH` or `GIT_SSH_COMMAND`, `core.sshCommand` is the SSH
 /// command, run by the shell. `GIT_SSH` comes before it.
 #[test]

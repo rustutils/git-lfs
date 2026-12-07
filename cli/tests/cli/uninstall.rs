@@ -10,6 +10,8 @@ use crate::install::{
 
 pub(crate) const GLOBAL_REMOVED: &str = "Global Git LFS configuration has been removed.";
 
+const HOOKS_REMOVED: &str = "Hooks for this repository have been removed.";
+
 /// Check that none of the three filter settings that `git config` reads in
 /// `dir` with `args` is set, or each is empty, as the shell's `[ "" = ...
 /// ]` checks.
@@ -126,6 +128,11 @@ fn uninstall_inside_repository_without_lfs_pre_push_hook() {
         repo.read(".git/hooks/pre-push"),
         "something something git-lfs\n"
     );
+    // The hooks that are still ours are removed.
+    for name in &HOOKS[1..] {
+        let path = repo.path().join(".git/hooks").join(name);
+        assert!(!path.exists(), "{name} left");
+    }
     assert_no_filters(&repo, &[]);
 }
 
@@ -171,19 +178,66 @@ fn uninstall_local() {
     assert_default_filters(&repo, &["--local"]);
     assert_other_global_filters(&repo);
 
-    repo.lfs_command()
+    assert_hooks_exist(&repo, true);
+
+    let run = repo
+        .lfs_command()
         .args(["uninstall", "--local"])
         .merged()
         .run()
         .ok()
         .lacks(GLOBAL_REMOVED);
 
+    // Upstream says nothing about the local configuration.
+    assert_eq!(run.stdout(), format!("{HOOKS_REMOVED}\n"), "{run}");
+    assert_hooks_exist(&repo, false);
     assert_other_global_filters(&repo);
     assert_no_filters(&repo, &["--local"]);
+    assert_eq!(config(&repo, &["--local"], "filter.lfs.required"), None);
     assert_eq!(
         config(&repo, &[], "filter.lfs.smudge").as_deref(),
         Some("global smudge")
     );
+}
+
+/// `uninstall --local` succeeds in a repository with no local settings
+/// and no hooks.
+#[test]
+fn uninstall_local_with_nothing_installed() {
+    let t = Test::new();
+    let repo = t.init("t-uninstall-local-nothing");
+
+    repo.lfs(["uninstall", "--local"]).ok();
+
+    assert_hooks_exist(&repo, false);
+    assert_default_filters(&repo, &["--global"]);
+}
+
+/// A setting that can't be unset is a warning, and the hooks are still
+/// removed.
+#[test]
+fn uninstall_local_with_failed_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Test::new();
+    // Root is exempt from permissions.
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("t-uninstall-local-perms");
+    repo.lfs(["install", "--local"]).ok();
+    assert_hooks_exist(&repo, true);
+    // Git can't create `.git/config.lock`, but `.git/hooks` is writable.
+    let git_dir = repo.path().join(".git");
+    std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let run = repo.lfs(["uninstall", "--local"]);
+
+    std::fs::set_permissions(&git_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let run = run.ok();
+    assert!(run.stdout().starts_with("warning: "), "{run}");
+    assert!(run.stdout().contains(HOOKS_REMOVED), "{run}");
+    assert_hooks_exist(&repo, false);
+    assert_default_filters(&repo, &["--local"]);
 }
 
 /// A filter setting with several values is removed as a whole.
