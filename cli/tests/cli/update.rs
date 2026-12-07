@@ -167,6 +167,48 @@ fn update() {
 }
 
 /// An old hook indented with tabs is still recognized.
+/// With `core.hooksPath` in the global config, `update` and `track` write
+/// the hooks there, where Git runs them from.
+#[test]
+fn update_and_track_with_a_global_core_hookspath() {
+    let t = Test::new();
+    let hooks = t.dir().join("global-hooks");
+    t.git_config_global("core.hooksPath", &hooks.display().to_string());
+
+    for (dir, args) in [
+        ("update-global-hooks", &["update"][..]),
+        ("track-global-hooks", &["track", "*.bin"]),
+    ] {
+        let repo = t.init(dir);
+        repo.lfs(args).ok();
+        for name in HOOKS {
+            let contents = std::fs::read_to_string(hooks.join(name));
+            assert_eq!(contents.ok(), Some(hook(name)), "{args:?}: {name}");
+            let default = repo.path().join(".git/hooks").join(name);
+            assert!(!default.exists(), "{args:?}: {name} in .git/hooks");
+        }
+        std::fs::remove_dir_all(&hooks).unwrap();
+    }
+}
+
+/// In a bare repository, a relative `core.hooksPath` is relative to the
+/// Git directory, as Git resolves it.
+#[test]
+fn update_with_a_relative_core_hookspath_in_a_bare_repository() {
+    let t = Test::new();
+    t.command(t.dir(), "git")
+        .args(["init", "--bare", "bare.git"])
+        .run()
+        .ok();
+    let repo = t.repo("bare.git");
+    repo.git(["config", "core.hooksPath", "hooks2"]).ok();
+
+    assert_updates(&repo, &[]);
+
+    assert_hooks(&repo, "hooks2");
+    assert!(!t.dir().join("hooks2").exists(), "hooks outside the repo");
+}
+
 #[test]
 fn update_with_leading_spaces() {
     let t = Test::new();

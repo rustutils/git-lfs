@@ -574,6 +574,40 @@ fn prune_verify() {
     assert_pruned(&repo, &old);
 }
 
+/// `--verify-remote` asks the remote that `lfs.pruneremotetocheck` names,
+/// not origin.
+#[test]
+fn prune_verify_asks_the_remote_to_check() {
+    let t = Test::new();
+    let name = "prune_verify_other_remote";
+    let repo = prune_setup(&t, name);
+    let backup = format!("backup_{name}");
+    t.remote(&backup);
+    repo.git(["remote", "add", "backup", &t.remote_url(&backup)])
+        .ok();
+    let only_on_backup = "old content, only on backup";
+    let only_on_origin = "old content, only on origin";
+    repo.add_commits(&[
+        Commit::new().days_ago(50).file("file.dat", only_on_backup),
+        Commit::new().days_ago(40).file("file.dat", only_on_origin),
+        Commit::new().days_ago(25).file("file.dat", "head content"),
+    ]);
+    repo.git(["push", "origin", "main"]).ok();
+    repo.git(["push", "backup", "main"]).ok();
+    configure(&repo, &NO_RECENTS);
+    configure(&repo, &[("pruneremotetocheck", "backup")]);
+    let server = t.server();
+    server.delete_object(&format!("remote_{name}"), &oid(only_on_backup));
+    server.delete_object(&backup, &oid(only_on_origin));
+
+    let run = prune_run(&repo, &["--verify-remote"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("3 local objects, 1 retained, 1 verified with remote, 1 not on remote, done.")
+        .has(&oid(only_on_origin))
+        .lacks(&oid(only_on_backup));
+    assert_kept(&repo, &[only_on_backup, only_on_origin]);
+}
+
 #[test]
 fn prune_verify_large_numbers_of_refs() {
     let t = Test::new();
@@ -938,6 +972,20 @@ fn prune_keep_files_in_index() {
     assert_pruned(&repo, &[IN_REPO]);
 }
 
+/// `lfs.fetchinclude` limits what fetch downloads, not what prune keeps:
+/// an object HEAD uses stays, though no included path has it.
+#[test]
+fn prune_keeps_what_fetchinclude_leaves_out() {
+    let t = Test::new();
+    let repo = prune_setup(&t, "prune_fetchinclude");
+    repo.add_commits(&[Commit::new().days_ago(1).file("file.dat", IN_REPO)]);
+    repo.git(["push", "origin", "main"]).ok();
+    configure(&repo, &[("fetchinclude", "other/**")]);
+
+    prune(&repo, &[], &["1 local objects, 1 retained, done."], &[]);
+    assert_kept(&repo, &[IN_REPO]);
+}
+
 #[test]
 fn prune_force() {
     let t = Test::new();
@@ -966,6 +1014,33 @@ fn prune_does_not_fail_on_empty_files() {
     repo.git(["commit", "-m", "Add empty"]).ok();
     repo.git(["push", "origin", "main"]).ok();
     prune(&repo, &["--force"], &[], &[]);
+}
+
+/// With an empty local store, prune says there's nothing to do.
+#[test]
+fn prune_without_local_objects() {
+    let t = Test::new();
+    let repo = t.init("prune-no-objects");
+    let run = prune_run(&repo, &[]).ok();
+    assert!(
+        run.stdout().contains("No local LFS objects to prune"),
+        "{run}"
+    );
+}
+
+/// The store has the empty object without a file. A stray file named after
+/// it in the store doesn't make prune fail or try to remove anything else.
+#[test]
+fn prune_with_a_file_for_the_empty_object() {
+    let t = Test::new();
+    let repo = t.init("prune-empty-object-file");
+    repo.write("plain.txt", "hi");
+    repo.commit_all("plain");
+    let empty = repo.local_object_path(&oid(""));
+    std::fs::create_dir_all(empty.parent().unwrap()).unwrap();
+    std::fs::write(&empty, "").unwrap();
+
+    prune_run(&repo, &[]).ok().lacks("failed to remove");
 }
 
 #[test]
@@ -1096,6 +1171,21 @@ fn prune_refuses_with_a_linked_worktree_on_an_unborn_branch() {
     wt.git(["checkout", "--orphan", "new"]).ok();
     wt.write("staged.dat", "staged\n");
     wt.git(["add", "staged.dat"]).ok();
+
+    let run = repo.lfs(["prune", "--force"]);
+    assert_ne!(run.code(), Some(0), "{run}");
+    repo.assert_local_object(&oid("staged\n"), 7);
+}
+
+/// The same for the main working tree: before the first commit, the object
+/// of a staged file stays, even with `--force`.
+#[test]
+fn prune_refuses_on_an_unborn_branch() {
+    let t = Test::new();
+    let repo = t.init("prune-unborn");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("staged.dat", "staged\n");
+    repo.git(["add", "staged.dat"]).ok();
 
     let run = repo.lfs(["prune", "--force"]);
     assert_ne!(run.code(), Some(0), "{run}");

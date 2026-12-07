@@ -263,6 +263,22 @@ fn ls_files_checkout_and_download_status_run_within_subdirectory_json() {
     assert_json(&repo, &entries);
 }
 
+/// A file in the working tree with the pointer's size counts as checked
+/// out, even when its object isn't in the local store.
+#[test]
+fn ls_files_checked_out_without_the_local_object() {
+    let t = Test::new();
+    let repo = tracked(&t, "ls-files-no-local-object");
+    repo.write("a.dat", "a");
+    repo.git(["add", "a.dat"]).ok();
+    repo.git(["commit", "-m", "add a.dat"]).ok();
+    repo.delete_local_object(&oid("a"));
+
+    let mut entry = Entry::new("a.dat", "a");
+    entry.downloaded = false;
+    assert_ls_files(&repo, &[entry]);
+}
+
 #[test]
 fn ls_files_size() {
     let t = Test::new();

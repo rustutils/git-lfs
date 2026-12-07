@@ -128,6 +128,31 @@ fn migrate_import_fixup_no_rewrite() {
     );
 }
 
+/// Without `--yes`, `--fixup` and `--no-rewrite` refuse a working tree with
+/// uncommitted changes, and leave the changes in place.
+#[test]
+fn migrate_import_fixup_and_no_rewrite_refuse_a_dirty_working_tree() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked_corrupt(&t, Attrs::Plain);
+    repo.write("note.md", "committed\n");
+    repo.git(["add", "note.md"]).ok();
+    repo.git(["commit", "-m", "add note.md"]).ok();
+    let main = repo.rev_parse("main");
+    repo.write("note.md", "uncommitted edit\n");
+
+    for args in [&["--fixup"][..], &["--no-rewrite", "a.txt"]] {
+        repo.lfs_command()
+            .args(["migrate", "import"])
+            .args(args)
+            .merged()
+            .run()
+            .fails()
+            .has("working copy must not be dirty");
+        assert_eq!(repo.read("note.md"), "uncommitted edit\n", "{args:?}");
+        assert_eq!(repo.rev_parse("main"), main, "{args:?}");
+    }
+}
+
 /// A clone has the remote's annotated tag, on a commit no branch has. The
 /// fixup succeeds, though there's nothing to fix on `main`.
 #[test]

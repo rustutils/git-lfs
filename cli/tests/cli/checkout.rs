@@ -137,10 +137,12 @@ fn checkout() {
     assert_files(&repo, &["folder2/folder3/folder4/nested.dat"]);
     repo.assert_clean_status();
 
-    // A directory, missing, existing, and as a pattern.
+    // A directory, missing, existing, with a trailing slash, and as a
+    // pattern.
     for (args, mkdir) in [
         (["checkout", "folder2"], false),
         (["checkout", "folder2"], true),
+        (["checkout", "folder2/"], false),
         (["checkout", "folder2/**"], false),
     ] {
         remove(&repo.path().join("folder2"));
@@ -814,6 +816,18 @@ fn checkout_progress_goes_to_stderr() {
         "{run}"
     );
     assert_eq!(repo.read("a.dat"), "a\n");
+}
+
+/// With no pointers in the repository, checkout says there's nothing to do.
+#[test]
+fn checkout_without_pointers() {
+    let t = Test::new();
+    let repo = t.init("checkout-no-pointers");
+    repo.write("plain.txt", "plain\n");
+    repo.commit_all("plain");
+
+    let run = repo.lfs(["checkout"]).ok();
+    assert!(run.stdout().contains("Nothing to checkout"), "{run}");
 }
 
 /// Whether the filter is installed is decided by `filter.lfs.clean`, as for

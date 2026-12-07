@@ -453,6 +453,8 @@ fn fsck_checks_staged_files() {
     run.has(&format!(
         "objects: openError: c.dat ({c}) could not be checked"
     ));
+    // With a ref, the index isn't checked.
+    repo.lfs(["fsck", "HEAD"]).ok();
 }
 
 /// A submodule is skipped, by the object check and the pointer check, as

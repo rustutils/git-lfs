@@ -1040,6 +1040,29 @@ fn migrate_import_non_standard_refs() {
     repo.assert_local_object(&md_feature, 30);
 }
 
+/// `--everything` leaves the notes and the stash where they were. They
+/// aren't history to rewrite.
+#[test]
+fn migrate_import_everything_leaves_notes_and_stash() {
+    let t = Test::new();
+    let repo = t.init("migrate-notes-and-stash");
+    repo.write("a.bin", "binary data\n");
+    commit_files(&repo, "initial commit");
+    repo.git(["notes", "add", "-m", "a note"]).ok();
+    repo.write("a.bin", "stashed change\n");
+    repo.git(["stash"]).ok();
+    let main = repo.rev_parse("main");
+    let notes = repo.rev_parse("refs/notes/commits");
+    let stash = repo.rev_parse("refs/stash");
+
+    import(&repo, &["--everything", "--include=*.bin"]).ok();
+
+    assert_ne!(repo.rev_parse("main"), main, "main not rewritten");
+    repo.assert_pointer("refs/heads/main", "a.bin", &oid("binary data\n"), 12);
+    assert_ref_unmoved(&repo, "refs/notes/commits", &notes);
+    assert_ref_unmoved(&repo, "refs/stash", &stash);
+}
+
 /// The lines of `.gitattributes` in the working tree that start with
 /// `prefix`.
 fn attrs_starting(repo: &Repo, prefix: &str) -> usize {
@@ -1447,6 +1470,31 @@ fn migrate_import_keeps_file_names_that_are_not_utf8() {
     assert_eq!(std::fs::read(&bin).unwrap(), b"binary\n");
 }
 
+/// A file name with non-ASCII UTF-8 keeps its name, though Git quotes it
+/// in what it hands over.
+#[test]
+fn migrate_import_keeps_a_non_ascii_file_name() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("café.bin", "binary\n");
+    commit_files(&repo, "one");
+
+    import(&repo, &["--include=*.bin"]).ok();
+
+    let tree = repo
+        .git([
+            "-c",
+            "core.quotePath=false",
+            "ls-tree",
+            "--name-only",
+            "HEAD",
+        ])
+        .ok();
+    let names: Vec<String> = tree.stdout().lines().map(str::to_owned).collect();
+    assert_eq!(names, [".gitattributes", "café.bin"]);
+    repo.assert_pointer("HEAD", "café.bin", &oid("binary\n"), 7);
+}
+
 /// A signed tag is rewritten with its message and signature kept, as upstream
 /// does. `git fast-export` stops at one by default.
 #[test]
@@ -1517,6 +1565,25 @@ fn migrate_import_keeps_gitattributes_lines_shared_with_an_earlier_file() {
         &repo,
         "HEAD",
         &["*.txt text", "*.bin filter=lfs diff=lfs merge=lfs -text"],
+    );
+}
+
+/// A `.gitattributes` in a subdirectory isn't converted, even when
+/// `--include` matches it.
+#[test]
+fn migrate_import_leaves_a_nested_gitattributes_that_include_matches() {
+    let t = Test::new();
+    let repo = t.init("repo");
+    repo.write("sub/.gitattributes", "*.txt text\n");
+    repo.write("a.bin", "binary\n");
+    commit_files(&repo, "first");
+
+    import(&repo, &["--include=*"]).ok();
+
+    repo.assert_pointer("HEAD", "a.bin", &oid("binary\n"), 7);
+    assert_eq!(
+        repo.blob("HEAD", "sub/.gitattributes").as_deref(),
+        Some("*.txt text\n")
     );
 }
 

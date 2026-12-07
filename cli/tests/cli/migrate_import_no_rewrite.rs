@@ -49,6 +49,22 @@ fn migrate_import_no_rewrite_default_branch() {
     repo.git(["fsck"]).ok();
 }
 
+/// A file that's already a pointer has nothing to convert, so the import
+/// succeeds without a new commit.
+#[test]
+fn migrate_import_no_rewrite_file_that_is_already_a_pointer() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let txt = oid(repo.read("a.txt"));
+    repo.assert_pointer("HEAD", "a.txt", &txt, 120);
+    let prev = repo.rev_parse("HEAD");
+
+    import(&repo, &["a.txt"]).ok();
+
+    assert_eq!(repo.rev_parse("HEAD"), prev, "new commit");
+    repo.assert_pointer("HEAD", "a.txt", &txt, 120);
+}
+
 /// The shell test's fixture isn't bare.
 #[test]
 fn migrate_import_no_rewrite_bare_repository() {

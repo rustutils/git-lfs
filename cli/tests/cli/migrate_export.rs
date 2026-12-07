@@ -81,6 +81,13 @@ fn migrate_export_default_branch() {
     repo.assert_local_object(&md_feature, 30);
     assert_attrs(&repo, "refs/heads/main", &[MD_OFF, TXT_OFF]);
     refute_attrs(&repo, "refs/heads/my-feature", &[MD_OFF, TXT_OFF]);
+    // The lines that tracked them are gone.
+    let tracked = [
+        "*.md filter=lfs diff=lfs merge=lfs -text",
+        "*.txt filter=lfs diff=lfs merge=lfs -text",
+    ];
+    refute_attrs(&repo, "refs/heads/main", &tracked);
+    assert_attrs(&repo, "refs/heads/my-feature", &tracked);
 }
 
 /// Delete the local LFS objects, so export has to download them.
@@ -203,6 +210,26 @@ fn migrate_export_no_filter() {
         .has("One or more files must be specified with --include");
 
     assert_eq!(repo.rev_parse("main"), main, "main moved");
+}
+
+/// A working tree with uncommitted changes stops the export. No ref moves,
+/// and the changes stay.
+#[test]
+fn migrate_export_dirty_working_tree() {
+    let t = Test::new();
+    let repo = fixtures::single_local_branch_tracked(&t, Attrs::Plain);
+    let main = repo.rev_parse("main");
+    let md = oid(repo.read("a.md"));
+    repo.append("a.md", "changed");
+    let dirty = repo.read("a.md");
+
+    export(&repo, &["--include=*.md"])
+        .fails()
+        .has("working copy must not be dirty");
+
+    assert_eq!(repo.rev_parse("main"), main, "main moved");
+    repo.assert_pointer("refs/heads/main", "a.md", &md, 140);
+    assert_eq!(repo.read("a.md"), dirty);
 }
 
 #[test]

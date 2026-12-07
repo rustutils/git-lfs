@@ -254,6 +254,22 @@ fn migrate_info_above_threshold() {
     );
 }
 
+/// A row counts the files above the threshold out of all the files with
+/// that extension, and the percentage follows.
+#[test]
+fn migrate_info_above_threshold_with_a_smaller_file() {
+    let t = Test::new();
+    let repo = t.init("migrate-info-above-some");
+    repo.write("small.bin", sized("small.bin", 50));
+    repo.write("large.bin", sized("large.bin", 5000));
+    repo.commit_all("add small.bin and large.bin");
+    assert_info(
+        &repo,
+        &["--above=1kb"],
+        &[row(["*.bin", "5.0 KB", "1/2 files", "50%"])],
+    );
+}
+
 /// [`fixtures::multiple_local_branches`], with `b.bin` committed on
 /// `main`.
 fn with_bin(t: &Test) -> Repo<'_> {
@@ -328,6 +344,14 @@ fn migrate_info_empty_set() {
             "--exclude-ref=refs/heads/main",
         ],
     );
+}
+
+/// A repository with no commits has nothing to report.
+#[test]
+fn migrate_info_without_commits() {
+    let t = Test::new();
+    let repo = t.init("migrate-info-no-commits");
+    assert_info_empty(&repo, &[]);
 }
 
 #[test]
