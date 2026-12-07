@@ -2,13 +2,13 @@
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use git_lfs_pointer::{CopyError, Oid, Pointer};
 use git_lfs_store::Store;
 
 use crate::FetchError;
-use crate::error::{FileAction, FileError, FillError, Stages, copy};
+use crate::error::{FileAction, FileError};
+use crate::stages::{ExtensionRunError, FillError, Filter, RunError, Stages, copy};
 use crate::{ExtensionCommands, detect_pointer};
 
 /// Result of running the [`smudge`] filter on a piece of input.
@@ -45,7 +45,7 @@ pub enum SmudgeError {
     },
     /// A temporary file the extensions run through failed.
     #[error("can't run the smudge extensions")]
-    Extensions(#[source] FileError),
+    Stage(#[source] FileError),
     /// The store doesn't have the object, or has it with a different size.
     #[error("object {} (size {}) is not present in the local store", .0.oid, .0.size)]
     ObjectMissing(Pointer),
@@ -63,39 +63,46 @@ pub enum SmudgeError {
     /// The pointer names an extension that isn't in the configured list.
     #[error("extension '{name}' is not configured")]
     ExtensionNotConfigured { name: String },
-    /// An extension has an empty command.
-    #[error("extension {name:?} has no smudge command configured")]
-    ExtensionMissingCommand { name: String },
-    /// An extension's program couldn't be started.
-    #[error("can't start extension {name:?}")]
-    ExtensionSpawnFailed {
-        name: String,
-        #[source]
-        source: io::Error,
-    },
-    /// An extension's output couldn't be read, or waiting for it to exit
-    /// failed.
-    #[error("can't read the output of extension {name:?}")]
-    ExtensionIo {
-        name: String,
-        #[source]
-        source: io::Error,
-    },
-    /// An extension exited with a non-zero status.
-    #[error("extension {name:?} {}", crate::extension::exit_text(*status))]
-    ExtensionFailed { name: String, status: Option<i32> },
-    /// A stage's output didn't hash to the OID recorded in the pointer.
+    /// An extension failed.
+    #[error(transparent)]
+    Extension(#[from] ExtensionRunError),
+    /// The stored object doesn't hash to the pointer's OID.
     ///
-    /// Only checked for pointers with extensions. The stored object is
-    /// checked against the pointer's OID, and each extension's output
-    /// against the OID that stage had on the clean side. Nothing has been
+    /// Only checked for pointers with extensions, so a corrupt object isn't
+    /// reported as a mismatch in an extension's output. Nothing has been
     /// written when this is returned.
-    #[error("OID mismatch for {stage}: expected {expected}, got {actual}")]
-    OidMismatch {
-        stage: String,
+    #[error("OID mismatch for stored object {expected}: expected {expected}, got {actual}")]
+    ObjectOidMismatch {
+        /// The pointer's OID.
         expected: Oid,
+        /// The OID of the object's content.
         actual: Oid,
     },
+    /// An extension's output doesn't hash to the OID recorded in the
+    /// pointer, which is what that stage had on the clean side.
+    ///
+    /// Nothing has been written when this is returned.
+    #[error(
+        "OID mismatch for smudge output of extension {name:?}: \
+         expected {expected}, got {actual}"
+    )]
+    ExtensionOidMismatch {
+        /// The extension's name.
+        name: String,
+        /// The OID recorded in the pointer.
+        expected: Oid,
+        /// The OID of the extension's output.
+        actual: Oid,
+    },
+}
+
+impl From<RunError> for SmudgeError {
+    fn from(e: RunError) -> Self {
+        match e {
+            RunError::Extension(e) => Self::Extension(e),
+            RunError::File(e) => Self::Stage(e),
+        }
+    }
 }
 
 impl SmudgeError {
@@ -284,7 +291,7 @@ fn apply_smudge_chain<W: Write>(
     chain.reverse();
 
     let tmp_dir = store.tmp_dir();
-    let stages = Stages::new(&tmp_dir).map_err(SmudgeError::Extensions)?;
+    let stages = Stages::new(&tmp_dir).map_err(SmudgeError::Stage)?;
 
     // Check the stored object too, so a corrupt object isn't reported as a
     // mismatch in some extension's output.
@@ -294,70 +301,32 @@ fn apply_smudge_chain<W: Write>(
             oid: pointer.oid,
             source: FileError::new(FileAction::Read, store.object_path(pointer.oid), e),
         },
-        FillError::File(e) => SmudgeError::Extensions(e),
+        FillError::File(e) => SmudgeError::Stage(e),
     })?;
     if initial_oid != pointer.oid {
-        return Err(SmudgeError::OidMismatch {
-            stage: format!("stored object {}", pointer.oid),
+        return Err(SmudgeError::ObjectOidMismatch {
             expected: pointer.oid,
             actual: initial_oid,
         });
     }
 
-    for (ext, expected_out_oid) in &chain {
-        let (prog, args) =
-            crate::extension::extension_command(&ext.smudge, path).ok_or_else(|| {
-                SmudgeError::ExtensionMissingCommand {
-                    name: ext.name.clone(),
-                }
-            })?;
-        let mut command = Command::new(prog);
-        command
-            .args(&args)
-            .stdin(Stages::open(&current_tmp).map_err(SmudgeError::Extensions)?)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        if let Some(dir) = spawn_cwd {
-            command.current_dir(dir);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|e| SmudgeError::ExtensionSpawnFailed {
+    for &(ext, expected) in &chain {
+        let (next_tmp, actual) = stages.run(ext, Filter::Smudge, path, spawn_cwd, &current_tmp)?;
+        if actual != expected {
+            return Err(SmudgeError::ExtensionOidMismatch {
                 name: ext.name.clone(),
-                source: e,
-            })?;
-        let mut stdout = child.stdout.take().expect("piped stdout");
-
-        let extension_io = |source| SmudgeError::ExtensionIo {
-            name: ext.name.clone(),
-            source,
-        };
-        let (next_tmp, actual_oid) = stages.fill(&mut stdout).map_err(|e| match e {
-            FillError::Read(e) => extension_io(e),
-            FillError::File(e) => SmudgeError::Extensions(e),
-        })?;
-        let status = child.wait().map_err(extension_io)?;
-        if !status.success() {
-            return Err(SmudgeError::ExtensionFailed {
-                name: ext.name.clone(),
-                status: status.code(),
-            });
-        }
-        if actual_oid != *expected_out_oid {
-            return Err(SmudgeError::OidMismatch {
-                stage: format!("smudge output of extension {:?}", ext.name),
-                expected: *expected_out_oid,
-                actual: actual_oid,
+                expected,
+                actual,
             });
         }
         current_tmp = next_tmp;
     }
 
     // Written only once every extension's output has checked out.
-    let mut last = Stages::open(&current_tmp).map_err(SmudgeError::Extensions)?;
+    let mut last = Stages::open(&current_tmp).map_err(SmudgeError::Stage)?;
     copy(&mut last, output).map_err(|e| match e {
         CopyError::Read(e) => {
-            SmudgeError::Extensions(FileError::new(FileAction::Read, current_tmp.path(), e))
+            SmudgeError::Stage(FileError::new(FileAction::Read, current_tmp.path(), e))
         }
         CopyError::Write(e) => SmudgeError::Write(e),
     })?;
@@ -692,7 +661,10 @@ mod tests {
             &wrong,
         )
         .unwrap_err();
-        assert!(matches!(err, SmudgeError::OidMismatch { .. }), "{err:?}");
+        assert!(
+            matches!(err, SmudgeError::ExtensionOidMismatch { .. }),
+            "{err:?}"
+        );
         assert!(out.is_empty(), "wrote {out:?}");
     }
 

@@ -6,7 +6,8 @@ use std::path::Path;
 
 use git_lfs_pointer::CopyError;
 
-use crate::error::{FileAction, FileError, copy};
+use crate::error::{FileAction, FileError};
+use crate::stages::copy;
 
 /// The most of [`spool`]'s input kept in memory.
 ///

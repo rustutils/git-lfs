@@ -143,7 +143,7 @@ pub fn lfs_alternate_dirs(repo: &crate::Repo) -> Result<Vec<PathBuf>, Error> {
                 continue;
             }
             if let Some(raw) = unquote_alternate(trimmed) {
-                push(&path_from_bytes(&raw));
+                push(&crate::path_from_bytes(&raw));
             }
         }
     }
@@ -207,20 +207,6 @@ fn unquote_alternate(line: &str) -> Option<Cow<'_, [u8]>> {
         }
     }
     Some(Cow::Owned(out))
-}
-
-/// `bytes` as a path. Elsewhere than Unix, bytes that aren't UTF-8 are
-/// replaced.
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
-    }
-    #[cfg(not(unix))]
-    {
-        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
-    }
 }
 
 #[cfg(test)]

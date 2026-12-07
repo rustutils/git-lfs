@@ -134,10 +134,12 @@ pub fn filter_process(repo: &git_lfs_git::Repo, skip: bool) -> Outcome {
         stdin,
         stdout,
         &mut fetcher,
-        skip || skip_smudge_env(),
-        env::skip_download_errors(repo.config()),
-        &extensions,
-        &path_filter,
+        &git_lfs_filter::FilterProcessOptions {
+            skip_smudge: skip || skip_smudge_env(),
+            skip_download_errors: env::skip_download_errors(repo.config()),
+            extensions: &extensions,
+            smudge_path_filter: &path_filter,
+        },
     )?;
     fetcher.persist_access_mode();
     Ok(0)

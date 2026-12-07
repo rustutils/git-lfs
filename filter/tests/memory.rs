@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use git_lfs_filter::{SmudgeRequest, filter_process};
+use git_lfs_filter::{FilterProcessOptions, SmudgeRequest, filter_process};
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
@@ -150,10 +150,7 @@ fn run(command: &str) -> (Output, usize) {
         Session::new(command),
         &mut output,
         &mut |_: &Pointer, _: &SmudgeRequest| Err("no fetch in this test".into()),
-        false,
-        false,
-        &[],
-        &|_| true,
+        &FilterProcessOptions::default(),
     )
     .unwrap();
     let peak = PEAK.load(Ordering::Relaxed) - before;

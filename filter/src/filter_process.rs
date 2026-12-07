@@ -17,9 +17,11 @@ use git_lfs_git::pktline;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
+use bstr::{ByteSlice, ByteVec};
+
 use crate::{
     CleanError, ExtensionCommands, FetchError, SmudgeError, SmudgeOutcome, SpoolError, Spooled,
-    clean, detect_pointer, path_from_bytes, path_to_bytes, smudge_with_fetch, spool,
+    clean, detect_pointer, smudge_with_fetch, spool,
 };
 
 /// Why one clean or smudge request failed.
@@ -167,6 +169,39 @@ where
     }
 }
 
+/// What [`filter_process`] does with smudge requests.
+///
+/// Clean requests are unaffected. The default smudges every path, with
+/// no extensions.
+#[derive(Clone, Copy)]
+pub struct FilterProcessOptions<'a> {
+    /// Give Git the pointer back unchanged, as `GIT_LFS_SKIP_SMUDGE` asks.
+    pub skip_smudge: bool,
+    /// After a failed download, give Git the pointer with
+    /// `status=success`, so the checkout goes on, as
+    /// `lfs.skipdownloaderrors` asks.
+    pub skip_download_errors: bool,
+    /// The configured pointer extensions, which clean requests run too.
+    pub extensions: &'a [ExtensionCommands],
+    /// Whether to smudge a path, such as one `lfs.fetchexclude` doesn't
+    /// match.
+    ///
+    /// A path it returns false for gets the pointer back unchanged. It
+    /// gets the path with any bytes that aren't UTF-8 replaced.
+    pub smudge_path_filter: &'a dyn Fn(&str) -> bool,
+}
+
+impl Default for FilterProcessOptions<'_> {
+    fn default() -> Self {
+        Self {
+            skip_smudge: false,
+            skip_download_errors: false,
+            extensions: &[],
+            smudge_path_filter: &|_| true,
+        }
+    }
+}
+
 /// Serve Git's long-running filter protocol on `input` and `output`.
 ///
 /// `input` and `output` are usually stdin and stdout. Returns when Git
@@ -182,34 +217,28 @@ where
 /// `fetch` downloads missing objects, as for [`smudge_with_fetch`], and
 /// the objects of delayed requests. A closure that always fails makes every
 /// missing object a `status=error`.
-/// With `skip_download_errors` (`lfs.skipdownloaderrors`), a failed
-/// download instead gives Git the pointer with `status=success`, so the
-/// checkout goes on.
-///
-/// When `skip_smudge` is set (as by `GIT_LFS_SKIP_SMUDGE`), smudge requests
-/// get the pointer back unchanged. So do paths for which
-/// `smudge_path_filter` returns false. It gets the path with any bytes
-/// that aren't UTF-8 replaced. Clean requests are unaffected by either.
 ///
 /// Smudge requests whose content isn't a pointer are passed through, and
 /// their paths are logged in a warning at the end of the session, as files
 /// that should have been pointers.
-#[allow(clippy::too_many_arguments)]
 pub fn filter_process<R, W, F>(
     store: &Store,
     input: R,
     output: W,
     fetch: &mut F,
-    skip_smudge: bool,
-    skip_download_errors: bool,
-    extensions: &[ExtensionCommands],
-    smudge_path_filter: &dyn Fn(&str) -> bool,
+    options: &FilterProcessOptions,
 ) -> Result<(), FilterProcessError>
 where
     R: Read,
     W: Write,
     F: Fetch,
 {
+    let FilterProcessOptions {
+        skip_smudge,
+        skip_download_errors,
+        extensions,
+        smudge_path_filter,
+    } = *options;
     let mut reader = pktline::Reader::new(input);
     let mut writer = pktline::Writer::new(output);
 
@@ -322,7 +351,7 @@ where
                 }
                 for object in pending.drain(..) {
                     let mut line = b"pathname=".to_vec();
-                    line.extend_from_slice(&path_to_bytes(&object.pathname));
+                    line.extend_from_slice(&Vec::from_path_lossy(&object.pathname));
                     line.push(b'\n');
                     writer.write_data(&line)?;
                 }
@@ -413,8 +442,10 @@ struct Headers {
     /// Every header but `pathname`, with any bytes that aren't UTF-8
     /// replaced.
     map: HashMap<String, String>,
-    /// The `pathname` header, which needn't be UTF-8, or empty if there
-    /// wasn't one.
+    /// The `pathname` header, or empty if there wasn't one.
+    ///
+    /// It needn't be UTF-8. The bytes are kept on Unix. Elsewhere paths
+    /// are Unicode, so bytes that aren't UTF-8 are replaced.
     pathname: PathBuf,
 }
 
@@ -438,7 +469,7 @@ impl Headers {
         };
         let (key, value) = (&line[..eq], &line[eq + 1..]);
         if key == b"pathname" {
-            self.pathname = path_from_bytes(value);
+            self.pathname = value.to_path_lossy().into_owned();
         } else {
             self.map.insert(
                 String::from_utf8_lossy(key).into_owned(),
@@ -756,10 +787,10 @@ mod tests {
             Cursor::new(input),
             &mut output,
             &mut no_fetch,
-            false,
-            skip_download_errors,
-            &[],
-            &|_| true,
+            &FilterProcessOptions {
+                skip_download_errors,
+                ..Default::default()
+            },
         )
         .unwrap();
         output
@@ -773,10 +804,7 @@ mod tests {
             Cursor::new(input.build()),
             &mut Vec::new(),
             &mut no_fetch,
-            false,
-            false,
-            &[],
-            &|_| true,
+            &FilterProcessOptions::default(),
         )
         .unwrap_err();
         match err {
@@ -984,10 +1012,7 @@ mod tests {
                 assert_eq!(p.oid, parsed.oid);
                 Ok(())
             },
-            false,
-            false,
-            &[],
-            &|_| true,
+            &FilterProcessOptions::default(),
         )
         .unwrap();
 
@@ -1083,10 +1108,7 @@ mod tests {
             Cursor::new(input),
             &mut output,
             &mut fetcher,
-            false,
-            false,
-            &[],
-            &|_| true,
+            &FilterProcessOptions::default(),
         )
         .unwrap();
 
@@ -1212,10 +1234,10 @@ mod tests {
             Cursor::new(input),
             &mut output,
             &mut no_fetch,
-            false,
-            false,
-            &[extension],
-            &|_| true,
+            &FilterProcessOptions {
+                extensions: &[extension],
+                ..Default::default()
+            },
         )
         .unwrap();
         let failed = [
@@ -1245,10 +1267,7 @@ mod tests {
                 Cursor::new(input),
                 Vec::new(),
                 &mut no_fetch,
-                false,
-                false,
-                &[],
-                &|_| true,
+                &FilterProcessOptions::default(),
             );
             assert!(
                 matches!(&result, Err(FilterProcessError::Io(e)) if e.kind() == io::ErrorKind::UnexpectedEof),

@@ -2,13 +2,13 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use git_lfs_pointer::{Extension, ExtensionError, Oid, Pointer};
 use git_lfs_store::{Store, StoreError};
 use tempfile::NamedTempFile;
 
-use crate::error::{FileAction, FileError, FillError, Stages};
+use crate::error::{FileAction, FileError};
+use crate::stages::{ExtensionRunError, FillError, Filter, RunError, Stages};
 use crate::{ExtensionCommands, detect_pointer};
 
 /// Result of running the [`clean`] filter on a piece of input.
@@ -53,35 +53,25 @@ pub enum CleanError {
     Write(#[source] io::Error),
     /// A temporary file the extensions run through failed.
     #[error("can't run the clean extensions")]
-    Extensions(#[source] FileError),
+    Stage(#[source] FileError),
     /// The store couldn't insert the object.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// An extension has an empty command.
-    #[error("extension {name:?} has no clean command configured")]
-    ExtensionMissingCommand { name: String },
-    /// An extension's program couldn't be started, usually because it isn't
-    /// on `PATH`.
-    #[error("can't start extension {name:?}")]
-    ExtensionSpawnFailed {
-        name: String,
-        #[source]
-        source: io::Error,
-    },
-    /// An extension's output couldn't be read, or waiting for it to exit
-    /// failed.
-    #[error("can't read the output of extension {name:?}")]
-    ExtensionIo {
-        name: String,
-        #[source]
-        source: io::Error,
-    },
-    /// An extension exited with a non-zero status.
-    #[error("extension {name:?} {}", crate::extension::exit_text(*status))]
-    ExtensionFailed { name: String, status: Option<i32> },
+    /// An extension failed.
+    #[error(transparent)]
+    Extension(#[from] ExtensionRunError),
     /// An extension's name or priority can't be written to a pointer.
     #[error("can't record an extension in the pointer")]
     InvalidExtension(#[source] ExtensionError),
+}
+
+impl From<RunError> for CleanError {
+    fn from(e: RunError) -> Self {
+        match e {
+            RunError::Extension(e) => Self::Extension(e),
+            RunError::File(e) => Self::Stage(e),
+        }
+    }
 }
 
 /// Run the clean filter on `input` and write the pointer to `output`.
@@ -136,7 +126,7 @@ fn clean_content<R: Read, W: Write>(
     let chain = run_chain(&mut combined, path, extensions, &store.tmp_dir())?;
     // Stored only once every extension has succeeded and can be recorded.
     let recorded = build_pointer_extensions(extensions, &chain.input_oids)?;
-    let mut last = Stages::open(&chain.output).map_err(CleanError::Extensions)?;
+    let mut last = Stages::open(&chain.output).map_err(CleanError::Stage)?;
     let (oid, size) = store.insert(&mut last)?;
     let pointer = Pointer::with_extensions(oid, size, recorded);
     output
@@ -193,55 +183,22 @@ fn run_chain<R: Read>(
     extensions: &[&ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Chain, CleanError> {
-    let stages = Stages::new(tmp_dir).map_err(CleanError::Extensions)?;
+    let stages = Stages::new(tmp_dir).map_err(CleanError::Stage)?;
     let (mut current, mut oid) = stages.fill(input).map_err(|e| match e {
         FillError::Read(e) => CleanError::Read(e),
-        FillError::File(e) => CleanError::Extensions(e),
+        FillError::File(e) => CleanError::Stage(e),
     })?;
     let mut input_oids: Vec<Oid> = Vec::with_capacity(extensions.len());
 
     for ext in extensions {
         input_oids.push(oid);
-        let (prog, args) =
-            crate::extension::extension_command(&ext.clean, path).ok_or_else(|| {
-                CleanError::ExtensionMissingCommand {
-                    name: ext.name.clone(),
-                }
-            })?;
-        let mut child = Command::new(prog)
-            .args(&args)
-            .stdin(Stages::open(&current).map_err(CleanError::Extensions)?)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|e| CleanError::ExtensionSpawnFailed {
-                name: ext.name.clone(),
-                source: e,
-            })?;
-        let mut stdout = child.stdout.take().expect("piped stdout");
-        let extension_io = |source| CleanError::ExtensionIo {
-            name: ext.name.clone(),
-            source,
-        };
-        let (next, next_oid) = stages.fill(&mut stdout).map_err(|e| match e {
-            FillError::Read(e) => extension_io(e),
-            FillError::File(e) => CleanError::Extensions(e),
-        })?;
-        oid = next_oid;
-        let status = child.wait().map_err(extension_io)?;
-        if !status.success() {
-            return Err(CleanError::ExtensionFailed {
-                name: ext.name.clone(),
-                status: status.code(),
-            });
-        }
-        current = next;
+        (current, oid) = stages.run(ext, Filter::Clean, path, None, &current)?;
     }
 
     let size = current
         .as_file()
         .metadata()
-        .map_err(|e| CleanError::Extensions(FileError::new(FileAction::Read, current.path(), e)))?
+        .map_err(|e| CleanError::Stage(FileError::new(FileAction::Read, current.path(), e)))?
         .len();
     Ok(Chain {
         output: current,
@@ -522,7 +479,10 @@ mod tests {
             &exts,
         )
         .unwrap_err();
-        assert!(matches!(err, CleanError::ExtensionFailed { .. }), "{err:?}");
+        assert!(
+            matches!(err, CleanError::Extension(ExtensionRunError::Failed { .. })),
+            "{err:?}"
+        );
         // The output was the input, so its OID is the input's.
         let oid = Oid::digest(b"hello");
         assert!(!store.contains(oid), "the failed output was stored");
@@ -547,7 +507,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            matches!(err, CleanError::ExtensionFailed { .. }),
+            matches!(err, CleanError::Extension(ExtensionRunError::Failed { .. })),
             "got {err:?}"
         );
     }

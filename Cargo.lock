@@ -731,6 +731,7 @@ dependencies = [
 name = "git-lfs-filter"
 version = "0.17.0"
 dependencies = [
+ "bstr",
  "git-lfs-git",
  "git-lfs-pointer",
  "git-lfs-store",
