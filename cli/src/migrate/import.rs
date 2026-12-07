@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use git_lfs_pointer::{Oid, Pointer};
-use sha2::{Digest, Sha256};
 
 use super::pipeline::{ensure_working_copy_clean, refresh_working_tree};
 use super::transform::{Mode, Stats};
@@ -268,8 +267,7 @@ fn import_no_rewrite(
             continue;
         }
         let size = bytes.len() as u64;
-        let oid_bytes: [u8; 32] = Sha256::digest(&bytes).into();
-        let oid = Oid::from_bytes(oid_bytes);
+        let oid = Oid::digest(&bytes);
         store
             .insert_verified(oid, &mut bytes.as_slice())
             .map_err(MigrateError::Store)?;

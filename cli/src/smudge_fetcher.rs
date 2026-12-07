@@ -12,11 +12,13 @@
 //!   turn. The first one that works is used for the rest of the session.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::path::Path;
 
 use git_lfs_api::ObjectSpec;
 use git_lfs_filter::{DelayedObject, Fetch, FetchError, RequestError, SmudgeRequest};
 use git_lfs_git::endpoint::Operation;
-use git_lfs_pointer::Pointer;
+use git_lfs_pointer::{Oid, Pointer};
 use git_lfs_store::Store;
 
 use crate::fetcher::LfsFetcher;
@@ -59,7 +61,7 @@ impl SmudgeFetcher {
         if !self.search_all {
             return Err(err);
         }
-        trace("git: smudge: default remote failed. searching alternate remotes");
+        log::trace!("git: smudge: default remote failed. searching alternate remotes");
         let remotes = self.repo.remotes().unwrap_or_default().to_vec();
         let mut last = err;
         for remote in remotes {
@@ -70,7 +72,7 @@ impl SmudgeFetcher {
                     return Ok(());
                 }
                 Err(e) => {
-                    trace(&format!("git: download: remote failed {remote} {e}"));
+                    log::trace!("git: download: remote failed {remote} {e}");
                     last = e;
                 }
             }
@@ -89,22 +91,22 @@ impl SmudgeFetcher {
         let fetcher = match self.fetcher(self.remote.clone()) {
             Ok(fetcher) => fetcher,
             Err(e) => {
-                trace(&format!("filter-process: delayed download: {e}"));
+                log::trace!("filter-process: delayed download: {e}");
                 return;
             }
         };
-        let mut names: HashMap<git_lfs_pointer::Oid, &std::path::Path> = HashMap::new();
+        let mut names: HashMap<Oid, &Path> = HashMap::new();
         let mut specs = Vec::new();
         for object in objects {
             let pointer = &object.pointer;
-            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(pointer.oid) {
+            if let Entry::Vacant(entry) = names.entry(pointer.oid) {
                 specs.push(ObjectSpec::new(pointer.oid, pointer.size));
                 entry.insert(object.pathname.as_path());
             }
         }
         fetcher.set_progress_names(&names);
         if let Err(e) = fetcher.download_many(specs) {
-            trace(&format!("filter-process: delayed download: {e}"));
+            log::trace!("filter-process: delayed download: {e}");
         }
     }
 
@@ -170,7 +172,7 @@ impl Fetch for SmudgeFetcher {
 /// The remote is the part of the branch name before the first slash, so
 /// nothing is returned when a remote's name has a slash.
 fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<String> {
-    trace(&format!("git: treeish: {treeish:?}"));
+    log::trace!("git: treeish: {treeish:?}");
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(repo.cwd())
@@ -183,15 +185,11 @@ fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<S
     let (remote, _) = branch.split_once('/')?;
     let remotes = repo.remotes().unwrap_or_default();
     if remotes.iter().any(|r| r.contains('/')) {
-        trace(&format!(
+        log::trace!(
             "git: ref remote: cannot determine remote for ref {branch} since a remote name contains a slash"
-        ));
+        );
         return None;
     }
-    trace(&format!("git: working remote {remote}"));
+    log::trace!("git: working remote {remote}");
     Some(remote.to_owned())
-}
-
-fn trace(message: &str) {
-    log::trace!("{message}");
 }

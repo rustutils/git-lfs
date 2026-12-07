@@ -90,7 +90,7 @@ impl StorageAuth {
             query = query.without_path();
         }
         let creds = self.helper.fill(&query).ok().flatten()?;
-        let header = auth_from(&creds).header_value();
+        let header = Auth::from(&creds).header_value();
         self.filled
             .lock()
             .unwrap()
@@ -109,7 +109,7 @@ impl ActionAuth for StorageAuth {
 
     fn unauthorized(&self, access_url: &str, request_url: &str) -> Option<String> {
         if !self.is_basic(access_url) {
-            trace("setting repository access to basic");
+            log::trace!("setting repository access to basic");
             let key = format!("lfs.{access_url}.access");
             let _ = git_lfs_git::config::set(self.repo.cwd(), ConfigScope::Local, &key, "basic");
             self.basic
@@ -146,21 +146,4 @@ fn url_auth(url: &Url) -> Option<String> {
         password: password.to_owned(),
     }
     .header_value()
-}
-
-fn auth_from(creds: &Credentials) -> Auth {
-    match (&creds.authtype, &creds.credential) {
-        (Some(authtype), Some(credential)) => Auth::Custom {
-            authtype: authtype.clone(),
-            credential: credential.clone(),
-        },
-        _ => Auth::Basic {
-            username: creds.username.clone(),
-            password: creds.password.clone(),
-        },
-    }
-}
-
-fn trace(message: &str) {
-    log::trace!("{message}");
 }

@@ -19,13 +19,13 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Once;
 
 use git_lfs_api::Lock;
 use serde::Serialize;
 
-/// Path of the cache file for the repository at `cwd`.
+/// Path of the cache file for `repo`.
 pub fn cache_path(repo: &git_lfs_git::Repo) -> Result<PathBuf, git_lfs_git::Error> {
     Ok(repo.lfs_dir()?.join("cache").join("locks.json"))
 }
@@ -77,15 +77,7 @@ fn adopt_upstream(repo: &git_lfs_git::Repo) {
 
 /// Read the cached locks, or none if the file is missing or invalid.
 pub fn read(repo: &git_lfs_git::Repo) -> Vec<Lock> {
-    adopt_upstream(repo);
-    let Ok(path) = cache_path(repo) else {
-        return Vec::new();
-    };
-    let bytes = match fs::read(&path) {
-        Ok(b) => b,
-        Err(_) => return Vec::new(),
-    };
-    serde_json::from_slice::<Vec<Lock>>(&bytes).unwrap_or_default()
+    read_checked(repo).unwrap_or_default()
 }
 
 /// Read the cached locks, telling a cache that can't be read apart from
@@ -128,16 +120,7 @@ pub fn replace(repo: &git_lfs_git::Repo, locks: &[Lock]) {
 
 /// Remove the entry with `id`, if there is one.
 pub fn remove_by_id(repo: &git_lfs_git::Repo, id: &str) {
-    let Ok(path) = cache_path(repo) else {
-        return;
-    };
-    let mut locks = read(repo);
-    let before = locks.len();
-    locks.retain(|l| l.id != id);
-    if locks.len() == before {
-        return;
-    }
-    let _ = write(&path, &locks);
+    retain(repo, |l| l.id != id);
 }
 
 /// Remove every entry for `repo_relative_path`.
@@ -145,16 +128,20 @@ pub fn remove_by_id(repo: &git_lfs_git::Repo, id: &str) {
 /// Path-based unlock calls this as well as [`remove_by_id`], in case the
 /// cache has the path under a different id.
 pub fn remove_by_path(repo: &git_lfs_git::Repo, repo_relative_path: &str) {
-    let Ok(file) = cache_path(repo) else {
+    retain(repo, |l| l.path != repo_relative_path);
+}
+
+/// Keep the entries that `keep` accepts, writing only if some were dropped.
+fn retain(repo: &git_lfs_git::Repo, keep: impl Fn(&Lock) -> bool) {
+    let Ok(path) = cache_path(repo) else {
         return;
     };
     let mut locks = read(repo);
     let before = locks.len();
-    locks.retain(|l| l.path != repo_relative_path);
-    if locks.len() == before {
-        return;
+    locks.retain(keep);
+    if locks.len() != before {
+        let _ = write(&path, &locks);
     }
-    let _ = write(&file, &locks);
 }
 
 /// Path of the saved search results of `kind` for `refspec`.
@@ -170,7 +157,7 @@ pub fn search_path(
     let mut dir = repo.lfs_dir()?.join("cache").join("locks");
     if let Some(r) = refspec {
         dir.extend(Path::new(r).components().filter_map(|c| match c {
-            std::path::Component::Normal(name) => Some(name),
+            Component::Normal(name) => Some(name),
             _ => None,
         }));
     }

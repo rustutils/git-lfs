@@ -313,11 +313,7 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
                 })
                 .collect(),
         };
-        let mut buf = Vec::new();
-        let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
-        let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-        doc.serialize(&mut ser)?;
-        println!("{}", String::from_utf8_lossy(&buf));
+        crate::stdio::print_json_indented(&doc)?;
         return Ok(0);
     }
 

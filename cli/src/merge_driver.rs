@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::process::Command;
 
@@ -69,7 +69,7 @@ pub fn run<'a>(
     };
 
     let store = crate::open_store_with_alternates(repo)?;
-    let extensions = git_lfs_filter::ExtensionCommands::from_config(repo.config());
+    let extensions = ExtensionCommands::from_config(repo.config());
     let fetcher = LfsFetcher::from_repo(repo, &store)?;
 
     let tmp_dir = store.tmp_dir();
@@ -108,7 +108,6 @@ pub fn run<'a>(
         Path::new(current),
         &extensions,
     )?;
-    use std::io::Write;
     output_writer.flush()?;
 
     Ok(exit_status)
@@ -146,7 +145,6 @@ fn resolve_input(
         }
         Err(e) => return Err(e.into()),
     }
-    use std::io::Write;
     dst.flush()?;
     Ok(tmp)
 }
@@ -157,22 +155,21 @@ fn resolve_input(
 /// `subprocess.FormatPercentSequences`.
 fn format_percent_sequences(pattern: &str, replacements: &HashMap<char, String>) -> String {
     let mut out = String::with_capacity(pattern.len());
-    let mut state = 0;
-    for c in pattern.chars() {
-        if state == 0 && c == '%' {
-            state = 1;
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
             continue;
         }
-        if state == 1 {
-            state = 0;
-            if c == '%' {
-                out.push('%');
-            } else if let Some(val) = replacements.get(&c) {
-                out.push_str(&git_lfs_creds::shell_quote(val));
+        match chars.next() {
+            Some('%') => out.push('%'),
+            Some(key) => {
+                if let Some(val) = replacements.get(&key) {
+                    out.push_str(&git_lfs_creds::shell_quote(val));
+                }
             }
-            continue;
+            None => {}
         }
-        out.push(c);
     }
     out
 }
@@ -217,20 +214,5 @@ mod tests {
     fn unknown_specifier_dropped() {
         let r = HashMap::new();
         assert_eq!(format_percent_sequences("foo %Z bar", &r), "foo  bar");
-    }
-
-    #[test]
-    fn shell_quote_simple_passes_through() {
-        assert_eq!(
-            git_lfs_creds::shell_quote("simple_word.txt"),
-            "simple_word.txt"
-        );
-        assert_eq!(git_lfs_creds::shell_quote("/tmp/x"), "/tmp/x");
-    }
-
-    #[test]
-    fn shell_quote_complex_is_quoted() {
-        assert_eq!(git_lfs_creds::shell_quote("a b"), "'a b'");
-        assert_eq!(git_lfs_creds::shell_quote(""), "''");
     }
 }

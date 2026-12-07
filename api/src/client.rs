@@ -498,7 +498,7 @@ impl Client {
                     .await
                     .unwrap_or(Ok(None))
             {
-                *self.auth.lock().unwrap() = auth_from_creds(&c);
+                *self.auth.lock().unwrap() = Auth::from(&c);
                 *self.filled.lock().unwrap() = Some((self.cred_query(), c));
             }
         }
@@ -526,7 +526,7 @@ impl Client {
             let cred_url = self.cred_url_string();
             let filled = fill_for_endpoint(helper, query.clone(), &cred_url, ctx).await;
             if let Ok(Some(creds)) = filled {
-                *self.auth.lock().unwrap() = auth_from_creds(&creds);
+                *self.auth.lock().unwrap() = Auth::from(&creds);
                 *self.filled.lock().unwrap() = Some((query, creds));
             }
         }
@@ -635,7 +635,7 @@ impl Client {
                         });
                     }
                 };
-            *self.auth.lock().unwrap() = auth_from_creds(&creds);
+            *self.auth.lock().unwrap() = Auth::from(&creds);
             *self.filled.lock().unwrap() = Some((query, creds));
         }
 
@@ -784,22 +784,4 @@ async fn fill_for_endpoint(
             url: endpoint_str,
             source: Some(e),
         })
-}
-
-/// Turn filled credentials into an [`Auth`].
-///
-/// An `authtype` with a `credential` gives [`Auth::Custom`]. Anything else
-/// gives [`Auth::Basic`].
-fn auth_from_creds(c: &Credentials) -> Auth {
-    if let (Some(at), Some(cred)) = (&c.authtype, &c.credential) {
-        Auth::Custom {
-            authtype: at.clone(),
-            credential: cred.clone(),
-        }
-    } else {
-        Auth::Basic {
-            username: c.username.clone(),
-            password: c.password.clone(),
-        }
-    }
 }

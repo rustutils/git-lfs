@@ -241,14 +241,7 @@ fn emit_json(pointers: &[PointerEntry], store: &Store, cwd: &Path) -> Result<(),
             version: VERSION_LATEST,
         })
         .collect();
-    // Like upstream's encoder: one-space indent and a final newline.
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
-    let mut buf = Vec::new();
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    use serde::Serialize as _;
-    JsonOutput { files }.serialize(&mut ser)?;
-    buf.push(b'\n');
-    crate::stdio::write_stdout_bytes(&buf);
+    crate::stdio::print_json_indented(&JsonOutput { files })?;
     Ok(())
 }
 
@@ -257,9 +250,7 @@ fn file_present(cwd: &Path, p: &PointerEntry) -> bool {
     let Some(rel) = p.path.as_deref() else {
         return false;
     };
-    std::fs::metadata(cwd.join(rel))
-        .map(|m| m.is_file() && m.len() == p.size)
-        .unwrap_or(false)
+    std::fs::metadata(cwd.join(rel)).is_ok_and(|m| m.is_file() && m.len() == p.size)
 }
 
 /// Every ref, as revisions: the full ref name, or the object it points at

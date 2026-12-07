@@ -63,6 +63,19 @@ pub fn write_stdout_bytes(bytes: &[u8]) {
     handle(out.write_all(bytes).and_then(|()| out.flush()));
 }
 
+/// Print `doc` as JSON with a one-space indent and a final newline, as
+/// upstream's encoder does.
+pub fn print_json_indented<T: serde::Serialize + ?Sized>(doc: &T) -> serde_json::Result<()> {
+    let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    let mut buf = Vec::new();
+    doc.serialize(&mut serde_json::Serializer::with_formatter(
+        &mut buf, formatter,
+    ))?;
+    buf.push(b'\n');
+    write_stdout_bytes(&buf);
+    Ok(())
+}
+
 /// Flush stdout, so output that follows on stderr comes after it.
 pub fn flush_stdout() {
     handle(io::stdout().flush());

@@ -221,7 +221,7 @@ fn parse_encrypted(pem: &[u8]) -> Result<Option<EncryptedKey>, KeyError> {
     let data = base64::engine::general_purpose::STANDARD
         .decode(&body)
         .map_err(|_| KeyError::Malformed("bad base64"))?;
-    if data.is_empty() || data.len() % cipher.block_len() != 0 {
+    if data.is_empty() || !data.len().is_multiple_of(cipher.block_len()) {
         return Err(KeyError::Malformed("data isn't a whole number of blocks"));
     }
     Ok(Some(EncryptedKey {
@@ -233,7 +233,8 @@ fn parse_encrypted(pem: &[u8]) -> Result<Option<EncryptedKey>, KeyError> {
 }
 
 fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) {
+    // `from_str_radix` alone would take a sign.
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..s.len())

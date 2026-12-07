@@ -174,7 +174,7 @@ fn sorted_logs(dir: &Path) -> Vec<String> {
     };
     let mut names: Vec<String> = rd
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .filter_map(|e| e.file_name().to_str().map(str::to_owned))
         .collect();
     names.sort();

@@ -498,14 +498,7 @@ fn print_json_transfers(
             path: store.object_path(s.oid).display().to_string(),
         })
         .collect();
-    let doc = Doc { transfers };
-
-    let mut buf = Vec::new();
-    let formatter = serde_json::ser::PrettyFormatter::with_indent(b" ");
-    let mut ser = serde_json::Serializer::with_formatter(&mut buf, formatter);
-    serde::Serialize::serialize(&doc, &mut ser).map_err(FetchCommandError::Json)?;
-    buf.push(b'\n');
-    crate::stdio::write_stdout_bytes(&buf);
+    crate::stdio::print_json_indented(&Doc { transfers }).map_err(FetchCommandError::Json)?;
     Ok(())
 }
 

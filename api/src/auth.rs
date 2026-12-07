@@ -36,6 +36,23 @@ pub enum Auth {
     },
 }
 
+impl From<&git_lfs_creds::Credentials> for Auth {
+    /// An `authtype` with a `credential` gives [`Auth::Custom`]. Anything
+    /// else gives [`Auth::Basic`].
+    fn from(creds: &git_lfs_creds::Credentials) -> Self {
+        match (&creds.authtype, &creds.credential) {
+            (Some(authtype), Some(credential)) => Auth::Custom {
+                authtype: authtype.clone(),
+                credential: credential.clone(),
+            },
+            _ => Auth::Basic {
+                username: creds.username.clone(),
+                password: creds.password.clone(),
+            },
+        }
+    }
+}
+
 impl std::fmt::Debug for Auth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use git_lfs_creds::redact::Redacted;

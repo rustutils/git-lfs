@@ -12,17 +12,16 @@
 //! Both run when neither is given. Without a ref, HEAD is checked, and
 //! `--objects` also checks the objects of pointers staged in the index.
 
-use std::io::Read;
+use std::collections::HashSet;
 
 use git_lfs_git::AttrSet;
 use git_lfs_git::cat_file::CatFileBatch;
 use git_lfs_git::scanner::{
-    PointerEntry, scan_index_pointers, scan_pointers_with_args, scan_tree_blobs,
+    PointerEntry, TreeBlob, scan_index_pointers, scan_pointers_with_args, scan_tree_blobs,
 };
 
-use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer};
+use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer, copy_and_hash};
 use git_lfs_store::Store;
-use sha2::{Digest, Sha256};
 
 use crate::env::go_quote_bytes;
 use crate::error::{FileAction, FileError};
@@ -146,8 +145,7 @@ pub fn run(
         // The index is scanned after HEAD's objects are checked, as in
         // upstream.
         if refspec.is_none() {
-            let seen: std::collections::HashSet<_> =
-                pointers.iter().map(|e| (e.oid, e.path.clone())).collect();
+            let seen: HashSet<_> = pointers.iter().map(|e| (e.oid, e.path.clone())).collect();
             for entry in scan_index_pointers(repo, "HEAD")? {
                 if !seen.contains(&(entry.oid, entry.path.clone())) {
                     check(&entry, &mut corrupt_oids)?;
@@ -173,13 +171,16 @@ pub fn run(
             if !attrs.is_lfs_tracked(&path_str) {
                 continue;
             }
-            // Too big to be a pointer, so don't read it.
-            if (blob.size as usize) >= MAX_POINTER_SIZE {
+            let not_a_pointer = || {
                 println!(
                     "pointer: unexpectedGitObject: {} (treeish {}) should have been a pointer but was not",
                     go_quote_bytes(path_bytes),
                     blob.blob_oid,
                 );
+            };
+            // Too big to be a pointer, so don't read it.
+            if (blob.size as usize) >= MAX_POINTER_SIZE {
+                not_a_pointer();
                 unexpected += 1;
                 continue;
             }
@@ -188,11 +189,7 @@ pub fn run(
             };
             match Pointer::parse(&content.content) {
                 Err(_) => {
-                    println!(
-                        "pointer: unexpectedGitObject: {} (treeish {}) should have been a pointer but was not",
-                        go_quote_bytes(path_bytes),
-                        blob.blob_oid,
-                    );
+                    not_a_pointer();
                     unexpected += 1;
                 }
                 Ok(p) if !p.canonical => {
@@ -255,18 +252,18 @@ enum ObjectVerify {
 ///
 /// A `.gitattributes` blob missing from the object database is skipped.
 fn build_tree_attrs(
-    blobs: &[git_lfs_git::scanner::TreeBlob],
+    blobs: &[TreeBlob],
     batch: &mut CatFileBatch,
-) -> std::io::Result<AttrSet> {
+) -> Result<AttrSet, git_lfs_git::Error> {
     let mut attrs = AttrSet::empty();
     // Shallowest first, since the last file added wins.
-    let mut by_depth: Vec<&git_lfs_git::scanner::TreeBlob> = blobs
+    let mut by_depth: Vec<&TreeBlob> = blobs
         .iter()
         .filter(|b| b.path.file_name().is_some_and(|n| n == ".gitattributes"))
         .collect();
     by_depth.sort_by_key(|b| b.path.components().count());
     for blob in by_depth {
-        let Some(content) = batch.read(&blob.blob_oid).map_err(std::io::Error::other)? else {
+        let Some(content) = batch.read(&blob.blob_oid)? else {
             continue;
         };
         let dir = blob
@@ -295,24 +292,12 @@ fn verify_object(store: &Store, oid: Oid, size: u64) -> Result<ObjectVerify, Fsc
         }
         Err(e) => return Err(e.into()),
     };
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    let mut total: u64 = 0;
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|source| FsckError::ReadObject {
-                oid,
-                source: FileError::new(FileAction::Read, store.object_path(oid), source),
-            })?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        total += n as u64;
-    }
-    let computed: [u8; 32] = hasher.finalize().into();
-    if total != size || Oid::from_bytes(computed) != oid {
+    let (computed, total) =
+        copy_and_hash(&mut file, &mut std::io::sink()).map_err(|e| FsckError::ReadObject {
+            oid,
+            source: FileError::new(FileAction::Read, store.object_path(oid), e.into_io_error()),
+        })?;
+    if total != size || computed != oid {
         Ok(ObjectVerify::Corrupt)
     } else {
         Ok(ObjectVerify::Ok)
