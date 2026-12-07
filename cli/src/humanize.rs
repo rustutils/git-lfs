@@ -23,12 +23,23 @@ const UNITS: [(&str, u64); 12] = [
 /// The unit of each power of 1000, for [`format_bytes`].
 const SUFFIXES: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
 
+/// Why a size or a unit couldn't be parsed, in upstream's words.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum ParseBytesError {
+    /// The number isn't one. The message is Go's, from `strconv`.
+    #[error("strconv.ParseFloat: parsing {0:?}: invalid syntax")]
+    Number(String),
+    #[error("unknown unit: {0:?}")]
+    Unit(String),
+    #[error("number of bytes too large")]
+    TooLarge,
+}
+
 /// Parse a size such as `500`, `1.5mb`, `2 GiB`, or `1,000`.
 ///
 /// It's a number, in which commas are ignored, then an optional unit for
-/// [`parse_byte_unit`]. Without a number it's zero. The error is upstream's
-/// message.
-pub fn parse_bytes(s: &str) -> Result<u64, String> {
+/// [`parse_byte_unit`]. Without a number it's zero.
+pub fn parse_bytes(s: &str) -> Result<u64, ParseBytesError> {
     let is_number = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
     let split = s.find(|c| !is_number(c)).unwrap_or(s.len());
     let (number, unit) = s.split_at(split);
@@ -38,24 +49,24 @@ pub fn parse_bytes(s: &str) -> Result<u64, String> {
     } else {
         number
             .parse()
-            .map_err(|_| format!("strconv.ParseFloat: parsing \"{number}\": invalid syntax"))?
+            .map_err(|_| ParseBytesError::Number(number.clone()))?
     };
     let bytes = number * parse_byte_unit(unit)? as f64;
     if bytes >= u64::MAX as f64 {
-        return Err("number of bytes too large".into());
+        return Err(ParseBytesError::TooLarge);
     }
     Ok(bytes as u64)
 }
 
 /// The size in bytes of a unit such as `kb` or `MiB`, in any case, with
 /// spaces around it ignored. An empty unit is one byte.
-pub fn parse_byte_unit(unit: &str) -> Result<u64, String> {
+pub fn parse_byte_unit(unit: &str) -> Result<u64, ParseBytesError> {
     let unit = unit.trim().to_lowercase();
     UNITS
         .iter()
         .find(|(name, _)| *name == unit)
         .map(|(_, bytes)| *bytes)
-        .ok_or_else(|| format!("unknown unit: \"{unit}\""))
+        .ok_or(ParseBytesError::Unit(unit))
 }
 
 /// Format a size with the largest unit it fills, such as `999 B`,
@@ -135,19 +146,22 @@ mod tests {
 
     #[test]
     fn parse_bytes_rejects_what_upstream_rejects() {
-        let unknown = |unit: &str| Err(format!("unknown unit: \"{unit}\""));
-        assert_eq!(parse_bytes("1k"), unknown("k"));
-        assert_eq!(parse_bytes("1 M"), unknown("m"));
-        assert_eq!(parse_bytes("nonsense"), unknown("nonsense"));
-        assert_eq!(parse_bytes("-1"), unknown("-1"));
-        assert_eq!(parse_byte_unit("imag"), unknown("imag"));
+        let message = |size| parse_bytes(size).unwrap_err().to_string();
+        assert_eq!(message("1k"), "unknown unit: \"k\"");
+        assert_eq!(message("1 M"), "unknown unit: \"m\"");
+        assert_eq!(message("nonsense"), "unknown unit: \"nonsense\"");
+        assert_eq!(message("-1"), "unknown unit: \"-1\"");
         assert_eq!(
-            parse_bytes("1.5.3mb"),
-            Err("strconv.ParseFloat: parsing \"1.5.3\": invalid syntax".into())
+            parse_byte_unit("imag"),
+            Err(ParseBytesError::Unit("imag".into()))
+        );
+        assert_eq!(
+            message("1.5.3mb"),
+            "strconv.ParseFloat: parsing \"1.5.3\": invalid syntax"
         );
         assert_eq!(
             parse_bytes("99999999999999999999pb"),
-            Err("number of bytes too large".into())
+            Err(ParseBytesError::TooLarge)
         );
     }
 

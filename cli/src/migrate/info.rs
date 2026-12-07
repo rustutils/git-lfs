@@ -60,28 +60,20 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     if opts.refs.everything
         && (!opts.refs.include_ref.is_empty() || !opts.refs.exclude_ref.is_empty())
     {
-        return Err(MigrateError::Usage(
-            "Cannot use --everything with --include-ref or --exclude-ref".into(),
-        ));
+        return Err(MigrateError::EverythingWithRefFilters);
     }
     if opts.fixup {
         match opts.pointers {
             PointerMode::Follow => {
-                return Err(MigrateError::Usage(
-                    "Cannot use --fixup with --pointers=follow".into(),
-                ));
+                return Err(MigrateError::FixupWithPointers("follow"));
             }
             PointerMode::NoFollow => {
-                return Err(MigrateError::Usage(
-                    "Cannot use --fixup with --pointers=no-follow".into(),
-                ));
+                return Err(MigrateError::FixupWithPointers("no-follow"));
             }
             PointerMode::Ignore => {}
         }
         if !opts.include.is_empty() || !opts.exclude.is_empty() {
-            return Err(MigrateError::Usage(
-                "Cannot use --fixup with --include, --exclude".into(),
-            ));
+            return Err(MigrateError::FixupWithFilters);
         }
     }
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;

@@ -34,9 +34,28 @@ pub enum PushCommandError {
     /// The LFS endpoint couldn't be worked out.
     #[error("can't find the LFS endpoint")]
     Endpoint(#[source] git_lfs_git::endpoint::EndpointError),
-    /// An error whose message is shown as is.
-    #[error("{0}")]
-    Usage(String),
+    #[error("Invalid remote name: {0:?}")]
+    InvalidRemote(String),
+    /// The remote Git gave the pre-push hook isn't one. Upstream's wording
+    /// there has no colon.
+    #[error("Invalid remote name {0:?}")]
+    InvalidHookRemote(String),
+    #[error("Further command line arguments are ignored with --stdin")]
+    ArgsWithStdin,
+    #[error("Invalid ref argument: {0}")]
+    InvalidRef(String),
+    /// An `--object-id` argument is shorter than an OID.
+    #[error("too short object ID: {0:?}")]
+    ShortOid(String),
+    /// An `--object-id` argument isn't an OID.
+    #[error("invalid object ID: {0:?}")]
+    InvalidOid(String),
+    /// An `--object-id` object isn't in the local store.
+    #[error("object {0} not found in local LFS store")]
+    ObjectNotFound(Oid),
+    /// `git log` failed while listing the files of the pushed commits.
+    #[error("git log failed: {stderr}")]
+    GitLog { stderr: String },
     /// No refs or object IDs were given. Printed on stdout, with exit
     /// code 1, like upstream.
     #[error("{0}")]
@@ -73,17 +92,13 @@ pub fn push(
     opts: &PushOptions<'_>,
 ) -> Result<PushOutcome, PushCommandError> {
     if !is_remote_or_url(repo, remote) {
-        return Err(PushCommandError::Usage(format!(
-            "Invalid remote name: {remote:?}"
-        )));
+        return Err(PushCommandError::InvalidRemote(remote.to_owned()));
     }
 
     // With `--stdin`, nothing may follow the remote. Upstream stops
     // here too, whatever its message says.
     if opts.stdin && !opts.args.is_empty() {
-        return Err(PushCommandError::Usage(
-            "Further command line arguments are ignored with --stdin".into(),
-        ));
+        return Err(PushCommandError::ArgsWithStdin);
     }
     let effective_args = if opts.stdin {
         opts.stdin_lines
@@ -116,10 +131,9 @@ pub fn push(
         // of an error from `git rev-list`.
         for r in refs {
             if !is_resolvable_ref(repo.cwd(), &ref_args::rev(repo.cwd(), r)) {
-                return Err(PushCommandError::Usage(format!(
-                    "Invalid ref argument: {}",
-                    r.to_string_lossy()
-                )));
+                return Err(PushCommandError::InvalidRef(
+                    r.to_string_lossy().into_owned(),
+                ));
             }
         }
     }
@@ -197,9 +211,9 @@ fn push_by_oid(
         // This also links the object in from an alternate that has it.
         store.contains(oid);
         let path = store.object_path(oid);
-        let size = std::fs::metadata(&path).map(|m| m.len()).map_err(|_| {
-            PushCommandError::Usage(format!("object {oid} not found in local LFS store"))
-        })?;
+        let size = std::fs::metadata(&path)
+            .map(|m| m.len())
+            .map_err(|_| PushCommandError::ObjectNotFound(oid))?;
         to_upload.push(ObjectSpec::new(oid, size));
     }
 
@@ -262,12 +276,10 @@ fn uploaded_before(e: &git_lfs_filter::FetchError) -> &[Oid] {
 /// Parse an OID argument, with the error messages t-push.sh checks.
 fn parse_oid(raw: &str) -> Result<Oid, PushCommandError> {
     if raw.len() < 64 {
-        return Err(PushCommandError::Usage(format!(
-            "too short object ID: {raw:?}"
-        )));
+        return Err(PushCommandError::ShortOid(raw.to_owned()));
     }
     raw.parse::<Oid>()
-        .map_err(|_| PushCommandError::Usage(format!("invalid object ID: {raw:?}")))
+        .map_err(|_| PushCommandError::InvalidOid(raw.to_owned()))
 }
 
 /// Whether `name` is a configured remote, looks like a URL, or has an LFS
@@ -678,10 +690,9 @@ fn changed_paths_in_range(
         .output()
         .map_err(PushCommandError::Io)?;
     if !out.status.success() {
-        return Err(PushCommandError::Usage(format!(
-            "git log failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
+        return Err(PushCommandError::GitLog {
+            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        });
     }
     let mut seen: BTreeSet<String> = BTreeSet::new();
     for raw in out.stdout.split(|&b| b == 0) {

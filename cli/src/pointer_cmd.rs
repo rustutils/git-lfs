@@ -23,8 +23,14 @@ pub enum PointerError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Clean(#[from] CleanError),
-    #[error("{0}")]
-    Usage(String),
+    #[error("cannot combine --strict with --no-strict")]
+    StrictWithNoStrict,
+    #[error("cannot combine --check with --pointer")]
+    CheckWithPointer,
+    #[error("with --check, --file cannot be combined with --stdin")]
+    CheckFileWithStdin,
+    #[error("must specify either --file or --stdin with --check")]
+    CheckWithoutInput,
 }
 
 #[derive(Debug, Default)]
@@ -254,20 +260,14 @@ fn blob_oid(content: &[u8], sha256: bool) -> String {
 
 fn run_check(opts: &Options) -> Result<i32, PointerError> {
     if opts.strict && opts.no_strict {
-        return Err(PointerError::Usage(
-            "cannot combine --strict with --no-strict".into(),
-        ));
+        return Err(PointerError::StrictWithNoStrict);
     }
     if opts.pointer.is_some() {
-        return Err(PointerError::Usage(
-            "cannot combine --check with --pointer".into(),
-        ));
+        return Err(PointerError::CheckWithPointer);
     }
     let bytes = match (&opts.file, opts.stdin) {
         (Some(_), true) => {
-            return Err(PointerError::Usage(
-                "with --check, --file cannot be combined with --stdin".into(),
-            ));
+            return Err(PointerError::CheckFileWithStdin);
         }
         (Some(path), false) => std::fs::read(path)?,
         (None, true) => {
@@ -276,9 +276,7 @@ fn run_check(opts: &Options) -> Result<i32, PointerError> {
             buf
         }
         (None, false) => {
-            return Err(PointerError::Usage(
-                "must specify either --file or --stdin with --check".into(),
-            ));
+            return Err(PointerError::CheckWithoutInput);
         }
     };
     match Pointer::parse(&bytes) {
@@ -353,7 +351,7 @@ mod tests {
             ..Default::default()
         };
         let err = run_check(&opts).unwrap_err();
-        assert!(matches!(err, PointerError::Usage(_)));
+        assert!(matches!(err, PointerError::StrictWithNoStrict));
     }
 
     #[test]
@@ -365,7 +363,7 @@ mod tests {
             ..Default::default()
         };
         let err = run_check(&opts).unwrap_err();
-        assert!(matches!(err, PointerError::Usage(_)), "got {err:?}");
+        assert!(matches!(err, PointerError::CheckWithPointer), "got {err:?}");
     }
 
     #[test]
@@ -375,7 +373,10 @@ mod tests {
             ..Default::default()
         };
         let err = run_check(&opts).unwrap_err();
-        assert!(matches!(err, PointerError::Usage(_)), "got {err:?}");
+        assert!(
+            matches!(err, PointerError::CheckWithoutInput),
+            "got {err:?}"
+        );
     }
 
     #[test]

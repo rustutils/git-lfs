@@ -144,11 +144,35 @@ pub enum MigrateError {
     /// A `--no-rewrite` path isn't tracked with Git LFS.
     #[error("File {0} did not match any Git LFS filters in '.gitattributes'")]
     NotTracked(String),
-    /// A usage error, printed without the `git-lfs:` prefix.
-    ///
-    /// The migrate shell tests compare these messages exactly.
-    #[error("{0}")]
-    Usage(String),
+    /// Run outside any repository.
+    #[error("Not in a Git repository.")]
+    NotInRepo,
+    /// `--everything` was given with refs to migrate.
+    #[error("Cannot use --everything with explicit reference arguments")]
+    EverythingWithRefs,
+    /// `--everything` was given with `--include-ref` or `--exclude-ref`.
+    #[error("Cannot use --everything with --include-ref or --exclude-ref")]
+    EverythingWithRefFilters,
+    /// `migrate info --fixup` was given with a `--pointers` mode that
+    /// reads pointers.
+    #[error("Cannot use --fixup with --pointers={0}")]
+    FixupWithPointers(&'static str),
+    /// The working tree has changes, and the user didn't agree to lose
+    /// them.
+    #[error("working copy must not be dirty")]
+    DirtyWorkingCopy,
+    /// The `--pointers` value isn't one of `follow`, `no-follow` and
+    /// `ignore`.
+    #[error("Unsupported --pointers option value: {0:?}")]
+    PointersValue(String),
+    /// `--above` for `migrate import` isn't a size. Upstream's wording,
+    /// which starts in lowercase for `migrate info`.
+    #[error("Cannot parse --above=<n>: {0}")]
+    ImportAbove(#[source] crate::humanize::ParseBytesError),
+    #[error("cannot parse --above=<n>: {0}")]
+    InfoAbove(#[source] crate::humanize::ParseBytesError),
+    #[error("cannot parse --unit=<unit>: {0}")]
+    InfoUnit(#[source] crate::humanize::ParseBytesError),
 }
 
 /// What a Git command a migration ran was for.
@@ -273,9 +297,7 @@ fn resolve_refs(
 ) -> Result<(Vec<OsString>, Vec<OsString>), MigrateError> {
     if sel.everything {
         if !sel.branches.is_empty() {
-            return Err(MigrateError::Usage(
-                "Cannot use --everything with explicit reference arguments".into(),
-            ));
+            return Err(MigrateError::EverythingWithRefs);
         }
         return Ok((all_local_refs(repo.cwd())?, Vec::new()));
     }

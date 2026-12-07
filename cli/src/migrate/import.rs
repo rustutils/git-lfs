@@ -56,9 +56,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     if opts.refs.everything
         && (!opts.refs.include_ref.is_empty() || !opts.refs.exclude_ref.is_empty())
     {
-        return Err(MigrateError::Usage(
-            "Cannot use --everything with --include-ref or --exclude-ref".into(),
-        ));
+        return Err(MigrateError::EverythingWithRefFilters);
     }
 
     // Every mode checks first, as upstream does.

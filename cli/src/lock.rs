@@ -23,10 +23,18 @@ use crate::lockable;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LockCommandError {
-    /// Options that can't be used together, or no saved search for
-    /// `--cached`. Printed as is, with exit code 2, like upstream's `Exit`.
-    #[error("{0}")]
-    Usage(String),
+    #[error("--cached option can't be combined with {0}")]
+    CachedWith(&'static str),
+    #[error("--verify option can't be combined with {0}")]
+    VerifyWith(&'static str),
+    /// `--cached` found no saved search. Upstream's wording, as for the
+    /// two below.
+    #[error("Error while retrieving locks: no cached locks present")]
+    NoCachedLocks,
+    #[error("Error while retrieving locks: {0}")]
+    ReadCachedLocks(#[source] std::io::Error),
+    #[error("Error while retrieving locks: {0}")]
+    ParseCachedLocks(#[source] serde_json::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     /// Neither or both of `--id` and paths were given. Upstream's wording,
@@ -173,21 +181,15 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
             None
         };
         if let Some(other) = conflict {
-            return Err(LockCommandError::Usage(format!(
-                "--cached option can't be combined with {other}"
-            )));
+            return Err(LockCommandError::CachedWith(other));
         }
     }
     if opts.verify {
         if opts.path.is_some() || opts.id.is_some() {
-            return Err(LockCommandError::Usage(
-                "--verify option can't be combined with filters".into(),
-            ));
+            return Err(LockCommandError::VerifyWith("filters"));
         }
         if opts.local {
-            return Err(LockCommandError::Usage(
-                "--verify option can't be combined with --local".into(),
-            ));
+            return Err(LockCommandError::VerifyWith("--local"));
         }
     }
 
@@ -218,17 +220,11 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
     let saved = lock_cache::search_path(repo, refspec.as_deref(), kind)?;
 
     if opts.cached {
-        let bytes = std::fs::read(&saved).map_err(|e| {
-            let reason = if e.kind() == std::io::ErrorKind::NotFound {
-                "no cached locks present".to_owned()
-            } else {
-                e.to_string()
-            };
-            LockCommandError::Usage(format!("Error while retrieving locks: {reason}"))
+        let bytes = std::fs::read(&saved).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => LockCommandError::NoCachedLocks,
+            _ => LockCommandError::ReadCachedLocks(e),
         })?;
-        let bad = |e: serde_json::Error| {
-            LockCommandError::Usage(format!("Error while retrieving locks: {e}"))
-        };
+        let bad = LockCommandError::ParseCachedLocks;
         if opts.verify {
             let resp: VerifyJsonOutput = serde_json::from_slice(&bytes).map_err(bad)?;
             print_verify(&resp, opts.json)?;

@@ -682,11 +682,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     eprintln!("{e}");
                     return Ok(2);
                 }
-                Err(fetch::FetchCommandError::Usage(msg)) => {
-                    // Like upstream's `Exit`.
-                    eprintln!("{msg}");
-                    return Ok(2);
-                }
                 Err(e) => return Err(e.into()),
             }
         }
@@ -737,11 +732,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
             let outcome = match push::push(repo, &remote, &opts) {
                 Ok(outcome) => outcome,
-                Err(push::PushCommandError::Usage(msg)) => {
-                    // Like upstream's `Exit`.
-                    eprintln!("{msg}");
-                    return Ok(2);
-                }
                 Err(e @ push::PushCommandError::MissingArgument(_)) => {
                     println!("{e}");
                     return Ok(1);
@@ -882,8 +872,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
         Command::Migrate(_) if !repo.exists() => {
             // Upstream fails here too, with whichever Git command it
             // runs first.
-            let error = migrate::MigrateError::Usage("Not in a Git repository.".into());
-            return Ok(handle_migrate_error(error));
+            return Ok(handle_migrate_error(migrate::MigrateError::NotInRepo));
         }
         Command::Migrate(MigrateArgs { cmd: Some(cmd) }) => match cmd {
             MigrateCmd::Export(MigrateExportArgs {
@@ -940,8 +929,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 let above_bytes = match humanize::parse_bytes(&above) {
                     Ok(bytes) => bytes,
                     Err(e) => {
-                        let message = format!("Cannot parse --above=<n>: {e}");
-                        return Ok(handle_migrate_error(migrate::MigrateError::Usage(message)));
+                        return Ok(handle_migrate_error(migrate::MigrateError::ImportAbove(e)));
                     }
                 };
                 let (branches, paths) = if no_rewrite {
@@ -999,26 +987,24 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                     Some("no-follow") => migrate::PointerMode::NoFollow,
                     Some("ignore") => migrate::PointerMode::Ignore,
                     Some(other) => {
-                        return Ok(handle_migrate_error(migrate::MigrateError::Usage(format!(
-                            "Unsupported --pointers option value: {other:?}"
-                        ))));
+                        return Ok(handle_migrate_error(migrate::MigrateError::PointersValue(
+                            other.to_owned(),
+                        )));
                     }
                     // `--fixup` looks for files that should be pointers
                     // but aren't, so it ignores pointers.
                     None if fixup => migrate::PointerMode::Ignore,
                     None => migrate::PointerMode::Follow,
                 };
-                let usage = |message: String| {
-                    Ok(handle_migrate_error(migrate::MigrateError::Usage(message)))
-                };
+                let usage = |e| Ok(handle_migrate_error(e));
                 let above_bytes = match humanize::parse_bytes(&above) {
                     Ok(bytes) => bytes,
-                    Err(e) => return usage(format!("cannot parse --above=<n>: {e}")),
+                    Err(e) => return usage(migrate::MigrateError::InfoAbove(e)),
                 };
                 let unit_bytes = match unit.as_deref().map(humanize::parse_byte_unit) {
                     None => None,
                     Some(Ok(bytes)) => Some(bytes),
-                    Some(Err(e)) => return usage(format!("cannot parse --unit=<unit>: {e}")),
+                    Some(Err(e)) => return usage(migrate::MigrateError::InfoUnit(e)),
                 };
                 let opts = migrate::InfoOptions {
                     refs: migrate::RefSelection {
@@ -1067,11 +1053,6 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 Err(checkout::CheckoutError::NotInRepo) => {
                     println!("Not in a Git repository.");
                     return Ok(128);
-                }
-                Err(checkout::CheckoutError::Usage(msg)) => {
-                    // Upstream's `Exit` prints to stderr and exits 2.
-                    eprintln!("{msg}");
-                    return Ok(2);
                 }
                 Err(e) => return Err(e.into()),
             }
@@ -1195,14 +1176,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 cached,
                 json,
             };
-            match lock::locks(repo, &opts) {
-                Ok(()) => {}
-                Err(lock::LockCommandError::Usage(msg)) => {
-                    eprintln!("{msg}");
-                    return Ok(2);
-                }
-                Err(e) => return Err(e.into()),
-            }
+            lock::locks(repo, &opts)?;
         }
         Command::Unlock(UnlockArgs {
             paths,

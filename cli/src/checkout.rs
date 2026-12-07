@@ -65,11 +65,12 @@ pub enum CheckoutError {
     /// Run outside any repository. t-checkout.sh checks this message.
     #[error("Not in a Git repository.")]
     NotInRepo,
-    /// Invalid combination of `--to`, `--base`, `--ours`, and `--theirs`.
-    ///
-    /// `main.rs` prints the message to stderr and exits 2, like upstream.
-    #[error("{0}")]
-    Usage(String),
+    #[error("at most one of --base, --theirs, and --ours is allowed")]
+    ManyStages,
+    #[error("--to and exactly one of --theirs, --ours, and --base must be used together")]
+    ToWithoutStage,
+    #[error("--to requires exactly one Git LFS object file path")]
+    ToWithoutOnePath,
     #[error(transparent)]
     Checkout(#[from] crate::checkout_file::CheckoutError),
     /// The blob to check out isn't a pointer.
@@ -291,9 +292,7 @@ fn which_stage(opts: &Options) -> Result<Option<u8>, CheckoutError> {
         .filter_map(|(set, stage)| set.then_some(stage));
     let stage = chosen.next();
     if chosen.next().is_some() {
-        return Err(CheckoutError::Usage(
-            "at most one of --base, --theirs, and --ours is allowed".into(),
-        ));
+        return Err(CheckoutError::ManyStages);
     }
     Ok(stage)
 }
@@ -310,14 +309,10 @@ fn run_to_conflict(
     stage: Option<u8>,
 ) -> Result<(), CheckoutError> {
     let (Some(to), Some(stage)) = (opts.to.as_deref(), stage) else {
-        return Err(CheckoutError::Usage(
-            "--to and exactly one of --theirs, --ours, and --base must be used together".into(),
-        ));
+        return Err(CheckoutError::ToWithoutStage);
     };
     if opts.paths.len() != 1 {
-        return Err(CheckoutError::Usage(
-            "--to requires exactly one Git LFS object file path".into(),
-        ));
+        return Err(CheckoutError::ToWithoutOnePath);
     }
     let file_arg = &opts.paths[0];
 

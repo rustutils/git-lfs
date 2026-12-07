@@ -37,9 +37,7 @@ pub fn pre_push<R: BufRead>(
     }
 
     if !is_acceptable_remote(repo, remote) {
-        return Err(PushCommandError::Usage(format!(
-            "Invalid remote name {remote:?}"
-        )));
+        return Err(PushCommandError::InvalidHookRemote(remote.to_owned()));
     }
 
     let mut updates: Vec<RefUpdate> = Vec::new();

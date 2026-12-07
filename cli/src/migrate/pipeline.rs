@@ -236,7 +236,7 @@ pub fn ensure_working_copy_clean(repo: &git_lfs_git::Repo, yes: bool) -> Result<
     }
     let proceed = yes || confirm_override(std::io::stdin().lock(), &mut std::io::stderr())?;
     if !proceed {
-        return Err(MigrateError::Usage("working copy must not be dirty".into()));
+        return Err(MigrateError::DirtyWorkingCopy);
     }
     eprintln!("changes in your working copy will be overridden ...");
     Ok(())

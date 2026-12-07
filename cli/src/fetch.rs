@@ -42,9 +42,29 @@ pub enum FetchCommandError {
     Json(#[source] serde_json::Error),
     #[error("fetch failed: {0}")]
     Fetch(#[source] git_lfs_filter::FetchError),
-    /// An error whose message is shown as is.
-    #[error("{0}")]
-    Usage(String),
+    #[error("Further command line arguments are ignored with --stdin")]
+    ArgsWithStdin,
+    #[error("Invalid remote name: {0:?}")]
+    InvalidRemote(String),
+    #[error("Invalid ref argument: {0}")]
+    InvalidRef(String),
+    #[error("Cannot combine --json with --prune")]
+    JsonWithPrune,
+    #[error("Cannot combine --all with --recent")]
+    AllWithRecent,
+    #[error("Cannot combine --all with --include or --exclude")]
+    AllWithFilters,
+    /// An `--include` or `--exclude` pattern has a `[` without its `]`.
+    #[error("invalid pattern {0:?}: unclosed character class")]
+    UnclosedClass(String),
+    /// The directory for the first object couldn't be created. Upstream's
+    /// wording, with the reason on the same line.
+    #[error("error trying to create local storage directory in {dir:?}: {source}")]
+    StorageDir {
+        dir: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     /// Run outside any repository.
     #[error("Not in a Git repository.")]
     NotInRepo,
@@ -101,9 +121,7 @@ pub fn fetch(
     // allowed is the remote. Upstream stops here too, whatever its
     // message says.
     if opts.stdin && opts.args.len() > 1 {
-        return Err(FetchCommandError::Usage(
-            "Further command line arguments are ignored with --stdin".into(),
-        ));
+        return Err(FetchCommandError::ArgsWithStdin);
     }
     let effective_args = if opts.stdin {
         opts.stdin_lines
@@ -134,10 +152,9 @@ pub fn fetch(
             Some((first, []))
                 if !is_resolvable_ref(repo.cwd(), &crate::ref_args::rev(repo.cwd(), first)) =>
             {
-                return Err(FetchCommandError::Usage(format!(
-                    "Invalid remote name: {:?}",
-                    first.to_string_lossy()
-                )));
+                return Err(FetchCommandError::InvalidRemote(
+                    first.to_string_lossy().into_owned(),
+                ));
             }
             _ => (None, revs(effective_args)),
         }
@@ -147,27 +164,19 @@ pub fn fetch(
     // message, which t-fetch.sh checks.
     for r in &ref_args {
         if !is_resolvable_ref(repo.cwd(), r) {
-            return Err(FetchCommandError::Usage(format!(
-                "Invalid ref argument: {r}"
-            )));
+            return Err(FetchCommandError::InvalidRef(r.clone()));
         }
     }
 
     // Upstream refuses these combinations, in this order.
     if opts.json && opts.prune {
-        return Err(FetchCommandError::Usage(
-            "Cannot combine --json with --prune".into(),
-        ));
+        return Err(FetchCommandError::JsonWithPrune);
     }
     if opts.all && opts.recent {
-        return Err(FetchCommandError::Usage(
-            "Cannot combine --all with --recent".into(),
-        ));
+        return Err(FetchCommandError::AllWithRecent);
     }
     if opts.all && (!opts.include.is_empty() || !opts.exclude.is_empty()) {
-        return Err(FetchCommandError::Usage(
-            "Cannot combine --all with --include or --exclude".into(),
-        ));
+        return Err(FetchCommandError::AllWithFilters);
     }
 
     if opts.all {
@@ -325,12 +334,12 @@ pub fn fetch(
     if let Some(spec) = to_fetch.first() {
         let dir = store.object_path(spec.oid);
         if let Some(parent) = dir.parent()
-            && let Err(e) = std::fs::create_dir_all(parent)
+            && let Err(source) = std::fs::create_dir_all(parent)
         {
-            return Err(FetchCommandError::Usage(format!(
-                "error trying to create local storage directory in {:?}: {e}",
-                parent.display()
-            )));
+            return Err(FetchCommandError::StorageDir {
+                dir: parent.to_owned(),
+                source,
+            });
         }
     }
 
@@ -558,9 +567,7 @@ pub(crate) fn pattern_set(
         return Ok(None);
     }
     if let Some(pat) = raw.iter().find(|p| has_unclosed_bracket(p)) {
-        return Err(FetchCommandError::Usage(format!(
-            "invalid pattern {pat:?}: unclosed character class"
-        )));
+        return Err(FetchCommandError::UnclosedClass((*pat).to_owned()));
     }
     Ok(Some(PathPatterns::new(
         raw,
