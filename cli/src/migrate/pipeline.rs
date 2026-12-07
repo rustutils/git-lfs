@@ -37,8 +37,7 @@ pub fn run_pipeline(
 ) -> Result<Stats, MigrateError> {
     transform_opts.cwd = cwd.to_path_buf();
     let (mut export, export_cmd) = spawn_fast_export(cwd, include_refs, exclude_refs)?;
-    let (mut import, import_cmd) =
-        spawn_fast_import(cwd, marks_path.map(PathBuf::from).as_deref())?;
+    let (mut import, import_cmd) = spawn_fast_import(cwd, marks_path)?;
 
     let export_stdout = export.stdout.take().expect("piped");
     let mut import_stdin = import.stdin.take().expect("piped");
@@ -150,9 +149,7 @@ fn spawn_fast_export(
     if fast_export_has_signed_commits() {
         cmd.arg("--signed-commits=verbatim");
     }
-    for r in include {
-        cmd.arg(r);
-    }
+    cmd.args(include);
     for r in exclude {
         let mut not = OsString::from("^");
         not.push(r);
@@ -176,7 +173,9 @@ fn spawn_fast_import(
         .arg(cwd)
         .args(["fast-import", "--force", "--quiet"]);
     if let Some(p) = marks_path {
-        cmd.arg(format!("--export-marks={}", p.display()));
+        let mut marks = OsString::from("--export-marks=");
+        marks.push(p);
+        cmd.arg(marks);
     }
     // Nothing reads its stdout, so a pipe there could fill up and
     // block it.
@@ -205,17 +204,9 @@ fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::
 ///
 /// This overwrites uncommitted changes to tracked files. Does nothing in
 /// a bare repository or with no HEAD.
-pub fn refresh_working_tree(cwd: &Path) -> Result<(), MigrateError> {
-    if !git_lfs_git::refs::head_exists(cwd)? {
-        return Ok(());
-    }
-    let bare = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output()
-        .map_err(MigrateError::Io)?;
-    if bare.status.success() && String::from_utf8_lossy(&bare.stdout).trim() == "true" {
+pub fn refresh_working_tree(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
+    let cwd = repo.cwd();
+    if repo.is_bare() || !git_lfs_git::refs::head_exists(cwd)? {
         return Ok(());
     }
     let mut checkout = Command::new("git");
@@ -239,8 +230,8 @@ pub fn refresh_working_tree(cwd: &Path) -> Result<(), MigrateError> {
 /// changes. Like upstream, this asks on stderr and reads the answer from
 /// stdin, and anything but yes refuses. `yes` (`--yes`) skips the
 /// question.
-pub fn ensure_working_copy_clean(cwd: &Path, yes: bool) -> Result<(), MigrateError> {
-    if !working_tree_dirty(cwd)? {
+pub fn ensure_working_copy_clean(repo: &git_lfs_git::Repo, yes: bool) -> Result<(), MigrateError> {
+    if !working_tree_dirty(repo)? {
         return Ok(());
     }
     let proceed = yes || confirm_override(std::io::stdin().lock(), &mut std::io::stderr())?;
@@ -283,20 +274,14 @@ fn confirm_override(
 /// Whether tracked files have uncommitted changes.
 ///
 /// Always false in a bare repository.
-pub fn working_tree_dirty(cwd: &Path) -> Result<bool, MigrateError> {
-    let bare_out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output()
-        .map_err(MigrateError::Io)?;
-    if bare_out.status.success() && String::from_utf8_lossy(&bare_out.stdout).trim() == "true" {
+pub fn working_tree_dirty(repo: &git_lfs_git::Repo) -> Result<bool, MigrateError> {
+    if repo.is_bare() {
         return Ok(false);
     }
     let mut status = Command::new("git");
     status
         .arg("-C")
-        .arg(cwd)
+        .arg(repo.cwd())
         // Untracked files don't count, as upstream. The shell tests
         // often write a log file into the working tree first.
         .args(["status", "--porcelain", "--untracked-files=no"]);
@@ -311,25 +296,8 @@ pub fn working_tree_dirty(cwd: &Path) -> Result<bool, MigrateError> {
 
 /// Read the repository's `info/attributes`, or `None` if it's missing
 /// or unreadable.
-pub(super) fn read_info_attrs(cwd: &Path) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--git-path", "info/attributes"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let raw = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if raw.is_empty() {
-        return None;
-    }
-    let path = if Path::new(&raw).is_absolute() {
-        PathBuf::from(raw)
-    } else {
-        cwd.join(raw)
-    };
+pub(super) fn read_info_attrs(repo: &git_lfs_git::Repo) -> Option<Vec<u8>> {
+    let path = repo.common_dir().ok()?.join("info").join("attributes");
     std::fs::read(path).ok()
 }
 

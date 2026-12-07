@@ -206,13 +206,16 @@ mod tests {
         out
     }
 
+    /// Check that writing the commands read from `input` and reading
+    /// them back gives the same commands.
+    fn assert_round_trips(input: &[u8]) {
+        assert_eq!(read_back(input), read_back(&round_trip(input)));
+    }
+
     #[test]
     fn round_trip_simple_blob() {
         let input = b"blob\nmark :1\ndata 5\nhello\n";
-        let cmds_in = read_back(input);
-        let bytes = round_trip(input);
-        let cmds_out = read_back(&bytes);
-        assert_eq!(cmds_in, cmds_out);
+        assert_round_trips(input);
     }
 
     #[test]
@@ -220,10 +223,7 @@ mod tests {
         let mut input = b"blob\nmark :1\ndata 4\n".to_vec();
         input.extend_from_slice(&[0u8, b'\n', 0xff, 0u8]);
         input.push(b'\n');
-        let cmds_in = read_back(&input);
-        let bytes = round_trip(&input);
-        let cmds_out = read_back(&bytes);
-        assert_eq!(cmds_in, cmds_out);
+        assert_round_trips(&input);
     }
 
     #[test]
@@ -239,10 +239,7 @@ mod tests {
                       M 100644 :1 a.txt\n\
                       M 100644 :3 b/c.txt\n\
                       \n";
-        let cmds_in = read_back(input);
-        let bytes = round_trip(input);
-        let cmds_out = read_back(&bytes);
-        assert_eq!(cmds_in, cmds_out);
+        assert_round_trips(input);
     }
 
     #[test]
@@ -252,10 +249,7 @@ mod tests {
                       data 1\nm\n\
                       M 100644 inline note.txt\n\
                       data 5\nhello\n";
-        let cmds_in = read_back(input);
-        let bytes = round_trip(input);
-        let cmds_out = read_back(&bytes);
-        assert_eq!(cmds_in, cmds_out);
+        assert_round_trips(input);
     }
 
     #[test]
@@ -263,10 +257,7 @@ mod tests {
         let input = b"reset refs/heads/main\nfrom :7\n\n\
                       tag v1.0\nfrom :7\ntagger A <a@b> 1 +0000\ndata 4\nrel!\n\
                       done\n";
-        let cmds_in = read_back(input);
-        let bytes = round_trip(input);
-        let cmds_out = read_back(&bytes);
-        assert_eq!(cmds_in, cmds_out);
+        assert_round_trips(input);
     }
 
     #[test]

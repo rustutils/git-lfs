@@ -12,6 +12,7 @@
 use git_lfs_git::attr::PathPatterns;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use git_lfs_store::Store;
 
@@ -50,7 +51,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
         return Err(MigrateError::AttributesSymlink);
     }
 
-    ensure_working_copy_clean(repo.cwd(), opts.yes)?;
+    ensure_working_copy_clean(repo, opts.yes)?;
 
     opts.refs.require_branch(repo)?;
     let (include_refs, exclude_refs) = opts.refs.select(repo)?;
@@ -74,7 +75,6 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     // The marks are needed to move other refs, not just for
     // `--object-map`.
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::Io)?;
-    let marks_path: Option<&Path> = Some(marks_tmp.path());
 
     let mut object_map = super::rewritten::create_object_map(opts.object_map.as_deref())?;
 
@@ -94,25 +94,16 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
         },
         Mode::Export,
         &store,
-        marks_path,
+        Some(marks_tmp.path()),
     )?;
 
-    let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
-        .map_err(super::rewritten::marks_error)?;
-
-    // fast-import only updates the refs that were walked. Move the
-    // others that pointed at a rewritten commit, as upstream does.
-    if !oid_map.is_empty() {
-        super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
-    }
-    super::step_done("Updating refs");
-
+    let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
-    refresh_working_tree(repo.cwd())?;
+    refresh_working_tree(repo)?;
 
     // Upstream prunes here too, and t-migrate-export checks that the
     // exported objects are gone. It comes after the checkout, so the
@@ -140,7 +131,7 @@ fn prune_unreferenced(repo: &git_lfs_git::Repo, store: &Store) -> Result<(), Mig
 
 /// Whether `remote` is a configured remote.
 pub(super) fn remote_exists(cwd: &Path, remote: &str) -> bool {
-    let out = std::process::Command::new("git")
+    let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(["remote", "get-url", remote])
@@ -188,12 +179,8 @@ fn download_missing(
     if git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Download).is_err() {
         return Ok(());
     }
-    let revs = |refs: &[OsString]| -> Vec<String> {
-        refs.iter()
-            .map(|r| crate::ref_args::rev(repo.cwd(), r))
-            .collect()
-    };
-    let (include_revs, exclude_revs) = (revs(include_refs), revs(exclude_refs));
+    let include_revs = super::revs(repo.cwd(), include_refs);
+    let exclude_revs = super::revs(repo.cwd(), exclude_refs);
     let inc: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exc: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)?;

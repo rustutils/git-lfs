@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use git_lfs_git::CommandError;
 
@@ -14,7 +15,7 @@ use crate::error::{FileAction, FileError};
 ///
 /// Pairs the `:<mark> <sha>` lines of fast-import's marks file with
 /// `commit_marks`.
-pub(super) fn read_oid_map(
+fn read_oid_map(
     marks_path: &Path,
     commit_marks: &[(u32, String)],
 ) -> std::io::Result<HashMap<String, String>> {
@@ -41,12 +42,24 @@ pub(super) fn read_oid_map(
     Ok(map)
 }
 
-/// The error for a marks file from `git fast-import` that can't be read.
+/// Move the local refs on rewritten commits, and return the map from
+/// each old commit to its new one.
 ///
-/// Without it there's no telling which refs to move, so the migration
-/// stops rather than leave them behind.
-pub(super) fn marks_error(e: std::io::Error) -> MigrateError {
-    MigrateError::Marks(e)
+/// fast-import only updates the refs that were walked. The others that
+/// pointed at a rewritten commit are moved here, as upstream does. A
+/// marks file that can't be read is an error: without it there's no
+/// telling which refs to move.
+pub(super) fn move_refs(
+    cwd: &Path,
+    marks_path: &Path,
+    commit_marks: &[(u32, String)],
+) -> Result<HashMap<String, String>, MigrateError> {
+    let oid_map = read_oid_map(marks_path, commit_marks).map_err(MigrateError::Marks)?;
+    if !oid_map.is_empty() {
+        update_local_refs(cwd, &oid_map)?;
+    }
+    super::step_done("Updating refs");
+    Ok(oid_map)
 }
 
 /// Create the `--object-map` file, if one is asked for.
@@ -88,11 +101,8 @@ pub(super) fn write_object_map(
 /// An annotated tag gets a new tag object with the same name, tagger and
 /// message, as upstream writes. Every ref is tried. If any can't be
 /// moved, the error names them.
-pub(super) fn update_local_refs(
-    cwd: &Path,
-    oid_map: &HashMap<String, String>,
-) -> Result<(), MigrateError> {
-    let mut list = std::process::Command::new("git");
+fn update_local_refs(cwd: &Path, oid_map: &HashMap<String, String>) -> Result<(), MigrateError> {
+    let mut list = Command::new("git");
     list.arg("-C").arg(cwd).args([
         "for-each-ref",
         "--format=%(objectname) %(objecttype) %(refname)",
@@ -132,7 +142,7 @@ pub(super) fn update_local_refs(
                 }
             },
         };
-        let mut update = std::process::Command::new("git");
+        let mut update = Command::new("git");
         update
             .arg("-C")
             .arg(cwd)
@@ -165,8 +175,9 @@ pub(super) fn update_local_refs(
 /// Write a copy of the tag object `id` that points at the rewritten
 /// commit, and return its ID.
 ///
-/// `None` if what it points at wasn't rewritten. A tag of a tag is followed down. `done` remembers each tag,
-/// so one that several refs or tags share is written once.
+/// `None` if what it points at wasn't rewritten. A tag of a tag is
+/// followed down. `done` remembers each tag, so one that several refs or
+/// tags share is written once.
 fn rewrite_tag(
     cwd: &Path,
     id: &str,
@@ -176,7 +187,7 @@ fn rewrite_tag(
     if let Some(known) = done.get(id) {
         return Ok(known.clone());
     }
-    let mut cat_file = std::process::Command::new("git");
+    let mut cat_file = Command::new("git");
     cat_file.arg("-C").arg(cwd).args(["cat-file", "tag", id]);
     let read_tag = || Step::ReadTag(id.to_owned());
     let out = cat_file
@@ -214,14 +225,14 @@ fn rewrite_tag(
     let first_line_end = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
     let mut rewritten = format!("object {new_target}").into_bytes();
     rewritten.extend_from_slice(&body[first_line_end..]);
-    let mut hash_object = std::process::Command::new("git");
+    let mut hash_object = Command::new("git");
     hash_object
         .arg("-C")
         .arg(cwd)
         .args(["hash-object", "-t", "tag", "-w", "--stdin"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let write_tag = || Step::WriteTag(id.to_owned());
     let mut child = hash_object
         .spawn()

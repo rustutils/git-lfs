@@ -9,14 +9,14 @@ use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use git_lfs_git::AttrSet;
 use git_lfs_git::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
 use git_lfs_git::rev_list::rev_list;
 use git_lfs_git::scanner::scan_tree_blobs;
 use git_lfs_pointer::{MAX_POINTER_SIZE, Pointer};
 
-use super::transform::{dir_depth, dir_of, is_attrs_path};
+use super::transform::{dir_of, is_attrs_path, layered_attrs};
 use super::{MigrateError, RefSelection, build_patterns, ext_group, path_matches};
 
 /// How `migrate info` treats blobs that look like LFS pointers.
@@ -101,12 +101,8 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
 
-    let revs = |refs: &[OsString]| -> Vec<String> {
-        refs.iter()
-            .map(|r| crate::ref_args::rev(repo.cwd(), r))
-            .collect()
-    };
-    let (include_revs, exclude_revs) = (revs(&include_refs), revs(&exclude_refs));
+    let include_revs = super::revs(repo.cwd(), &include_refs);
+    let exclude_revs = super::revs(repo.cwd(), &exclude_refs);
     let include_strs: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exclude_strs: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;
@@ -182,7 +178,7 @@ fn info_fixup(
     opts: &InfoOptions,
     commits: Vec<String>,
 ) -> Result<(), MigrateError> {
-    let info_attrs = super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default();
+    let info_attrs = super::pipeline::read_info_attrs(repo).unwrap_or_default();
     let global_attrs = super::pipeline::read_global_attrs(repo.config()).unwrap_or_default();
     let mut batch = CatFileBatch::spawn(repo.cwd())?;
     // Contents of `.gitattributes` blobs, and which blobs are pointers,
@@ -196,9 +192,6 @@ fn info_fixup(
     for commit in commits {
         let blobs = scan_tree_blobs(repo.cwd(), &commit)?;
 
-        // The last list added takes precedence, so add from lowest to
-        // highest: the global file, `.gitattributes` from shallow to
-        // deep, then `info/attributes`.
         let mut attrs_dirs: Vec<(String, Vec<u8>)> = Vec::new();
         for blob in &blobs {
             let path = blob.path.to_string_lossy();
@@ -211,17 +204,7 @@ fn info_fixup(
             }
             attrs_dirs.push((dir_of(&path), attrs_blobs[&blob.blob_oid].clone()));
         }
-        attrs_dirs.sort_by_key(|(d, _)| dir_depth(d));
-        let mut attrs = AttrSet::empty();
-        if !global_attrs.is_empty() {
-            attrs.add_buffer_at(&global_attrs, "");
-        }
-        for (dir, content) in &attrs_dirs {
-            attrs.add_buffer_at(content, dir);
-        }
-        if !info_attrs.is_empty() {
-            attrs.add_buffer_at(&info_attrs, "");
-        }
+        let attrs = layered_attrs(&global_attrs, attrs_dirs, &info_attrs);
 
         for blob in blobs {
             let path = blob.path.to_string_lossy().into_owned();
@@ -262,7 +245,7 @@ fn commits_in_range(
     include: &[OsString],
     exclude: &[OsString],
 ) -> Result<Vec<String>, MigrateError> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).arg("rev-list");
     cmd.args(include);
     cmd.args(exclude.iter().map(|r| {
@@ -302,9 +285,7 @@ fn print_table(by_ext: &HashMap<String, Entry>, lfs: &Entry, opts: &InfoOptions)
             .cmp(&a.1.bytes_above)
             .then_with(|| a.0.cmp(&b.0))
     });
-    if rows.len() > opts.top {
-        rows.truncate(opts.top);
-    }
+    rows.truncate(opts.top);
 
     if rows.is_empty() && lfs.total == 0 {
         return;

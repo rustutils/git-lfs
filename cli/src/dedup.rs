@@ -49,7 +49,7 @@ pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, DedupError> {
         eprintln!("{EXTENSIONS_CONFIGURED}");
         return Ok(2);
     }
-    if crate::migrate::working_tree_dirty(repo.cwd())? {
+    if crate::migrate::working_tree_dirty(repo)? {
         eprintln!("Working tree is dirty. Please commit or reset your change.");
         return Ok(2);
     }

@@ -1,5 +1,8 @@
+use std::ffi::OsString;
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 use clap::{Arg, CommandFactory, FromArgMatches};
 use git_lfs_store::Store;
@@ -199,14 +202,13 @@ const PATH_GIT_ENV_VARS: &[&str] = &[
 
 /// The values of [`PATH_GIT_ENV_VARS`] before [`canonicalize_path_envs`]
 /// made them absolute.
-static ORIGINAL_PATH_ENVS: std::sync::OnceLock<Vec<(&'static str, std::ffi::OsString)>> =
-    std::sync::OnceLock::new();
+static ORIGINAL_PATH_ENVS: OnceLock<Vec<(&'static str, OsString)>> = OnceLock::new();
 
 /// The value environment variable `name` had at startup, if it's one of
 /// [`PATH_GIT_ENV_VARS`] and was set.
 ///
 /// `git lfs env` prints these, as upstream does.
-pub fn original_path_env(name: &str) -> Option<std::ffi::OsString> {
+pub fn original_path_env(name: &str) -> Option<OsString> {
     ORIGINAL_PATH_ENVS
         .get()?
         .iter()
@@ -218,7 +220,7 @@ pub fn original_path_env(name: &str) -> Option<std::ffi::OsString> {
 ///
 /// Otherwise a later `git -C <dir>` would resolve them against `<dir>`.
 /// The original values stay available through [`original_path_env`].
-fn canonicalize_path_envs(base: &std::path::Path) {
+fn canonicalize_path_envs(base: &Path) {
     let mut snapshot = Vec::new();
     for name in PATH_GIT_ENV_VARS {
         let Some(raw) = std::env::var_os(name) else {
@@ -228,7 +230,7 @@ fn canonicalize_path_envs(base: &std::path::Path) {
         if raw.is_empty() {
             continue;
         }
-        let p = std::path::Path::new(&raw);
+        let p = Path::new(&raw);
         if p.is_absolute() {
             continue;
         }
@@ -251,7 +253,7 @@ fn resolve_install_scope(
     local: bool,
     system: bool,
     worktree: bool,
-    file: Option<std::path::PathBuf>,
+    file: Option<PathBuf>,
 ) -> Result<install::InstallScope, &'static str> {
     let count = [local, system, worktree, file.is_some()]
         .iter()
@@ -292,7 +294,7 @@ fn handle_install_config_failure(e: &install::InstallError) -> Option<u8> {
 /// Path patterns from the command line as text, with bytes that aren't
 /// UTF-8 replaced, which is how the paths they're matched against are
 /// compared.
-fn lossy(patterns: &[std::ffi::OsString]) -> Vec<String> {
+fn lossy(patterns: &[OsString]) -> Vec<String> {
     patterns
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
@@ -395,7 +397,7 @@ pub(crate) fn open_store_with_alternates(
 /// The lines of stdin for `--stdin`, trimmed and without the empty ones.
 ///
 /// A line needn't be UTF-8, as a ref name needn't be.
-fn read_stdin_lines() -> io::Result<Vec<std::ffi::OsString>> {
+fn read_stdin_lines() -> io::Result<Vec<OsString>> {
     let mut input = Vec::new();
     io::stdin().lock().read_to_end(&mut input)?;
     Ok(input
@@ -426,7 +428,7 @@ enum SomeFailed {
 /// wording. Errors are reported and the command goes on, as upstream's
 /// do: if Git can't be run, it's as outside a repository, and a config Git
 /// can't read is left out.
-pub(crate) fn open_repo(cwd: &std::path::Path) -> git_lfs_git::Repo {
+pub(crate) fn open_repo(cwd: &Path) -> git_lfs_git::Repo {
     let repo = match git_lfs_git::Repo::open(cwd) {
         Ok(repo) => repo,
         Err(e) => {
@@ -464,9 +466,7 @@ fn report_config_error(e: &git_lfs_git::Error) {
 }
 
 /// The root of the working tree, or Git's reason for there being none.
-pub(crate) fn work_tree(
-    repo: &git_lfs_git::Repo,
-) -> Result<std::path::PathBuf, git_lfs_git::Error> {
+pub(crate) fn work_tree(repo: &git_lfs_git::Repo) -> Result<PathBuf, git_lfs_git::Error> {
     repo.work_tree().map(Into::into)
 }
 
@@ -1298,10 +1298,8 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
             match merge_driver::run(repo, &opts) {
                 Ok(code) => return Ok(code),
-                Err(merge_driver::MergeDriverError::MissingOptions) => {
-                    eprintln!(
-                        "the --ancestor, --current, --other, and --output options are mandatory"
-                    );
+                Err(e @ merge_driver::MergeDriverError::MissingOptions) => {
+                    eprintln!("{e}");
                     return Ok(2);
                 }
                 Err(e) => return Err(Box::new(e)),

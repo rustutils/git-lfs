@@ -185,7 +185,7 @@ pub enum Step {
 
 impl MigrateError {
     /// The error for a Git command run for `step` that couldn't start.
-    pub(crate) fn spawn(step: Step, command: &std::process::Command, e: std::io::Error) -> Self {
+    pub(crate) fn spawn(step: Step, command: &Command, e: std::io::Error) -> Self {
         Self::Step {
             step,
             source: git_lfs_git::CommandError::spawn(command, e),
@@ -194,11 +194,7 @@ impl MigrateError {
 
     /// The error for a Git command run for `step` that failed, from its
     /// output.
-    pub(crate) fn output(
-        step: Step,
-        command: &std::process::Command,
-        out: &std::process::Output,
-    ) -> Self {
+    pub(crate) fn output(step: Step, command: &Command, out: &std::process::Output) -> Self {
         Self::Step {
             step,
             source: git_lfs_git::CommandError::from_output(command, out),
@@ -249,9 +245,7 @@ impl RefSelection {
         exclude_remote_refs(repo, self, &mut exclude_refs)?;
         Ok((include_refs, exclude_refs))
     }
-}
 
-impl RefSelection {
     /// Fail if no ref was named and HEAD is detached.
     ///
     /// Import and export rewrite branches. Upstream rewrites the commits
@@ -528,6 +522,11 @@ pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> 
         .collect())
 }
 
+/// The revisions `refs` name, as the scanners take them.
+pub(super) fn revs(cwd: &Path, refs: &[OsString]) -> Vec<String> {
+    refs.iter().map(|r| crate::ref_args::rev(cwd, r)).collect()
+}
+
 /// Whether `refname`, a tag object, leads to a commit.
 fn peels_to_commit(cwd: &Path, refname: &OsStr) -> bool {
     let mut commit = refname.to_owned();
@@ -601,7 +600,7 @@ pub(super) fn ext_group(path: &str) -> String {
 /// counts as no symlink.
 pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[OsString]) -> bool {
     for r in refs {
-        let out = std::process::Command::new("git")
+        let out = Command::new("git")
             .arg("-C")
             .arg(cwd)
             .arg("ls-tree")

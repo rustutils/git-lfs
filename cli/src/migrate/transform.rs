@@ -128,10 +128,7 @@ pub struct Transform<'a> {
 impl<'a> Transform<'a> {
     pub fn new(store: &'a Store, opts: Options, mode: Mode) -> Self {
         let attrs_add_initial = opts.attrs_add_initial.clone();
-        let mut attrs_remove: BTreeSet<String> = BTreeSet::new();
-        for line in &opts.attrs_remove_initial {
-            attrs_remove.insert(line.clone());
-        }
+        let attrs_remove = opts.attrs_remove_initial.iter().cloned().collect();
         Self {
             store,
             opts,
@@ -171,10 +168,8 @@ impl<'a> Transform<'a> {
         }
         writer.flush()?;
         self.stats.complete = done;
-        self.stats.patterns = self.attrs_add.clone();
-        for p in &self.attrs_add_initial {
-            self.stats.patterns.insert(p.clone());
-        }
+        self.stats.patterns = self.attrs_add;
+        self.stats.patterns.extend(self.attrs_add_initial);
         Ok(self.stats)
     }
 
@@ -305,20 +300,7 @@ impl<'a> Transform<'a> {
                 _ => {}
             }
         }
-        // The last list added takes precedence, so add from lowest to
-        // highest: the global file, `.gitattributes` from shallow to
-        // deep, then `info/attributes`.
-        attrs_dirs.sort_by_key(|(d, _)| dir_depth(d));
-        let mut attrs = git_lfs_git::AttrSet::empty();
-        if !self.opts.global_attrs.is_empty() {
-            attrs.add_buffer_at(&self.opts.global_attrs, "");
-        }
-        for (dir, content) in &attrs_dirs {
-            attrs.add_buffer_at(content, dir);
-        }
-        if !self.opts.info_attrs.is_empty() {
-            attrs.add_buffer_at(&self.opts.info_attrs, "");
-        }
+        let attrs = layered_attrs(&self.opts.global_attrs, attrs_dirs, &self.opts.info_attrs);
 
         // Each path decides for itself, so a blob that is tracked at one
         // path and not at another gets both versions.
@@ -354,11 +336,7 @@ impl<'a> Transform<'a> {
                 } else {
                     (content, false)
                 };
-                writer.write(&Command::Blob(Blob {
-                    mark: Some(m),
-                    original_oid: None,
-                    data: out,
-                }))?;
+                write_blob(writer, m, out)?;
                 self.emitted.insert(m);
                 self.written.insert(
                     m,
@@ -381,11 +359,7 @@ impl<'a> Transform<'a> {
                 && !self.emitted.contains(m)
                 && let Some(content) = self.blob_buffer.remove(m)
             {
-                writer.write(&Command::Blob(Blob {
-                    mark: Some(*m),
-                    original_oid: None,
-                    data: content,
-                }))?;
+                write_blob(writer, *m, content)?;
                 self.emitted.insert(*m);
             }
         }
@@ -458,11 +432,7 @@ impl<'a> Transform<'a> {
                     pointer: is_pointer(&content),
                 };
                 let (out, converted) = self.transform_blob(path, content)?;
-                writer.write(&Command::Blob(Blob {
-                    mark: Some(m),
-                    original_oid: None,
-                    data: out,
-                }))?;
+                write_blob(writer, m, out)?;
                 self.emitted.insert(m);
                 self.written.insert(
                     m,
@@ -503,11 +473,7 @@ impl<'a> Transform<'a> {
                 && !self.emitted.contains(m)
                 && let Some(content) = self.blob_buffer.remove(m)
             {
-                writer.write(&Command::Blob(Blob {
-                    mark: Some(*m),
-                    original_oid: None,
-                    data: content,
-                }))?;
+                write_blob(writer, *m, content)?;
                 self.emitted.insert(*m);
             }
         }
@@ -520,17 +486,10 @@ impl<'a> Transform<'a> {
         );
         // The original blob isn't written out, so a commit that changes
         // the top-level file needs the rewrite even when it's empty.
-        let has_attrs = c.file_changes.iter().any(|ch| {
-            matches!(ch, FileChange::Modify { path, .. }
-                | FileChange::ModifyInline { path, .. } if path == ATTRS_PATH)
-        });
+        let has_attrs = c.file_changes.iter().any(writes_top_attrs);
         if !new_attrs.is_empty() || has_attrs {
             let attrs_mark = self.alloc_fresh();
-            writer.write(&Command::Blob(Blob {
-                mark: Some(attrs_mark),
-                original_oid: None,
-                data: new_attrs.into(),
-            }))?;
+            write_blob(writer, attrs_mark, new_attrs.into())?;
             replace_or_insert_attrs(&mut c.file_changes, attrs_mark);
         }
 
@@ -579,11 +538,7 @@ impl<'a> Transform<'a> {
                 match transformed {
                     (out, true) => {
                         let mark = self.alloc_fresh();
-                        writer.write(&Command::Blob(Blob {
-                            mark: Some(mark),
-                            original_oid: None,
-                            data: out,
-                        }))?;
+                        write_blob(writer, mark, out)?;
                         (DataRef::Mark(mark), true)
                     }
                     (_, false) => (DataRef::Mark(m), false),
@@ -703,7 +658,15 @@ struct Written {
     pointer: bool,
 }
 
-/// Read blob `id` from the repository at `cwd`.
+/// Write `data` as the blob for `mark`.
+fn write_blob<W: Write>(writer: &mut Writer<W>, mark: u32, data: Data) -> io::Result<()> {
+    writer.write(&Command::Blob(Blob {
+        mark: Some(mark),
+        original_oid: None,
+        data,
+    }))
+}
+
 /// Whether `content` is an LFS pointer.
 fn is_pointer(content: &Data) -> bool {
     content
@@ -737,6 +700,7 @@ fn read_blob_data(cwd: &Path, id: &str, tmp_dir: &Path) -> io::Result<Data> {
     data
 }
 
+/// Read blob `id` from the repository at `cwd`.
 fn read_blob(cwd: &Path, id: &str) -> io::Result<Vec<u8>> {
     let mut command = cat_file(cwd, "blob", id);
     let failed = |source| TransformError::ReadBlob {
@@ -833,12 +797,37 @@ pub(super) fn dir_of(path: &str) -> String {
 
 /// How deep `dir`, from [`dir_of`], is: 0 at the top level, 1 for a
 /// top-level directory, and so on.
-pub(super) fn dir_depth(dir: &str) -> usize {
+fn dir_depth(dir: &str) -> usize {
     if dir.is_empty() {
         0
     } else {
         dir.split('/').count()
     }
+}
+
+/// The attributes of a commit, for `--fixup`: the global file, the
+/// `.gitattributes` of each directory in `dirs`, and `info/attributes`.
+///
+/// The last list added takes precedence, so they're added from lowest to
+/// highest: the global file, `.gitattributes` from shallow to deep, then
+/// `info/attributes`.
+pub(super) fn layered_attrs(
+    global: &[u8],
+    mut dirs: Vec<(String, Vec<u8>)>,
+    info: &[u8],
+) -> git_lfs_git::AttrSet {
+    dirs.sort_by_key(|(dir, _)| dir_depth(dir));
+    let mut attrs = git_lfs_git::AttrSet::empty();
+    if !global.is_empty() {
+        attrs.add_buffer_at(global, "");
+    }
+    for (dir, content) in &dirs {
+        attrs.add_buffer_at(content, dir);
+    }
+    if !info.is_empty() {
+        attrs.add_buffer_at(info, "");
+    }
+    attrs
 }
 
 /// Build a commit's new `.gitattributes`.
@@ -887,38 +876,29 @@ fn build_attrs(
     out
 }
 
+/// Whether `change` writes the top-level `.gitattributes`.
+fn writes_top_attrs(change: &FileChange) -> bool {
+    matches!(
+        change,
+        FileChange::Modify { path, .. } | FileChange::ModifyInline { path, .. }
+            if path == ATTRS_PATH
+    )
+}
+
+/// Point the commit's top-level `.gitattributes` at the blob
+/// `attrs_mark`, adding the file if the commit doesn't write it.
 fn replace_or_insert_attrs(changes: &mut Vec<FileChange>, attrs_mark: u32) {
-    for ch in changes.iter_mut() {
-        match ch {
-            FileChange::Modify {
-                path,
-                dataref,
-                mode,
-                ..
-            } if path == ATTRS_PATH => {
-                *dataref = DataRef::Mark(attrs_mark);
-                // Always a regular, non-executable file.
-                // t-migrate-export checks that an executable one loses
-                // its executable bit.
-                *mode = "100644".into();
-                return;
-            }
-            FileChange::ModifyInline { path, .. } if path == ATTRS_PATH => {
-                *ch = FileChange::Modify {
-                    mode: "100644".into(),
-                    dataref: DataRef::Mark(attrs_mark),
-                    path: ATTRS_PATH.into(),
-                };
-                return;
-            }
-            _ => {}
-        }
-    }
-    changes.push(FileChange::Modify {
+    // Always a regular, non-executable file. t-migrate-export checks
+    // that an executable one loses its executable bit.
+    let attrs = FileChange::Modify {
         mode: "100644".into(),
         dataref: DataRef::Mark(attrs_mark),
         path: ATTRS_PATH.into(),
-    });
+    };
+    match changes.iter_mut().find(|change| writes_top_attrs(change)) {
+        Some(change) => *change = attrs,
+        None => changes.push(attrs),
+    }
 }
 
 #[cfg(test)]

@@ -446,8 +446,10 @@ impl<R: Read> Reader<R> {
                 from = Some(text(rest)?);
             } else if let Some(rest) = line.strip_prefix(b"merge ") {
                 merges.push(text(rest)?);
-            } else if let Some(rest) = parse_file_change_start(&line) {
-                let change = self.complete_file_change(rest)?;
+            } else if let Some(mut change) = parse_file_change(&line) {
+                if let FileChange::ModifyInline { data, .. } = &mut change {
+                    *data = self.read_inline_data()?;
+                }
                 file_changes.push(change);
             } else {
                 return Err(ParseError::Line("a commit", show(&line)).into());
@@ -470,35 +472,18 @@ impl<R: Read> Reader<R> {
         })
     }
 
-    /// Finish a file change, reading the data block of an inline modify.
-    fn complete_file_change(&mut self, start: FileChangeStart) -> io::Result<FileChange> {
-        match start {
-            FileChangeStart::Modify {
-                mode,
-                dataref,
-                path,
-            } => Ok(FileChange::Modify {
-                mode,
-                dataref,
-                path,
-            }),
-            FileChangeStart::ModifyInline { mode, path } => {
-                let line = self
-                    .read_line()?
-                    .ok_or(ParseError::Eof("an inline file change"))?;
-                let count = line
-                    .strip_prefix(b"data ")
-                    .ok_or_else(|| ParseError::Expected {
-                        expected: "`data <N>` after an inline file change",
-                        got: show(&line),
-                    })?;
-                let data = self.read_data_block(count)?;
-                Ok(FileChange::ModifyInline { mode, path, data })
-            }
-            FileChangeStart::Delete(path) => Ok(FileChange::Delete { path }),
-            FileChangeStart::DeleteAll => Ok(FileChange::DeleteAll),
-            FileChangeStart::Raw(raw) => Ok(FileChange::Raw(raw)),
-        }
+    /// Read the data block that follows an inline modify.
+    fn read_inline_data(&mut self) -> io::Result<Vec<u8>> {
+        let line = self
+            .read_line()?
+            .ok_or(ParseError::Eof("an inline file change"))?;
+        let count = line
+            .strip_prefix(b"data ")
+            .ok_or_else(|| ParseError::Expected {
+                expected: "`data <N>` after an inline file change",
+                got: show(&line),
+            })?;
+        self.read_data_block(count)
     }
 
     fn read_tag_body(&mut self, name: &[u8]) -> io::Result<Tag> {
@@ -631,7 +616,6 @@ impl<R: Read> Reader<R> {
     }
 }
 
-/// A part of the stream that Git writes in ASCII, such as an object ID.
 /// The byte count of a `data <count>` line.
 fn parse_count(count: &[u8]) -> io::Result<u64> {
     if count.starts_with(b"<<") {
@@ -644,6 +628,7 @@ fn parse_count(count: &[u8]) -> io::Result<u64> {
         .ok_or_else(|| ParseError::Count(show(count)).into())
 }
 
+/// A part of the stream that Git writes in ASCII, such as an object ID.
 fn text(bytes: &[u8]) -> io::Result<String> {
     String::from_utf8(bytes.to_vec()).map_err(|_| ParseError::NotUtf8(show(bytes)).into())
 }
@@ -713,22 +698,6 @@ fn is_top_level_keyword(line: &[u8]) -> bool {
     )
 }
 
-/// A parsed file change line, before any inline data block is read.
-enum FileChangeStart {
-    Modify {
-        mode: String,
-        dataref: DataRef,
-        path: Name,
-    },
-    ModifyInline {
-        mode: String,
-        path: Name,
-    },
-    Delete(Name),
-    DeleteAll,
-    Raw(Vec<u8>),
-}
-
 /// Undo Git's C-style quoting of a path, like Git's `unquote_c_style`.
 ///
 /// fast-export quotes a path that has a space, double quote, backslash,
@@ -783,9 +752,11 @@ fn is_octal(b: Option<&u8>) -> bool {
     b.is_some_and(|b| (b'0'..=b'7').contains(b))
 }
 
-fn parse_file_change_start(line: &[u8]) -> Option<FileChangeStart> {
+/// Parse a file change line. The data of an inline modify, which follows
+/// the line, is left empty.
+fn parse_file_change(line: &[u8]) -> Option<FileChange> {
     if line == b"deleteall" {
-        return Some(FileChangeStart::DeleteAll);
+        return Some(FileChange::DeleteAll);
     }
     if let Some(rest) = line.strip_prefix(b"M ") {
         // Unquote so the include and exclude globs see the real path.
@@ -794,14 +765,18 @@ fn parse_file_change_start(line: &[u8]) -> Option<FileChangeStart> {
         let dataref_or_inline = text(parts.next()?).ok()?;
         let path = unquote_path(parts.next()?);
         if dataref_or_inline == "inline" {
-            return Some(FileChangeStart::ModifyInline { mode, path });
+            return Some(FileChange::ModifyInline {
+                mode,
+                path,
+                data: Vec::new(),
+            });
         }
         let dataref = if let Some(id) = dataref_or_inline.strip_prefix(':') {
             DataRef::Mark(id.parse().ok()?)
         } else {
             DataRef::Sha(dataref_or_inline)
         };
-        return Some(FileChangeStart::Modify {
+        return Some(FileChange::Modify {
             mode,
             dataref,
             path,
@@ -811,10 +786,12 @@ fn parse_file_change_start(line: &[u8]) -> Option<FileChangeStart> {
         .strip_prefix(b"D ")
         .or_else(|| line.strip_prefix(b"filedelete "))
     {
-        return Some(FileChangeStart::Delete(unquote_path(path)));
+        return Some(FileChange::Delete {
+            path: unquote_path(path),
+        });
     }
     if line.starts_with(b"R ") || line.starts_with(b"C ") || line.starts_with(b"N ") {
-        return Some(FileChangeStart::Raw(line.to_vec()));
+        return Some(FileChange::Raw(line.to_vec()));
     }
     None
 }

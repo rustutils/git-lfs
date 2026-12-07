@@ -34,7 +34,7 @@ pub struct ImportOptions {
     pub message: Option<String>,
     pub paths: Vec<OsString>,
     pub fixup: bool,
-    pub object_map: Option<std::path::PathBuf>,
+    pub object_map: Option<PathBuf>,
     pub verbose: bool,
     /// Rewrite even if the working tree is dirty.
     ///
@@ -62,7 +62,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     }
 
     // Every mode checks first, as upstream does.
-    ensure_working_copy_clean(repo.cwd(), opts.yes)?;
+    ensure_working_copy_clean(repo, opts.yes)?;
 
     if opts.no_rewrite {
         return import_no_rewrite(repo, opts);
@@ -126,18 +126,13 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         Some(marks_tmp.path()),
     )?;
 
-    let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
-        .map_err(super::rewritten::marks_error)?;
-    if !oid_map.is_empty() {
-        super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
-    }
-    super::step_done("Updating refs");
+    let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::Io)?;
     }
 
-    refresh_working_tree(repo.cwd())?;
+    refresh_working_tree(repo)?;
     Ok(stats)
 }
 
@@ -184,7 +179,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
         &exclude_refs,
         // Fixup also applies the attribute files that aren't in commits.
         super::transform::Options {
-            info_attrs: super::pipeline::read_info_attrs(repo.cwd()).unwrap_or_default(),
+            info_attrs: super::pipeline::read_info_attrs(repo).unwrap_or_default(),
             global_attrs: super::pipeline::read_global_attrs(repo.config()).unwrap_or_default(),
             ..Default::default()
         },
@@ -194,14 +189,9 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     )?;
 
     // The other branches and tags on the rewritten commits follow.
-    let oid_map = super::rewritten::read_oid_map(marks_tmp.path(), &stats.commit_marks)
-        .map_err(super::rewritten::marks_error)?;
-    if !oid_map.is_empty() {
-        super::rewritten::update_local_refs(repo.cwd(), &oid_map)?;
-    }
-    super::step_done("Updating refs");
+    super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
 
-    refresh_working_tree(repo.cwd())?;
+    refresh_working_tree(repo)?;
     Ok(stats)
 }
 
@@ -294,10 +284,7 @@ fn import_no_rewrite(
     };
 
     let mut add = Command::new("git");
-    add.arg("-C").arg(repo.cwd()).arg("add");
-    for p in &opts.paths {
-        add.arg(p);
-    }
+    add.arg("-C").arg(repo.cwd()).arg("add").args(&opts.paths);
     let status = add
         .status()
         .map_err(|e| MigrateError::spawn(Step::Stage, &add, e))?;
