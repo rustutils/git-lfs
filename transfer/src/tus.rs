@@ -10,11 +10,10 @@
 //!
 //! [tus.io]: https://tus.io/protocols/resumable-upload
 
-use git_lfs_api::CURL_LOG_TARGET;
 use std::sync::Arc;
 
 use futures::StreamExt;
-use git_lfs_api::Actions;
+use git_lfs_api::{Actions, CURL_LOG_TARGET};
 use git_lfs_pointer::Oid;
 use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
 use reqwest::{Body, Method, RequestBuilder, Response};
@@ -48,7 +47,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     let action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| TransferError::from(InvalidResponse::NoUploadAction { oid }))?;
+        .ok_or(InvalidResponse::NoUploadAction { oid })?;
     let href = &action.href;
     let http = &clients.for_url(href)?;
     let extra = extra_for(extra_headers, href);
@@ -66,9 +65,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     };
 
     // 1. Ask the server how much it has.
-    trace(format_args!(
-        "xfer: sending tus.io HEAD request for \"{oid}\""
-    ));
+    log::trace!("xfer: sending tus.io HEAD request for \"{oid}\"");
     dump_request("HEAD", href, &[("Tus-Resumable", TUS_VERSION.to_owned())]);
     let target = Target {
         http,
@@ -93,27 +90,23 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         })
     })?;
     if offset >= size {
-        trace(format_args!(
+        log::trace!(
             "xfer: tus.io HEAD offset {offset} indicates \"{oid}\" is already fully uploaded, skipping"
-        ));
+        );
         progress(events, oid, size);
         return Ok(());
     }
     if offset == 0 {
-        trace(format_args!("xfer: tus.io uploading \"{oid}\" from start"));
+        log::trace!("xfer: tus.io uploading \"{oid}\" from start");
     } else {
-        trace(format_args!(
-            "xfer: tus.io resuming upload \"{oid}\" from {offset}"
-        ));
+        log::trace!("xfer: tus.io resuming upload \"{oid}\" from {offset}");
         progress(events, oid, offset);
     }
 
     // 2. Send the rest, from that offset.
     let path = store.object_path(oid);
     let remaining = size - offset;
-    trace(format_args!(
-        "xfer: sending tus.io PATCH request for \"{oid}\""
-    ));
+    log::trace!("xfer: sending tus.io PATCH request for \"{oid}\"");
     dump_request(
         "PATCH",
         href,
@@ -243,8 +236,4 @@ fn dump_request(method: &str, url: &str, headers: &[(&str, String)]) {
         let _ = writeln!(err, "> {k}: {v}");
     }
     log::trace!(target: CURL_LOG_TARGET, "{err}");
-}
-
-fn trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
 }

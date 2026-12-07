@@ -10,8 +10,7 @@
 //! ones with `-oControlMaster=no` and the same path, so they skip the SSH
 //! handshake. A [`Pool`](super::pool::Pool) picks each connection's role.
 //!
-//! When `GIT_TRACE` is set, these lines go to stderr. The upstream shell
-//! tests match on them:
+//! A connection traces these lines, as upstream does:
 //!
 //! - `spawning pure SSH connection (#N)`
 //! - `exec: <program> <args>`
@@ -27,7 +26,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use git_lfs_creds::{SshProgram, SshVariant, exec_trace, shell_quote};
-
 use git_lfs_git::pktline::{Packet, Reader, TextPacket, Writer};
 
 /// The most object data sent in one packet.
@@ -80,7 +78,7 @@ pub enum ConnectionError {
     PoolFull,
     /// The task setting up the connection panicked or was cancelled.
     #[error("the SSH connection task failed")]
-    Task(#[source] std::sync::Arc<tokio::task::JoinError>),
+    Task(#[source] Arc<tokio::task::JoinError>),
     /// The connection couldn't be set up, with what ssh printed, as
     /// upstream reports it.
     #[error("{cause}\nFailed to connect to remote SSH server: {stderr}")]
@@ -490,11 +488,8 @@ impl Connection {
     pub(crate) fn spawn(config: &Config) -> Result<Self, ConnectionError> {
         let (prog, args) = config.program.command_line(build_argv(config));
 
-        trace(format_args!(
-            "spawning pure SSH connection (#{id})",
-            id = config.id
-        ));
-        trace_exec(&prog, &args);
+        log::trace!("spawning pure SSH connection (#{})", config.id);
+        log::trace!("{}", exec_trace(&prog, &args));
 
         let mut cmd = Command::new(&prog);
         cmd.args(&args);
@@ -514,17 +509,11 @@ impl Connection {
         };
         match conn.negotiate_version() {
             Ok(()) => {
-                trace(format_args!(
-                    "pure SSH connection successful (#{id})",
-                    id = config.id
-                ));
+                log::trace!("pure SSH connection successful (#{})", config.id);
                 Ok(conn)
             }
             Err(e) => {
-                trace(format_args!(
-                    "pure SSH connection unsuccessful (#{id})",
-                    id = config.id
-                ));
+                log::trace!("pure SSH connection unsuccessful (#{})", config.id);
                 let stderr = conn.stop();
                 if stderr.is_empty() {
                     Err(e)
@@ -553,10 +542,7 @@ impl Connection {
     /// Whether or not the exchange succeeds, the subprocess is then
     /// killed if still running, and reaped.
     pub fn end(mut self) -> Result<(), ConnectionError> {
-        trace(format_args!(
-            "terminating pure SSH connection (#{id})",
-            id = self.id
-        ));
+        log::trace!("terminating pure SSH connection (#{})", self.id);
         self.stream.send_command("quit", &[])?;
         let (status, _args) = self.stream.read_status()?;
         if status != 200 {
@@ -566,27 +552,7 @@ impl Connection {
         // running.
         Ok(())
     }
-}
 
-impl Drop for Connection {
-    /// Kill the subprocess if it is still running, and reap it.
-    ///
-    /// [`Child`] does neither on drop, which would leave a multiplexing
-    /// master running. This emits no trace line: the upstream tests count
-    /// `terminating pure SSH connection` lines, and expect none for
-    /// connections that are dropped without [`end`](Connection::end),
-    /// such as the one used for locks.
-    fn drop(&mut self) {
-        // `try_wait` reaps a child that has already exited.
-        if !matches!(self.child.try_wait(), Ok(Some(_))) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-        // The stderr thread ends when the stream closes.
-    }
-}
-
-impl Connection {
     /// End a connection that failed to start, and return what ssh printed.
     ///
     /// ssh usually exits by itself after an error, so it gets a moment to
@@ -603,9 +569,7 @@ impl Connection {
         let _ = self.child.wait();
         self.stderr.finish()
     }
-}
 
-impl Connection {
     fn negotiate_version(&mut self) -> Result<(), ConnectionError> {
         let caps = self.stream.read_packet_list()?;
         if !caps.iter().any(|c| c == "version=1") {
@@ -621,6 +585,23 @@ impl Connection {
             .into());
         }
         Ok(())
+    }
+}
+
+impl Drop for Connection {
+    /// Kill the subprocess if it is still running, and reap it.
+    ///
+    /// [`Child`] does neither on drop, which would leave a multiplexing
+    /// master running. Nothing is traced: like upstream, only
+    /// [`end`](Connection::end) traces `terminating pure SSH connection`,
+    /// and the connection used for locks is dropped without it.
+    fn drop(&mut self) {
+        // `try_wait` reaps a child that has already exited.
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+        // The stderr thread ends when the stream closes.
     }
 }
 
@@ -673,14 +654,6 @@ fn build_argv(config: &Config) -> Vec<String> {
     ));
 
     argv
-}
-
-fn trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
-}
-
-fn trace_exec(prog: &str, args: &[String]) {
-    log::trace!("{}", exec_trace(prog, args));
 }
 
 #[cfg(test)]

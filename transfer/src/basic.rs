@@ -3,24 +3,22 @@
 //!
 //! See `docs/api/basic-transfers.md`.
 
-use git_lfs_api::CURL_LOG_TARGET;
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
 use git_lfs_api::{
-    Action, Actions, ApiError, RedirectError, is_credential_header, send_with_redirects,
-    trace_request, trace_response, verbose_header_line,
+    Action, Actions, ApiError, CURL_LOG_TARGET, RedirectError, is_credential_header,
+    send_with_redirects, trace_request, trace_response, verbose_header_line,
 };
-use git_lfs_pointer::Oid;
+use git_lfs_pointer::{CopyError, Oid};
 use git_lfs_store::Store;
 use reqwest::header::{
     ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, RANGE,
 };
 use reqwest::{Body, Method, Response};
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 use tokio_util::sync::CancellationToken;
@@ -463,26 +461,13 @@ fn write_partial(
     Ok(())
 }
 
-/// Compute the SHA-256 of the file at `path`.
 /// Hash the file at `path`, and return its size.
 fn hash_file(path: &Path) -> Result<(Oid, u64), FileError> {
     let mut file =
         std::fs::File::open(path).map_err(|e| FileError::new(FileAction::Open, path, e))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut size = 0;
-    loop {
-        let n = file
-            .read(&mut buf)
-            .map_err(|e| FileError::new(FileAction::Read, path, e))?;
-        size += n as u64;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let bytes: [u8; 32] = hasher.finalize().into();
-    Ok((Oid::from_bytes(bytes), size))
+    git_lfs_pointer::copy_and_hash(&mut file, &mut std::io::sink()).map_err(|e| match e {
+        CopyError::Read(e) | CopyError::Write(e) => FileError::new(FileAction::Read, path, e),
+    })
 }
 
 /// Stream the stored copy of `oid` to the upload action, then call the
@@ -639,17 +624,14 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
 
     let status = resp.status();
     if status.as_u16() == 422 {
-        // Usually a server rejecting the detected Content-Type. Print
+        // Usually a server rejecting the detected Content-Type. This is
         // upstream's hint on how to turn detection off.
-        let mut err = std::io::stderr().lock();
-        let _ = writeln!(
-            err,
-            "info: Uploading failed due to unsupported Content-Type header(s)."
+        log::warn!(
+            "info: Uploading failed due to unsupported Content-Type header(s).\n\
+             info: Consider disabling Content-Type detection with:\n\
+             \n\
+             info:   $ git config lfs.contenttype false\n"
         );
-        let _ = writeln!(err, "info: Consider disabling Content-Type detection with:");
-        let _ = writeln!(err);
-        let _ = writeln!(err, "info:   $ git config lfs.contenttype false");
-        let _ = writeln!(err);
     }
     check_status(&resp, &upload_action.href)?;
 
@@ -662,7 +644,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
 /// The URL `resp` redirects to, if it's a redirect with a valid
 /// `Location`.
 ///
-/// Logs `api: redirect PUT <old> to <new>` under `GIT_TRACE`.
+/// Traces `api: redirect PUT <old> to <new>`.
 fn follow_redirect(resp: &Response, current: &str) -> Option<String> {
     if !resp.status().is_redirection() {
         return None;
@@ -740,7 +722,8 @@ pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), Tra
         ..
     } = *job;
     let extra_headers = job.config.extra_headers.as_ref();
-    let max_attempts = job.config.max_verifies;
+    // Zero attempts would verify nothing, so it means one.
+    let max_attempts = job.config.max_verifies.max(1);
     let oid_text = oid.to_string();
     let short = &oid_text[..7];
     let http = &clients.for_url(&action.href)?;
@@ -748,8 +731,6 @@ pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), Tra
     let mut request_auth =
         RequestAuth::start(auth_for(auth, &action.header, &extra), &action.href, oid).await;
     let mut last_err: Option<TransferError> = None;
-    // Zero attempts would verify nothing, so it means one.
-    let max_attempts = max_attempts.max(1);
     for attempt in 1..=max_attempts {
         log::trace!("tq: verify {short} attempt #{attempt} (max: {max_attempts})");
         let sent = loop {

@@ -143,11 +143,10 @@ impl Workers {
             name: self.adapter.name.clone(),
             oid,
         })?;
-        let expected = oid;
         // The store hashes the file, so a bad download isn't kept.
         let result = tokio::task::spawn_blocking(move || {
             let inserted = match std::fs::File::open(&path) {
-                Ok(mut file) => match store.insert_verified(expected, &mut file) {
+                Ok(mut file) => match store.insert_verified(oid, &mut file) {
                     Ok(_) => Ok(()),
                     Err(StoreError::HashMismatch { expected, actual }) => Err(CheckError::Hash {
                         path: path.clone(),
@@ -319,7 +318,7 @@ impl Worker {
             let mut line = Vec::new();
             while let Ok(1..) = reader.read_until(b'\n', &mut line).await {
                 let text = String::from_utf8_lossy(&line);
-                trace(format_args!("xfer[{name}]: {}", text.trim()));
+                log::trace!("xfer[{name}]: {}", text.trim());
                 line.clear();
             }
         });
@@ -438,10 +437,10 @@ impl Worker {
                 }
             }
             Err(_) => {
-                trace(format_args!(
+                log::trace!(
                     "xfer: error finishing up custom transfer process worker {}, aborting",
                     self.id
-                ));
+                );
                 self.abort().await;
             }
         }
@@ -576,8 +575,7 @@ pub enum CustomError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum CheckError {
-    /// The file doesn't hash to the object's OID. Upstream's wording,
-    /// which the shell tests match.
+    /// The file doesn't hash to the object's OID, in upstream's wording.
     #[error("file {path:?} has an invalid hash {actual}, expected {expected}")]
     Hash {
         path: PathBuf,
@@ -601,12 +599,8 @@ fn into_custom(e: TransferError) -> TransferError {
     }
 }
 
-fn trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
-}
-
-/// Trace an adapter's messages, which upstream only prints with
-/// `GIT_TRANSFER_TRACE` or `GIT_CURL_VERBOSE` set as well.
+/// Trace an adapter's messages under [`ADAPTER_LOG_TARGET`](crate::ADAPTER_LOG_TARGET),
+/// since upstream prints them only when asked for more than a trace.
 fn transfer_trace(args: std::fmt::Arguments) {
     log::trace!(target: crate::ADAPTER_LOG_TARGET, "{args}");
 }

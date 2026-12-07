@@ -194,7 +194,7 @@ fn parse_single_response(status: u16, args: Vec<String>, lines: Vec<String>) -> 
             }
         }
         // Upstream errors instead if any of the four is missing.
-        let lock = if seen == 0b1111 { Some(spec) } else { None };
+        let lock = (seen == 0b1111).then_some(spec);
         let message = if !is_success {
             lines.first().cloned().or_else(|| Some("conflict".into()))
         } else {

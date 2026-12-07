@@ -9,8 +9,9 @@
 //! The access mode belongs to the action URL up to the object's OID, such
 //! as `https://host/storage/` for `https://host/storage/<oid>?token=x`.
 
-use git_lfs_pointer::Oid;
 use std::sync::Arc;
+
+use git_lfs_pointer::Oid;
 
 /// Supplies and records credentials for action URLs.
 ///

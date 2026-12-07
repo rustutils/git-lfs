@@ -24,28 +24,6 @@ use crate::http_clients::HttpClients;
 use crate::sshtransfer::adapter as ssh;
 use crate::tus;
 
-/// Direction of a transfer batch.
-#[derive(Debug, Clone, Copy)]
-enum Dir {
-    Download,
-    Upload,
-}
-
-impl Dir {
-    fn is_upload(self) -> bool {
-        matches!(self, Dir::Upload)
-    }
-}
-
-impl From<Dir> for Operation {
-    fn from(d: Dir) -> Self {
-        match d {
-            Dir::Download => Operation::Download,
-            Dir::Upload => Operation::Upload,
-        }
-    }
-}
-
 /// Concurrent transfer queue for one LFS endpoint and one local store.
 ///
 /// Clones share the queue's [`CancelHandle`].
@@ -158,7 +136,7 @@ impl Transfer {
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
     ) -> Result<Report, TransferError> {
-        self.run(Dir::Download, objects, r#ref, events).await
+        self.run(Operation::Download, objects, r#ref, events).await
     }
 
     /// Upload the given objects from the local store.
@@ -171,7 +149,7 @@ impl Transfer {
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
     ) -> Result<Report, TransferError> {
-        self.run(Dir::Upload, objects, r#ref, events).await
+        self.run(Operation::Upload, objects, r#ref, events).await
     }
 
     /// Send only the batch request and return the server's response.
@@ -203,7 +181,7 @@ impl Transfer {
 
     async fn run(
         &self,
-        dir: Dir,
+        op: Operation,
         objects: Vec<ObjectSpec>,
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
@@ -224,7 +202,7 @@ impl Transfer {
             }
             let chunk = chunk.to_vec();
             match self
-                .run_rounds(dir, chunk, r#ref.clone(), events.clone(), &mut session)
+                .run_rounds(op, chunk, r#ref.clone(), events.clone(), &mut session)
                 .await
             {
                 Ok(chunk_report) => report.extend(chunk_report),
@@ -259,7 +237,7 @@ impl Transfer {
     /// instead of reusing an expired one.
     async fn run_rounds(
         &self,
-        dir: Dir,
+        op: Operation,
         objects: Vec<ObjectSpec>,
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
@@ -271,7 +249,7 @@ impl Transfer {
         let mut next = objects;
         loop {
             let results = match self
-                .run_batch(dir, next, r#ref.clone(), events.clone(), session)
+                .run_batch(op, next, r#ref.clone(), events.clone(), session)
                 .await
             {
                 Ok((results, unknown)) => {
@@ -378,7 +356,7 @@ impl Transfer {
     /// object starts. The caller emits `Completed` or `Failed`.
     async fn run_batch(
         &self,
-        dir: Dir,
+        op: Operation,
         objects: Vec<ObjectSpec>,
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
@@ -394,8 +372,8 @@ impl Transfer {
         let mut objects = objects;
         objects.sort_by_key(|o| std::cmp::Reverse(o.size));
 
-        let mut req = BatchRequest::new(dir.into(), objects)
-            .with_transfers(self.config.transfer_names(dir.is_upload()));
+        let mut req = BatchRequest::new(op, objects)
+            .with_transfers(self.config.transfer_names(op == Operation::Upload));
         if let Some(r) = r#ref {
             req = req.with_ref(r);
         }
@@ -406,7 +384,7 @@ impl Transfer {
             .config
             .standalone
             .as_ref()
-            .filter(|a| a.handles(dir.is_upload()));
+            .filter(|a| a.handles(op == Operation::Upload));
         let resp: BatchResponse = match &self.backend {
             // A standalone adapter needs nothing from the server.
             _ if standalone.is_some() => BatchResponse::new(
@@ -420,7 +398,7 @@ impl Transfer {
             }
             // SSH batch requests aren't retried: a failure there means
             // the SSH session itself is broken.
-            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(dir.into()).await {
+            Backend::Ssh(ssh_backend) => match ssh_backend.dispatch_async(op).await {
                 Transport::Pool(pool) => {
                     adapter = "ssh";
                     until_cancelled(&self.cancel, ssh::batch(pool, &req)).await?
@@ -450,7 +428,7 @@ impl Transfer {
             "basic" => resp
                 .transfer
                 .as_deref()
-                .and_then(|t| self.config.custom_adapter(t, dir.is_upload())),
+                .and_then(|t| self.config.custom_adapter(t, op == Operation::Upload)),
             _ => None,
         };
         if let Some(c) = custom {
@@ -459,7 +437,7 @@ impl Transfer {
         // The server may pick tus for uploads, when it's enabled.
         let tus = adapter == "basic"
             && custom.is_none()
-            && dir.is_upload()
+            && op == Operation::Upload
             && self.config.tus
             && !self.config.basic_transfers_only
             && resp.transfer.as_deref() == Some("tus");
@@ -543,7 +521,7 @@ impl Transfer {
                 session.workers = custom.map(|c| {
                     Arc::new(Workers::new(
                         c.clone(),
-                        dir.is_upload(),
+                        op == Operation::Upload,
                         self.config.remote.clone(),
                         self.config.concurrency,
                         self.cancel.clone(),
@@ -566,7 +544,7 @@ impl Transfer {
                 // There's a slot for each permit.
                 let slot = free_slots.lock().unwrap().pop_front();
                 let round = Round {
-                    dir,
+                    op,
                     backend: &backend,
                     custom: custom_workers.as_deref(),
                     tus,
@@ -593,9 +571,8 @@ impl Transfer {
 
     /// Send a batch request, retrying like an object transfer.
     ///
-    /// Under `GIT_TRACE`, logs `tq: sending batch of size N` on every
-    /// attempt, and on each retry one `tq: enqueue retry` line per object,
-    /// as upstream does.
+    /// Traces `tq: sending batch of size N` on every attempt, and on each
+    /// retry one `tq: enqueue retry` line per object, as upstream does.
     async fn batch_with_retry(
         &self,
         api: &ApiClient,
@@ -700,7 +677,7 @@ fn jittered(backoff: Duration, retry: u32) -> Duration {
 
 /// What every object in a round of a transfer shares.
 struct Round<'a> {
-    dir: Dir,
+    op: Operation,
     backend: &'a Backend,
     /// The custom adapter's processes, if one is configured.
     custom: Option<&'a Workers>,
@@ -726,7 +703,7 @@ impl Round<'_> {
         announce: bool,
     ) -> Result<(), TransferError> {
         let Self {
-            dir,
+            op,
             backend,
             custom,
             tus,
@@ -746,7 +723,7 @@ impl Round<'_> {
             });
         }
 
-        let transport = resolve_transport(backend, dir).await;
+        let transport = resolve_transport(backend, op).await;
 
         // The adapter stops by itself, with `terminate`.
         if let Some(workers) = custom {
@@ -754,8 +731,8 @@ impl Round<'_> {
         }
 
         let job = |http| http_job(http, store, config, oid, &obj, events, cancel);
-        match (dir, &obj.actions) {
-            (Dir::Download, Some(actions)) => {
+        match (op, &obj.actions) {
+            (Operation::Download, Some(actions)) => {
                 let action = actions
                     .download
                     .as_ref()
@@ -781,8 +758,8 @@ impl Round<'_> {
                     Transport::NoFallback(e) => Err(TransferError::Ssh(e.clone())),
                 }
             }
-            (Dir::Download, None) => Err(TransferError::NoDownloadAction),
-            (Dir::Upload, Some(actions)) => {
+            (Operation::Download, None) => Err(TransferError::NoDownloadAction),
+            (Operation::Upload, Some(actions)) => {
                 if let Some(upload) = actions.upload.as_ref() {
                     check_not_expired("upload", upload)?;
                 }
@@ -810,7 +787,7 @@ impl Round<'_> {
                 until_cancelled(cancel, upload).await
             }
             // No actions: the server already has the object.
-            (Dir::Upload, None) => Ok(()),
+            (Operation::Upload, None) => Ok(()),
         }
     }
 
@@ -826,7 +803,7 @@ impl Round<'_> {
         obj: &ObjectResult,
     ) -> Result<(), TransferError> {
         let Self {
-            dir,
+            op,
             store,
             config,
             events,
@@ -835,10 +812,10 @@ impl Round<'_> {
         let standalone = config
             .standalone
             .as_ref()
-            .is_some_and(|a| a.handles(dir.is_upload()));
+            .is_some_and(|a| a.handles(op == Operation::Upload));
         let actions = obj.actions.as_ref();
-        match dir {
-            Dir::Download => {
+        match op {
+            Operation::Download => {
                 let action = actions.and_then(|a| a.download.as_ref());
                 if !standalone {
                     let action = action.ok_or(TransferError::NoDownloadAction)?;
@@ -848,7 +825,7 @@ impl Round<'_> {
                     .download(store.clone(), oid, obj.size, action, events)
                     .await
             }
-            Dir::Upload => {
+            Operation::Upload => {
                 let action = actions.and_then(|a| a.upload.as_ref());
                 if !standalone {
                     // No upload action: the server already has the object.
@@ -908,11 +885,11 @@ fn action_auth<'a>(
     config.action_auth.as_ref()
 }
 
-/// Pick the transport for `dir`.
-async fn resolve_transport(backend: &Backend, dir: Dir) -> Transport {
+/// Pick the transport for `op`.
+async fn resolve_transport(backend: &Backend, op: Operation) -> Transport {
     match backend {
         Backend::Http(http) => Transport::Http(http.clone()),
-        Backend::Ssh(ssh_backend) => ssh_backend.dispatch_async(dir.into()).await,
+        Backend::Ssh(ssh_backend) => ssh_backend.dispatch_async(op).await,
     }
 }
 
@@ -933,8 +910,7 @@ fn check_not_expired(rel: &str, action: &git_lfs_api::Action) -> Result<(), Tran
     Ok(())
 }
 
-/// Log under `GIT_TRACE` that a `Retry-After` delay was too long, in
-/// upstream's format.
+/// Trace that a `Retry-After` delay was too long, in upstream's format.
 fn trace_retry_refused(oid: Oid, wait: Duration, max: Duration) {
     log::trace!(
         "tq: refusing to retry \"{oid}\", retry after {:.0}s exceeds maximum {}s",
@@ -943,7 +919,7 @@ fn trace_retry_refused(oid: Oid, wait: Duration, max: Duration) {
     );
 }
 
-/// Log a retry under `GIT_TRACE` in upstream's format.
+/// Trace a retry in upstream's format.
 ///
 /// Upstream logs `tq: retrying object` and `tq: enqueue retry` from
 /// separate steps of its queue, and its tests match both, so each retry

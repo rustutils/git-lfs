@@ -1,8 +1,9 @@
 //! Batch requests, downloads, and uploads over a [`Pool`].
 //!
 //! Each function checks out one connection and runs the blocking protocol
-//! exchange in `tokio::task::spawn_blocking`. A response with a non-2xx
-//! status discards the connection.
+//! exchange in `tokio::task::spawn_blocking`. The connection goes back to
+//! the pool once a reply was read whole, whatever its status. A reply
+//! that can't be read ends it.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::sync::Arc;
@@ -42,7 +43,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
 
     let operation = req.operation;
 
-    let resp = tokio::task::spawn_blocking(move || -> Result<BatchResponse, TransferError> {
+    tokio::task::spawn_blocking(move || -> Result<BatchResponse, TransferError> {
         let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -67,12 +68,11 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
                 message: format!("batch response: status {status} from server ({detail})"),
             });
         }
-        let mut server_hash: Option<String> = None;
-        for arg in &resp_args {
-            if let Some(rest) = arg.strip_prefix("hash-algo=") {
-                server_hash = Some(rest.to_owned());
-            }
-        }
+        let server_hash = resp_args
+            .iter()
+            .filter_map(|arg| arg.strip_prefix("hash-algo="))
+            .next_back()
+            .map(str::to_owned);
         if let Some(h) = &server_hash
             && !h.eq_ignore_ascii_case("sha256")
         {
@@ -87,9 +87,7 @@ pub async fn batch(pool: Arc<Pool>, req: &BatchRequest) -> Result<BatchResponse,
         Ok(response)
     })
     .await
-    .map_err(TransferError::Task)??;
-
-    Ok(resp)
+    .map_err(TransferError::Task)?
 }
 
 /// Parse the lines of a `batch` response into one result per object.
@@ -107,18 +105,14 @@ fn parse_oid_lines(
     let mut out: Vec<ObjectResult> = Vec::new();
     for line in lines {
         let mut parts = line.splitn(4, ' ');
-        let oid = parts
-            .next()
-            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
-        let size_str = parts
-            .next()
-            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
-        let size: u64 = size_str
-            .parse()
-            .map_err(|_| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
-        let action = parts
-            .next()
-            .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
+        let fields = (|| {
+            let oid = parts.next()?;
+            let size: u64 = parts.next()?.parse().ok()?;
+            Some((oid, size, parts.next()?))
+        })();
+        let Some((oid, size, action)) = fields else {
+            return Err(InvalidResponse::BatchLine(line).into());
+        };
         let rest = parts.next().unwrap_or("");
 
         let needs_new = out.last().is_none_or(|o| o.oid_text() != oid);
@@ -230,17 +224,14 @@ pub async fn download(
     .await
     .map_err(TransferError::Task)?;
 
-    match (result, events) {
-        (Ok(()), Some(s)) => {
-            let _ = s.send(Event::Progress {
-                oid,
-                bytes_done: size,
-            });
-            Ok(())
-        }
-        (Ok(()), None) => Ok(()),
-        (Err(e), _) => Err(e),
+    result?;
+    if let Some(s) = events {
+        let _ = s.send(Event::Progress {
+            oid,
+            bytes_done: size,
+        });
     }
+    Ok(())
 }
 
 /// Read the data of a `get-object` reply into the store as `oid`.
@@ -254,7 +245,6 @@ fn receive_object<R: Read, W: Write>(
     oid: Oid,
     advertised_size: u64,
 ) -> Result<(), TransferError> {
-    let expected_oid = oid;
     store.prepare_incomplete_dir()?;
     let save = TransferError::SaveDownload;
     let mut file = tempfile::NamedTempFile::new_in(store.incomplete_dir()).map_err(|e| {
@@ -278,7 +268,7 @@ fn receive_object<R: Read, W: Write>(
     file.as_file_mut()
         .seek(SeekFrom::Start(0))
         .map_err(|e| save(FileError::new(FileAction::Read, file.path(), e)))?;
-    match store.insert_verified(expected_oid, file.as_file_mut()) {
+    match store.insert_verified(oid, file.as_file_mut()) {
         Ok(_) => Ok(()),
         Err(git_lfs_store::StoreError::HashMismatch { expected, actual }) => {
             Err(TransferError::Corrupt {
@@ -383,17 +373,14 @@ pub async fn upload(
     .await
     .map_err(TransferError::Task)?;
 
-    match (result, events) {
-        (Ok(()), Some(s)) => {
-            let _ = s.send(Event::Progress {
-                oid,
-                bytes_done: size,
-            });
-            Ok(())
-        }
-        (Ok(()), None) => Ok(()),
-        (Err(e), _) => Err(e),
+    result?;
+    if let Some(s) = events {
+        let _ = s.send(Event::Progress {
+            oid,
+            bytes_done: size,
+        });
     }
+    Ok(())
 }
 
 fn ssh_args(size: u64, action: &Action) -> Vec<String> {

@@ -5,9 +5,9 @@
 //! control socket in a temporary directory. The other slots are spawned on
 //! first use and connect through that socket.
 //!
-//! [`Pool::acquire`] checks out a connection as a [`PoolGuard`], which puts
-//! it back when dropped. [`PoolGuard::discard`] drops the connection
-//! instead, and the slot is spawned again on next use.
+//! [`Pool::acquire`] checks out a connection as a [`PoolGuard`].
+//! [`PoolGuard::release`] puts it back. Dropping the guard without that
+//! ends the connection, and the slot is spawned again on next use.
 //!
 //! The pool is synchronous. Async callers run it in
 //! `tokio::task::spawn_blocking`. [`Pool::acquire`] does not wait for a
@@ -109,11 +109,8 @@ impl Pool {
         };
         let master = spawn(&config, 0, master_multiplex)?;
 
-        let mut slots = Vec::with_capacity(max_size);
-        slots.push(SlotState::Available(master));
-        for _ in 1..max_size {
-            slots.push(SlotState::Vacant);
-        }
+        let mut slots = vec![SlotState::Available(master)];
+        slots.resize_with(max_size, || SlotState::Vacant);
 
         Ok(Self {
             config,
@@ -129,8 +126,8 @@ impl Pool {
     /// needed. A pool is never shrunk.
     pub fn reserve(&self, max_size: usize) {
         let mut slots = self.slots.lock().unwrap();
-        while slots.len() < max_size {
-            slots.push(SlotState::Vacant);
+        if slots.len() < max_size {
+            slots.resize_with(max_size, || SlotState::Vacant);
         }
     }
 
@@ -146,22 +143,10 @@ impl Pool {
     /// or if the spawn fails.
     pub fn acquire(&self) -> Result<PoolGuard<'_>, ConnectionError> {
         let mut slots = self.slots.lock().unwrap();
-        let mut chosen: Option<usize> = None;
-        let mut fallback_vacant: Option<usize> = None;
-        for (i, slot) in slots.iter().enumerate() {
-            match slot {
-                SlotState::Available(_) => {
-                    chosen = Some(i);
-                    break;
-                }
-                SlotState::Vacant if fallback_vacant.is_none() => {
-                    fallback_vacant = Some(i);
-                }
-                _ => {}
-            }
-        }
-        let slot_idx = chosen
-            .or(fallback_vacant)
+        let slot_idx = slots
+            .iter()
+            .position(|s| matches!(s, SlotState::Available(_)))
+            .or_else(|| slots.iter().position(|s| matches!(s, SlotState::Vacant)))
             .ok_or(ConnectionError::PoolFull)?;
 
         let connection = match std::mem::replace(&mut slots[slot_idx], SlotState::InUse) {
@@ -212,11 +197,7 @@ impl Pool {
                 first_err = Some(e);
             }
         }
-        if let Some(e) = first_err {
-            Err(e)
-        } else {
-            Ok(())
-        }
+        first_err.map_or(Ok(()), Err)
     }
 
     /// End every connection that isn't checked out, ignoring errors, the
@@ -225,16 +206,12 @@ impl Pool {
     /// Unlike [`shutdown`](Self::shutdown), this works through a shared
     /// reference, for a pool behind an `Arc`. The slots become vacant.
     pub fn end_all_available(&self) {
-        let mut slots = match self.slots.lock() {
-            Ok(s) => s,
-            Err(p) => p.into_inner(),
-        };
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
         for i in end_order(slots.len()) {
             // A checked-out connection stays with its guard.
-            if !matches!(slots[i], SlotState::Available(_)) {
-                continue;
-            }
-            if let SlotState::Available(conn) = std::mem::replace(&mut slots[i], SlotState::Vacant)
+            if matches!(slots[i], SlotState::Available(_))
+                && let SlotState::Available(conn) =
+                    std::mem::replace(&mut slots[i], SlotState::Vacant)
             {
                 let _ = conn.end();
             }
