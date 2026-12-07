@@ -751,7 +751,6 @@ dependencies = [
  "gix-glob",
  "log",
  "percent-encoding",
- "sha2",
  "tempfile",
  "thiserror",
 ]

@@ -837,22 +837,12 @@ mod tests {
     use super::*;
     use crate::tests::commit_helper::*;
 
-    /// Build a canonical pointer text for a known content. Mirrors what
-    /// `git lfs clean` would emit, so we don't need to wire the filter
-    /// crate into git's tests.
+    /// The canonical pointer for `content`, as `git lfs clean` writes it.
     fn pointer_text(content: &[u8]) -> Vec<u8> {
-        use sha2::{Digest, Sha256};
-        let oid_bytes: [u8; 32] = Sha256::digest(content).into();
-        let oid_hex = oid_bytes.iter().fold(String::new(), |mut s, b| {
-            use std::fmt::Write;
-            let _ = write!(s, "{b:02x}");
-            s
-        });
-        format!(
-            "version https://git-lfs.github.com/spec/v1\noid sha256:{oid_hex}\nsize {}\n",
-            content.len()
-        )
-        .into_bytes()
+        let oid = git_lfs_pointer::Oid::digest(content);
+        git_lfs_pointer::Pointer::new(oid, content.len() as u64)
+            .encode()
+            .into_bytes()
     }
 
     #[test]
