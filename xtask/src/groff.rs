@@ -1,23 +1,20 @@
-//! Convert the small markdown subset we use for doc extras into groff.
+//! Converts the Markdown of the hand-written sections to groff.
 //!
-//! Vocabulary supported (anything beyond this is ignored or passed
-//! through best-effort):
-//!   - Paragraphs
-//!   - **bold** and *italic* spans
-//!   - `code` spans and fenced code blocks
-//!   - Bulleted and numbered lists (one level; nesting renders flat)
-//!   - Definition lists (Pandoc-style: `term` / `:   def`) → `.TP`
+//! It knows:
 //!
-//! Keeping the surface small means [`man.rs`] authors can rely on
-//! predictable groff output without us needing to track every corner of
-//! CommonMark. Anything richer goes in the markdown extras directly and
-//! just won't render to groff prettily — fine, the markdown side is the
-//! primary docs target anyway.
+//! - paragraphs
+//! - bold and italic
+//! - code spans and fenced code blocks
+//! - bulleted and numbered lists, one level deep
+//! - definition lists, as Pandoc writes them, which become `.TP`
+//! - links
+//!
+//! Anything else is left out or comes through as plain text.
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
-/// Render `md` as groff macros suitable for splicing inside a `.SH`
-/// section. Always returns text terminated with `\n`.
+/// Convert `md` to groff, to go inside a `.SH` section. The result ends
+/// with a newline.
 pub fn from_markdown(md: &str) -> String {
     let mut out = String::new();
     let mut state = State::default();
@@ -34,16 +31,13 @@ pub fn from_markdown(md: &str) -> String {
     fold_punct_after_ue(out)
 }
 
-/// Fold sentence-ending punctuation that lands on the line after `.UE`
-/// into the macro's optional argument (`.UE .` is the canonical groff
-/// idiom that places the punctuation right after the angle-bracketed
-/// URL, so the sentence reads naturally instead of orphaning the
-/// punctuation on its own line). Pulldown-cmark emits trailing
-/// punctuation as a separate `Text` event, after `TagEnd::Link`, so we
-/// can't catch it at link-end time without lookahead.
+/// Move the punctuation after a link into the argument of its `.UE`.
+///
+/// `.UE .` puts the period right after the URL, where it would otherwise
+/// start the next line. pulldown-cmark gives the punctuation as its own
+/// text event after the link ends, so it's moved here, afterwards.
 fn fold_punct_after_ue(mut s: String) -> String {
-    // `.` and `'` get a leading `\&` from `escape` so groff doesn't
-    // interpret them as macro-call lines; we have to match either form.
+    // `escape` puts `\&` before a `.` or `'` that starts a line.
     let patterns: &[(&str, &str)] = &[
         (".UE\n\\&.", ".UE .\n"),
         (".UE\n\\&'", ".UE '\n"),
@@ -62,46 +56,33 @@ fn fold_punct_after_ue(mut s: String) -> String {
 
 #[derive(Default)]
 struct State {
-    /// We're inside a list (`Some(LIST)` until `End`); tracks ordered/
-    /// unordered so each item's prefix matches.
+    /// The kind of list we're in, if any.
     list: Option<ListKind>,
-    /// True between `CodeBlock` start/end. Suppresses inline conversion
-    /// and emits `.nf`/`.fi` to keep code block whitespace.
+    /// In a code block, where text is kept as it is.
     in_code_block: bool,
-    /// True between heading start/end. Used to emit a `.SS` header.
+    /// In a heading.
     in_heading: bool,
-    /// True between `DefinitionListTitle` start/end. Lets us promote a
-    /// `<br/>` inside a multi-line term to `.TQ` (tagged-paragraph
-    /// continuation) instead of `.br` — `.TP` accepts only one tag
-    /// line, so plain `.br` would fold the second line into the body.
+    /// In the term of a definition list, where a `<br/>` becomes `.TQ`
+    /// and not `.br`. `.TP` takes one line as the term, so `.br` would
+    /// put the second line in the body.
     in_def_title: bool,
-    /// Set after we emit a break-style macro (`.br` / `.TQ`); causes
-    /// the immediately following SoftBreak to be skipped, since we've
-    /// already produced the line ending and a stray `\n` would render
-    /// as a blank line (and groff treats blanks as implicit `.PP`).
+    /// Set after `.br` or `.TQ`, which already ended the line. The next
+    /// soft break is then skipped: a blank line would start a paragraph.
     suppress_next_soft_break: bool,
-    /// Set on `Start(Item)`; consumed by the next `Start(Paragraph)`.
-    /// Suppresses the `.PP` for the item's first paragraph so the
-    /// list marker (`1.` / `•`) sits on the same logical line as
-    /// the first line of body text. Without this, `.IP "1." 4`
-    /// followed by `.PP` resets the paragraph and pushes the body
-    /// onto its own line below the marker.
+    /// Set at the start of a list item. The item's first paragraph then
+    /// gets no `.PP`, which would put its text on the line below the
+    /// marker.
     suppress_next_paragraph: bool,
-    /// True between an inline-style `Tag::Link` start and end. We use
-    /// this to remember whether to emit the matching `.UE` (only for
-    /// inline / reference / shortcut links — autolinks render the URL
-    /// as text directly and don't get the `.UR` / `.UE` wrapper).
+    /// In a link that got a `.UR`, and so needs a `.UE`. An autolink
+    /// gets neither.
     in_inline_link: bool,
 }
 
 #[derive(Clone, Copy)]
 enum ListKind {
     Bullet,
-    /// Carries the *next* item number — incremented each `Start(Item)`
-    /// so the rendered markers (`1.`, `2.`, …) match the source's
-    /// ordering even when the markdown starts the list at a non-1
-    /// number (pulldown-cmark threads the start number through
-    /// `Tag::List(Some(n))`).
+    /// With the next item's number. The list starts at the number the
+    /// Markdown gives.
     Ordered(u64),
 }
 
@@ -148,9 +129,8 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
             match state.list {
                 Some(ListKind::Bullet) => out.push_str(".IP \\(bu 2\n"),
                 Some(ListKind::Ordered(n)) => {
-                    // `.IP "1." 4` — quoted marker so the literal `.`
-                    // doesn't get parsed as a macro start; indent width
-                    // 4 fits double-digit markers comfortably.
+                    // The marker is quoted, so its `.` doesn't start a
+                    // macro. A width of 4 fits two digits.
                     out.push_str(&format!(".IP \"{n}.\" 4\n"));
                     state.list = Some(ListKind::Ordered(n + 1));
                 }
@@ -159,12 +139,8 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
             state.suppress_next_paragraph = true;
         }
         Event::End(TagEnd::Item) => {
-            // Clear the marker-pairing flag set on Start(Item). In a
-            // tight list (no blank lines between items) pulldown-cmark
-            // skips the per-item Paragraph events entirely, so the
-            // flag never gets consumed and would otherwise leak onto
-            // the next "real" paragraph after the list — eating the
-            // .PP that should separate it from the trailing item.
+            // A tight list has no paragraph events to clear the flag,
+            // and the paragraph after the list needs its `.PP`.
             state.suppress_next_paragraph = false;
             if !out.ends_with('\n') {
                 out.push('\n');
@@ -204,8 +180,7 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
         }
 
         Event::Code(code) => {
-            // Inline code: bold mono-ish styling. groff `\fB...\fR`
-            // is the closest universally-rendered equivalent.
+            // Bold, which every viewer renders.
             out.push_str("\\fB");
             out.push_str(&escape(&code));
             out.push_str("\\fR");
@@ -213,9 +188,8 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
 
         Event::Text(text) => {
             if state.in_code_block {
-                // Don't escape backslashes in code blocks the same way
-                // — but still mask the `.` at line start that groff
-                // would interpret as a macro.
+                // Kept as it is, except for a `.` that starts a line,
+                // which groff would read as a macro.
                 for line in text.split_inclusive('\n') {
                     if line.starts_with('.') {
                         out.push('\\');
@@ -240,13 +214,10 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
             state.suppress_next_soft_break = true;
         }
 
-        // Markdown links → groff's `.UR` / `.UE` macros. In a modern
-        // terminal that supports OSC-8, the link text becomes
-        // clickable and is styled (typically blue/underlined); the
-        // URL gets appended in `< >` as a fallback for non-OSC-8
-        // viewers. Autolinks (`<https://...>`) and email autolinks
-        // skip the wrapper because their text *is* the URL — wrapping
-        // would render the URL twice.
+        // A link becomes `.UR` and `.UE`. A terminal that supports
+        // hyperlinks makes the text clickable, and others show the URL
+        // after it in angle brackets. An autolink's text is the URL
+        // already.
         Event::Start(Tag::Link {
             link_type,
             dest_url,
@@ -268,10 +239,9 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
             state.in_inline_link = false;
         }
 
-        // Inline HTML: only `<br/>` / `<br>` is meaningful for our
-        // surface. Inside a definition-list title, promote it to
-        // `.TQ` so the next line stacks above the body at tag-level
-        // indent. Anywhere else, treat it like a hard break.
+        // Only `<br/>` is known. In the term of a definition list it
+        // becomes `.TQ`, which starts another term line. Elsewhere it's a
+        // line break.
         Event::InlineHtml(html) => {
             let trimmed = html.trim().to_ascii_lowercase();
             if trimmed == "<br/>" || trimmed == "<br>" || trimmed == "<br />" {
@@ -284,16 +254,14 @@ fn handle(event: Event<'_>, state: &mut State, out: &mut String) {
             }
         }
 
-        // Best-effort: ignore everything else (links, images, html,
-        // tables, footnotes, …). Authors writing the extras stick to
-        // the documented vocabulary.
+        // Everything else is left out, such as images, tables and
+        // footnotes.
         _ => {}
     }
 }
 
-/// Make sure we're at the start of a fresh line with a blank line
-/// before the next macro, so e.g. paragraphs don't run into the prior
-/// content.
+/// End the current line, if there is one, so the next macro starts its
+/// own.
 fn ensure_blank_separator(out: &mut String) {
     if out.is_empty() {
         return;
@@ -303,15 +271,14 @@ fn ensure_blank_separator(out: &mut String) {
     }
 }
 
-/// Escape characters that have meaning in groff. The only ones that
-/// matter for the small vocabulary we support: leading `.` (macro
-/// trigger) and bare `\\` (escape).
+/// Escape what groff would interpret: a `.` or `'` that starts a line,
+/// backslashes, and hyphens.
 fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for line in s.split_inclusive('\n') {
         if line.starts_with('.') || line.starts_with('\'') {
-            // `\&` is a zero-width space — prevents groff from
-            // interpreting the leading `.` or `'` as a macro.
+            // `\&` has no width, and keeps groff from reading the line as
+            // a macro.
             out.push_str("\\&");
         }
         for c in line.chars() {
@@ -365,10 +332,7 @@ mod tests {
 
     #[test]
     fn inline_link_uses_ur_ue_macros() {
-        // Inline `[text](url)` becomes a `.UR` / `.UE` block so modern
-        // terminals can render it as a clickable hyperlink. Trailing
-        // sentence punctuation gets folded into the `.UE` argument so
-        // it doesn't orphan onto its own line.
+        // The period after the link goes into the argument of `.UE`.
         let g = from_markdown("Report at our [issue tracker](https://example.com/issues).");
         assert!(g.contains(".UR https://example.com/issues\n"), "got: {g}");
         assert!(g.contains("issue tracker\n.UE .\n"), "got: {g}");
@@ -376,8 +340,7 @@ mod tests {
 
     #[test]
     fn autolink_skips_ur_ue_wrapper() {
-        // Autolinks (`<https://...>`) don't get the wrapper because the
-        // text is the URL — wrapping would render the URL twice.
+        // An autolink's text is the URL already.
         let g = from_markdown("See <https://example.com/foo>");
         assert!(g.contains("https://example.com/foo"), "got: {g}");
         assert!(!g.contains(".UR"), "got: {g}");
@@ -386,11 +349,8 @@ mod tests {
 
     #[test]
     fn definition_list_multiline_title_via_br() {
-        // `<br/>` inside a def-list title becomes `.TQ` so the second
-        // line stacks at tag-level indent rather than folding into
-        // the body. The SoftBreak that pulldown-cmark emits after
-        // the inline HTML must be suppressed so we don't render a
-        // blank line between `.TQ` and the next term line.
+        // A `<br/>` in a term starts another term line with `.TQ`, with
+        // no blank line after it from the soft break that follows.
         let g = from_markdown(
             "`first line`<br/>\n\
              `second line`\n\
@@ -400,7 +360,6 @@ mod tests {
             g.contains(".TP\n\\fBfirst line\\fR\n.TQ\n\\fBsecond line\\fR\n"),
             "got: {g}"
         );
-        // No blank line between .TQ and the second tag line.
         assert!(!g.contains(".TQ\n\n"), "got: {g}");
         assert!(g.contains("body text here"), "got: {g}");
     }
@@ -414,10 +373,10 @@ mod tests {
              GIT_LFS_PROGRESS\n\
              :   Path to a progress log.\n",
         );
-        // Each title becomes a `.TP` block; body follows on the next line.
+        // Each term gets a `.TP`, with its body on the next line.
         assert!(g.contains(".TP\nGIT_LFS_SKIP_SMUDGE\n"), "got: {g}");
         assert!(g.contains(".TP\nGIT_LFS_PROGRESS\n"), "got: {g}");
-        // Body text appears, with inline-code rendered as `\fB...\fR`.
+        // The code span in the body is bold.
         assert!(g.contains("When set, behaves as"), "got: {g}");
         assert!(g.contains("\\fB\\-\\-skip\\fR"), "got: {g}");
     }
@@ -425,8 +384,6 @@ mod tests {
     #[test]
     fn leading_dot_in_text_is_escaped() {
         let g = from_markdown(".gitignore is special");
-        // Leading `.` would otherwise look like a groff macro; we
-        // prepend `\&` to neutralize it.
         assert!(g.contains("\\&.gitignore"));
     }
 }

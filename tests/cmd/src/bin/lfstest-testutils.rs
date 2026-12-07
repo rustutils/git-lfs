@@ -1,18 +1,13 @@
-//! Rust port of upstream's `tests/cmd/lfstest-testutils.go` — the
-//! shell test framework's "make me some commits" helper.
+//! The shell suites' helper for making commits, after upstream's
+//! `tests/cmd/lfstest-testutils.go`.
 //!
-//! Only `addcommits` is implemented; that's the single subcommand the
-//! vendored `t-*.sh` suite invokes.
+//! Only `addcommits` is implemented, which is all the suites use.
 //!
-//! It reads a JSON array of commit specs on stdin, walks them in order,
-//! and for each: optionally checks out / merges branches, writes one
-//! LFS-pointer-shaped file per `Files[]` entry (storing the underlying
-//! bytes in `.git/lfs/objects/`), `git add`s them, and creates a commit
-//! at the requested timestamp. Tags are appended after the commit.
-//! Output is JSON: an array of `{ Sha, Parents, Files[] }` for each
-//! commit, written to stdout (the upstream Go callers don't actually
-//! consume it, but tests pipe through `cat`-like steps that expect
-//! valid JSON).
+//! It reads a JSON array of commits from stdin. For each one it checks
+//! out or merges the branches named, writes an LFS pointer for each of
+//! its files, with the object in `.git/lfs/objects/`, stages them, and
+//! commits at the time given. Then it adds the commit's tags. It prints
+//! a JSON array with the ID, parents and files of each commit.
 
 use std::io::{self, Read};
 use std::path::Path;
@@ -111,8 +106,8 @@ fn addcommits() {
         }
 
         if input.parent_branches.len() > 1 {
-            // Merges may legitimately conflict; upstream tolerates failures
-            // and lets the subsequent commit pick up the partial state.
+            // A merge may conflict. As in upstream, the commit that follows
+            // takes what the merge left.
             let mut args: Vec<&str> = vec![
                 "merge",
                 "--no-ff",
@@ -196,10 +191,8 @@ fn addcommits() {
 }
 
 fn placeholder_bytes(filename: &str, size: u64) -> Vec<u8> {
-    // Deterministic stream — different filenames at the same size get
-    // different OIDs. Upstream uses a global PRNG, but tests only check
-    // file sizes, not specific OIDs, so any deterministic seed-by-name
-    // scheme is enough.
+    // Seeded by the name, so files of one size get different OIDs.
+    // Upstream uses a random generator, but the tests only check sizes.
     let mut hasher = Sha256::new();
     hasher.update(filename.as_bytes());
     let seed: [u8; 32] = hasher.finalize().into();

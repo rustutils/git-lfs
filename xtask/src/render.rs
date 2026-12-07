@@ -1,28 +1,25 @@
-//! Page composition for both output formats.
+//! Puts a page together, as a man page or as Markdown.
 //!
-//! Both man and markdown follow the same shape:
-//!   - title line / heading
-//!   - NAME (one-line summary)
-//!   - SYNOPSIS (usage from clap)
-//!   - DESCRIPTION (clap's long_about, or override from extras)
-//!   - OPTIONS (each flag/arg)
-//!   - extra sections (from [`ManContent::extra_sections`])
-//!   - VERSION (man only)
+//! Both have the same sections in the same order:
 //!
-//! The two rendering backends share that order; only the surface markup
-//! differs (groff macros vs. markdown headings/lists/code).
+//! - the title
+//! - NAME, the one-line summary
+//! - SYNOPSIS, the usage from clap
+//! - DESCRIPTION, from clap or from [`ManContent::description`]
+//! - OPTIONS
+//! - the sections in [`ManContent::extra_sections`]
+//! - REPORTING BUGS
+//! - VERSION, in the man page only
 
 use git_lfs::man::{ManContent, REPORTING_BUGS};
 
 use crate::{groff, markdown, post_process};
 
-/// Build a man page as a byte vec. clap_mangen handles NAME / SYNOPSIS /
-/// OPTIONS / VERSION; we splice in the markdown-sourced extras
-/// (description override, post-OPTIONS sections) converted to groff.
+/// Render the man page `page_name` for `cmd`.
 ///
-/// `section` is the man-page section number ("1" for commands, "5" for
-/// config-file formats, etc.) — clap_mangen defaults to "1" when not
-/// set, but for synthetic pages like `git-lfs-config(5)` we override.
+/// clap_mangen writes the name, synopsis, options and version. The
+/// sections in `extras` are converted from Markdown to groff. `section`
+/// is the man page section: `1` for commands, `5` for file formats.
 pub fn render_man(
     page_name: &str,
     cmd: clap::Command,
@@ -31,9 +28,8 @@ pub fn render_man(
 ) -> std::io::Result<Vec<u8>> {
     use std::io::Write as _;
 
-    // See `xtask::lib`/the bin docs: clap_mangen needs the page name on
-    // the command (titles come from `cmd.get_name()`) and a version
-    // (subcommands don't inherit the parent's, so set crate version).
+    // clap_mangen takes the title from the command's name, and a
+    // subcommand doesn't inherit its parent's version.
     let cmd = cmd.name(page_name.to_owned()).version(git_lfs::VERSION);
     let has_subcommands = cmd.get_subcommands().next().is_some();
     let man = clap_mangen::Man::new(cmd).section(section);
@@ -51,10 +47,8 @@ pub fn render_man(
     }
 
     man.render_options_section(&mut out)?;
-    // clap_mangen unconditionally emits a `.SH SUBCOMMANDS` header
-    // even when there are none, leaving an empty section on every
-    // leaf command's page. Only call it when subcommands actually
-    // exist (only `migrate` today).
+    // clap_mangen writes the SUBCOMMANDS heading even for a command with
+    // none.
     if has_subcommands {
         man.render_subcommands_section(&mut out)?;
     }
@@ -64,25 +58,22 @@ pub fn render_man(
         out.extend_from_slice(groff::from_markdown(body_md).as_bytes());
     }
 
-    // REPORTING BUGS goes between the page-specific extras and the
-    // VERSION footer — same on every page, sourced from
-    // `cli/man/reporting_bugs.md` via the [`REPORTING_BUGS`] const.
+    // The same on every page.
     writeln!(out, ".SH REPORTING BUGS")?;
     out.extend_from_slice(groff::from_markdown(REPORTING_BUGS).as_bytes());
 
     man.render_version_section(&mut out)?;
 
-    // Convert the markdown conventions in clap-derived help text
-    // (inline `code`, man-page cross-references) into proper groff.
-    // Clap_mangen emits them as raw text, which would otherwise leak
-    // through to the rendered page literally.
+    // clap_mangen writes the help text as it is. Convert the code spans
+    // and the references to other man pages in it.
     let s = String::from_utf8(out).expect("clap_mangen emits utf-8");
     Ok(post_process::for_groff(s).into_bytes())
 }
 
-/// Build a markdown reference page as a String. Layout mirrors the man
-/// page so the two stay legible side-by-side; extras pass through
-/// verbatim since they're already markdown.
+/// Render the manual page `page_name` for `cmd`, in Markdown.
+///
+/// The layout is the man page's. The sections in `extras` are Markdown
+/// already.
 pub fn render_md(page_name: &str, cmd: &clap::Command, extras: &ManContent) -> String {
     let mut out = String::new();
     markdown::render_title(&mut out, page_name);
@@ -107,20 +98,17 @@ pub fn render_md(page_name: &str, cmd: &clap::Command, extras: &ManContent) -> S
         out.push_str("\n\n");
     }
 
-    // REPORTING BUGS — last, sourced from the same const as the man
-    // page so the URL has one home (`cli/man/reporting_bugs.md`).
+    // The same on every page.
     out.push_str("## Reporting bugs\n\n");
     out.push_str(REPORTING_BUGS.trim_end());
     out.push('\n');
 
-    // Rewrite man-page cross-references (e.g. `git-lfs-config(5)`,
-    // `gitignore(5)`) into real markdown links — internal pages get a
-    // sibling-relative link, upstream git pages link to git-scm.com.
+    // Turn the references to other man pages into links.
     post_process::for_markdown(out)
 }
 
-/// `EXAMPLES` → `Examples`. groff convention is uppercase headings;
-/// markdown reads better in title case.
+/// `title` with only its first letter in upper case: `Examples` for
+/// `EXAMPLES`. Man pages have headings in upper case.
 fn pretty_title(title: &str) -> String {
     let lower = title.to_lowercase();
     let mut chars = lower.chars();

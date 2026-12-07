@@ -1,7 +1,7 @@
 //! `t-umask.sh`.
 //!
 //! The shell sets a umask for everything after it. Here each command that
-//! creates files runs under one with `sh -c 'umask …; exec …'`.
+//! creates files runs under one with `sh -c 'umask ...; exec ...'`.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

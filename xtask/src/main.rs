@@ -1,19 +1,15 @@
-//! Build automation. Currently: generate man pages and reference docs.
+//! Generates the documentation and runs the shell tests.
 //!
-//! Usage:
-//! - `cargo run -p xtask -- gen-man [<out-dir>]` (default: `target/man/`)
-//! - `cargo run -p xtask -- gen-md [<out-dir>]` (default: `docs/`)
-//! - `cargo xtask test [<suite>...] [--failures]` (runs the upstream
-//!   shell suites via `make` and prints a clean per-suite summary).
-//!   Suite names accept `pull`, `t-pull`, or `t-pull.sh`. With no
-//!   names, every `t-*.sh` runs.
+//! - `cargo xtask gen-man [<out-dir>]` writes the man pages, to
+//!   `target/man/` by default.
+//! - `cargo xtask gen-md [<out-dir>]` writes the manual's command pages,
+//!   to `docs/cmds/` by default.
+//! - `cargo xtask test [<suite>...] [--failures]` runs upstream's shell
+//!   suites with `make` and prints a summary per suite. A suite is named
+//!   `pull`, `t-pull`, or `t-pull.sh`. With no names, every suite runs.
 //!
-//! See [`xtask`] for the rendering details. This bin is a thin wrapper
-//! over [`xtask::gen_man`] / [`xtask::gen_md`] so the snapshot test
-//! under `tests/` can call the same entry points without spawning a
-//! subprocess.
-//!
-//! [`xtask`]: ../xtask/index.html
+//! The work is in the `xtask` library, so the snapshot test can call it
+//! without running this program.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -30,34 +26,28 @@ struct Args {
 enum Cmd {
     /// Generate man pages for `git-lfs` and every subcommand.
     GenMan {
-        /// Output directory; created if missing.
+        /// Output directory, created if missing.
         #[arg(default_value = "target/man")]
         out: PathBuf,
     },
-    /// Generate markdown reference docs (mdbook-friendly).
+    /// Generate the manual's command pages, in Markdown.
     GenMd {
-        /// Output directory; created if missing. Defaults to
-        /// `docs/cmds/`, which is what the snapshot test compares
-        /// against — keeping the auto-generated reference pages in a
-        /// dedicated subdirectory leaves the rest of `docs/` (specs,
-        /// hand-authored prose, mdbook config, …) untouched.
+        /// Output directory, created if missing. The snapshot test
+        /// compares against the default.
         #[arg(default_value = "docs/cmds")]
         out: PathBuf,
     },
-    /// Run upstream shell suites and print a clean per-suite summary.
-    /// Streams `make`'s output verbatim during the run, then groups
-    /// TAP results by suite at the end. With no suite names, runs the
-    /// full set under one setup/shutdown; otherwise runs only the
-    /// listed suites.
+    /// Run upstream's shell suites and print a summary per suite.
+    ///
+    /// The output of `make` is printed as it comes.
     Test {
-        /// Suite names. Accepts `pull`, `t-pull`, or `t-pull.sh`.
+        /// Suites to run, as `pull`, `t-pull`, or `t-pull.sh`. All of
+        /// them by default.
         suites: Vec<String>,
-        /// Tests directory containing the Makefile and `t-*.sh`
-        /// suites.
+        /// The directory with the Makefile and the suites.
         #[arg(long, default_value = "tests")]
         dir: PathBuf,
-        /// Also list the per-test failure descriptions under each
-        /// failing suite.
+        /// List the failing tests under each failing suite.
         #[arg(long)]
         failures: bool,
     },

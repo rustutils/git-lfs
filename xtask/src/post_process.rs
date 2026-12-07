@@ -1,64 +1,53 @@
-//! Post-processing passes for already-rendered output.
+//! Changes made to a page after it's rendered.
 //!
-//! Two transforms, applied in order:
-//!   1. Inline code spans `` `code` `` → `\fB code \fR` (groff only;
-//!      markdown handles backticks natively).
-//!   2. Man-page cross-references like `git-lfs-config(5)`,
-//!      `gitignore(5)`, `gitattributes(5)` → bold (groff) or hyperlink
-//!      (markdown). Internal pages link to a sibling `.md`; the upstream
-//!      git pages link to <https://git-scm.com/docs/...>.
+//! - A code span in the help text becomes bold in a man page. Markdown
+//!   keeps it.
+//! - A reference to a man page, such as `git-lfs-config(5)` or
+//!   `gitignore(5)`, becomes bold in a man page and a link in Markdown.
+//!   Our own pages link to the page next to them, and Git's to
+//!   <https://git-scm.com/docs/>.
 //!
-//! Why post-process instead of mutating the clap tree before render:
-//! clap_mangen renders OPTIONS internally and we don't get a hook into
-//! each arg's help text. Operating on the rendered bytes is brittle but
-//! contained — if we add more markdown features we'll need to revisit.
+//! These work on the rendered text because clap_mangen renders the
+//! options itself, with no hook for an argument's help text.
 //!
-//! Limitation: the markdown man-ref pass uses a simple "skip text inside
-//! backtick spans" scan rather than a full pulldown-cmark walk. So a
-//! reference inside fenced code (e.g. inside a triple-backtick block)
-//! would still get linked. Don't write `git-lfs-config(5)` inside fenced
-//! examples — wrap with single backticks if you really want it literal.
+//! In Markdown, a reference in a code span is left alone, but one in a
+//! fenced code block is still linked.
 
 use regex::Regex;
 use std::sync::OnceLock;
 
-/// Apply groff-targeted transforms to a fully-rendered man page.
+/// Convert the code spans and man page references in a rendered man page.
 pub fn for_groff(input: String) -> String {
     let s = transform_inline_code_groff(&input);
     transform_man_refs_groff(&s)
 }
 
-/// Apply markdown-targeted transforms to a fully-rendered markdown page.
+/// Link the man page references in a rendered Markdown page.
 pub fn for_markdown(input: String) -> String {
     transform_man_refs_markdown(&input)
 }
 
 fn inline_code_re() -> &'static Regex {
-    // Match a single-backtick span on one line. Multi-backtick spans
-    // (CommonMark allows ``code with ` in it``) aren't used in our
-    // sources today; if that changes we'll need a smarter match.
+    // A code span with single backticks, on one line.
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"`([^`\n]+)`").unwrap())
 }
 
 fn internal_ref_md_re() -> &'static Regex {
-    // Internal pages, raw (unescaped) form — for markdown input where
-    // hyphens are literal.
+    // One of our pages, as Markdown has it.
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"\b(git-lfs-[a-z][a-z0-9-]*)\((1|5)\)").unwrap())
 }
 
 fn internal_ref_groff_re() -> &'static Regex {
-    // Internal pages, post-clap_mangen form — that renderer escapes `-`
-    // to `\-`. The capture is the full reference so the bolded
-    // substitution preserves the escapes verbatim.
+    // One of our pages, as clap_mangen writes it, with `-` escaped as
+    // `\-`. The whole reference is captured, to keep the escapes.
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(git\\-lfs\\-[a-z](?:[a-z0-9]|\\-)*\((?:1|5)\))").unwrap())
 }
 
 fn external_ref_re() -> &'static Regex {
-    // Upstream git man pages we cross-reference. Add new names here
-    // as we link to them.
+    // The Git man pages we refer to.
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(r"\b(gitignore|gitattributes|gitconfig|git-worktree|git-clone)\((\d)\)").unwrap()
@@ -87,10 +76,8 @@ fn transform_man_refs_markdown(s: &str) -> String {
     })
 }
 
-/// Apply `transform` to the parts of `s` that are *not* inside a single-
-/// backtick code span. Spans (and their delimiters) are appended to the
-/// output unchanged. Used by the markdown man-ref pass so that a literal
-/// `` `name(5)` `` doesn't get rewritten into a broken link.
+/// Apply `transform` to the parts of `s` outside code spans with single
+/// backticks. The spans are kept as they are.
 fn map_outside_code_spans(s: &str, transform: impl Fn(&str) -> String) -> String {
     let mut out = String::with_capacity(s.len());
     let mut buffer = String::new();
@@ -129,14 +116,13 @@ mod tests {
     #[test]
     fn inline_code_unmatched_backtick_passthrough() {
         let g = for_groff("price is $5 ` somewhere".to_owned());
-        // Single dangling backtick: no closing match, leave intact.
+        // A backtick with no closing one is kept.
         assert!(g.contains("price is $5 ` somewhere"), "got: {g}");
     }
 
     #[test]
     fn man_refs_groff_internal_escaped() {
-        // clap_mangen escapes `-` to `\-`; our groff regex must match the
-        // escaped form. Bolded substitution preserves the escapes.
+        // clap_mangen escapes `-` as `\-`, and the escapes are kept.
         let g = for_groff(r"see git\-lfs\-config(5) and gitignore(5)".to_owned());
         assert!(g.contains(r"\fBgit\-lfs\-config(5)\fR"), "got: {g}");
         assert!(g.contains(r"\fBgitignore(5)\fR"), "got: {g}");
@@ -170,7 +156,7 @@ mod tests {
 
     #[test]
     fn man_refs_markdown_skips_code_spans() {
-        // The literal `name(5)` inside a code span must not be rewritten.
+        // A reference in a code span is not linked.
         let m = for_markdown("literal `git-lfs-config(5)` here".to_owned());
         assert!(m.contains("`git-lfs-config(5)`"), "got: {m}");
         assert!(!m.contains("](./git-lfs-config.md)"), "got: {m}");
@@ -178,8 +164,7 @@ mod tests {
 
     #[test]
     fn man_refs_groff_unknown_section_skipped() {
-        // Section 7 isn't in our `(1|5)` whitelist for internal pages.
-        // Escaped form, like clap_mangen would produce.
+        // Our pages are only in sections 1 and 5.
         let g = for_groff(r"imaginary git\-lfs\-thing(7) here".to_owned());
         assert!(g.contains(r"git\-lfs\-thing(7)"), "got: {g}");
         assert!(!g.contains(r"\fBgit\-lfs\-thing(7)\fR"), "got: {g}");

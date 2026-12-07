@@ -1,11 +1,9 @@
-//! Run the upstream shell test suite via `make test`, parse the streamed
-//! TAP output, and print a clean per-suite summary at the end.
+//! Runs upstream's shell suites with `make`, and prints a summary per
+//! suite.
 //!
-//! The Makefile already owns the build / setup / shutdown plumbing, so
-//! this is a pure pass-through plus a parser. Each shell suite emits
-//! standard TAP (`ok N - desc`, `not ok N - desc`) inside its own
-//! `t-*.sh` block under `prove -v`, and the summary groups results by
-//! suite for at-a-glance triage.
+//! The Makefile does the build, setup and shutdown. Each suite prints
+//! TAP lines, `ok N - desc` and `not ok N - desc`, under its `t-*.sh`
+//! header from `prove -v`, which is what the summary is counted from.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -19,15 +17,12 @@ struct Suite {
     failures: Vec<String>,
 }
 
-/// Run upstream shell tests via `make` in `tests_dir`, stream the
-/// output, and print a per-suite summary at the end.
+/// Run the shell suites with `make` in `tests_dir`, print its output as
+/// it comes, then a summary per suite. Returns the exit code of `make`.
 ///
-/// With no suite names: invokes `make test PROVE_EXTRA_ARGS=-v`,
-/// which runs every `t-*.sh` under one outer setup/shutdown of
-/// `lfstest-gitserver`. With one or more suite names: invokes
-/// `make t-<name>.sh ...`, where each per-suite goal already enables
-/// `-v` in the Makefile recipe. Names may be passed with or without
-/// the `t-` prefix and `.sh` suffix.
+/// With no names, `make test` runs every suite with one start of the
+/// test server. Otherwise each named suite is a `make` goal. A name can
+/// leave out the `t-` prefix and the `.sh` suffix.
 pub fn run(tests_dir: &Path, suites: &[String], show_failures: bool) -> std::io::Result<i32> {
     let mut cmd = Command::new("make");
     cmd.current_dir(tests_dir)
@@ -60,10 +55,8 @@ pub fn run(tests_dir: &Path, suites: &[String], show_failures: bool) -> std::io:
             h.flush()?;
         }
 
-        // Once prove emits its own summary block, the lines that look
-        // like suite headers (`t-foo.sh (Wstat: …)`) are no longer
-        // describing live test output — skip them so we don't clobber
-        // the per-suite counters we already accumulated.
+        // The lines of prove's own summary look like suite headers, such
+        // as `t-foo.sh (Wstat: ...)`, and would reset the counts.
         if line.starts_with("Test Summary Report") {
             in_summary = true;
             continue;
@@ -85,9 +78,7 @@ pub fn run(tests_dir: &Path, suites: &[String], show_failures: bool) -> std::io:
             if rec.ok {
                 suite.pass += 1;
             } else {
-                suite
-                    .failures
-                    .push(format!("{:>3} — {}", rec.num, rec.desc));
+                suite.failures.push(format!("{:>3} {}", rec.num, rec.desc));
             }
         }
     }
@@ -97,9 +88,8 @@ pub fn run(tests_dir: &Path, suites: &[String], show_failures: bool) -> std::io:
     Ok(status.code().unwrap_or(1))
 }
 
-/// Accept `t-foo`, `t-foo.sh`, or `./t-foo.sh`, return `t-foo.sh`.
-/// Names without a `t-` prefix get one prepended so users can write
-/// `cargo xtask test pull push`.
+/// The `make` goal for a suite named `foo`, `t-foo`, `t-foo.sh`, or
+/// `./t-foo.sh`, which is `t-foo.sh`.
 fn normalize_suite(name: &str) -> String {
     let s = name.trim().trim_start_matches("./");
     let with_prefix = if s.starts_with("t-") {
@@ -114,7 +104,8 @@ fn normalize_suite(name: &str) -> String {
     }
 }
 
-/// Match prove's per-file header: `t-<name>.sh   .....   [maybe more]`.
+/// The suite named in a header line from prove, such as
+/// `t-pull.sh .....`.
 fn parse_suite_header(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
     if !trimmed.starts_with("t-") {
@@ -193,7 +184,7 @@ fn print_summary(suites: &BTreeMap<String, Suite>, show_failures: bool) {
             );
             if show_failures {
                 for f in &s.failures {
-                    println!("      ✗ {f}");
+                    println!("      {f}");
                 }
             }
         }
@@ -232,7 +223,7 @@ fn print_summary(suites: &BTreeMap<String, Suite>, show_failures: bool) {
     }
 
     println!("Total:  {total_pass}/{total_tests} ({pct:.1}%)");
-    println!("Suites: {total_suites} ({full} full · {partial} partial · {empty} empty)");
+    println!("Suites: {total_suites} ({full} full, {partial} partial, {empty} empty)");
 }
 
 #[cfg(test)]
