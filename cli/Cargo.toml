@@ -50,8 +50,6 @@ libc = { workspace = true }
 
 [dev-dependencies]
 lfstest-server = { workspace = true }
-tokio      = { workspace = true, features = ["macros", "rt-multi-thread"] }
-wiremock   = { workspace = true }
 
 # Packaging for distributions. The package is named `git-lfs-rs`, so it
 # doesn't take the place of upstream's `git-lfs` package on an upgrade.
