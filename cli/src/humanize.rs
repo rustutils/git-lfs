@@ -87,6 +87,14 @@ pub fn format_bytes_unit(bytes: u64, unit: u64) -> String {
     }
 }
 
+/// `done` as a whole percentage of `total`, rounded down, as a progress
+/// meter shows it. Nothing out of nothing is 100.
+pub fn percent(done: u64, total: u64) -> u32 {
+    (u128::from(done) * 100)
+        .checked_div(u128::from(total))
+        .map_or(100, |percent| percent as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

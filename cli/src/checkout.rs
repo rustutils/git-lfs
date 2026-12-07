@@ -207,7 +207,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     }
 
     // The final line of upstream's progress meter.
-    let percent = (materialized * 100).checked_div(total).unwrap_or(100);
+    let percent = crate::humanize::percent(materialized as u64, total as u64);
     eprintln!(
         "Checking out LFS objects: {percent:>3}% ({materialized}/{total}), {}",
         crate::humanize::format_bytes(materialized_bytes)

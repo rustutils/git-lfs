@@ -7,6 +7,7 @@
 //! keep up to date. `git lfs locks --cached` reads the results of the last
 //! search without filters or a limit, which `locks` saves there.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -209,12 +210,7 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
         if let Some(limit) = opts.limit {
             filtered.truncate(limit as usize);
         }
-        if opts.json {
-            println!("{}", serde_json::to_string(&filtered)?);
-        } else {
-            print_lock_table(&filtered, None);
-        }
-        return Ok(());
+        return print_locks(&filtered, opts.json);
     }
 
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
@@ -253,13 +249,11 @@ pub fn locks(repo: &git_lfs_git::Repo, opts: &LocksOptions) -> Result<(), LockCo
             ours: resp.ours,
             theirs: resp.theirs,
         };
-        if opts.limit.is_none() {
-            lock_cache::save_search(&saved, &resp);
-        }
         // The server's view of our locks replaces the local record, as in
         // upstream, which also records other people's locks there. Only a
         // full list does: upstream also replaces it with a limited one.
         if opts.limit.is_none() {
+            lock_cache::save_search(&saved, &resp);
             lock_cache::replace(repo, &resp.ours);
         }
         print_verify(&resp, opts.json)?;
@@ -319,8 +313,7 @@ fn print_verify(resp: &VerifyJsonOutput, json: bool) -> Result<(), LockCommandEr
         let mut combined = Vec::with_capacity(resp.ours.len() + resp.theirs.len());
         combined.extend(resp.ours.iter().cloned());
         combined.extend(resp.theirs.iter().cloned());
-        let owned: std::collections::HashSet<String> =
-            resp.ours.iter().map(|l| l.id.clone()).collect();
+        let owned: HashSet<String> = resp.ours.iter().map(|l| l.id.clone()).collect();
         print_lock_table(&combined, Some(&owned));
     }
     Ok(())
@@ -381,14 +374,34 @@ struct UnlockJsonEntry {
     reason: Option<String>,
 }
 
+impl UnlockJsonEntry {
+    /// A lock that was removed, named by its ID or its path.
+    fn unlocked(id: Option<String>, path: Option<String>) -> Self {
+        Self {
+            id,
+            path,
+            unlocked: true,
+            reason: None,
+        }
+    }
+
+    /// A lock that couldn't be removed, and why.
+    fn failed(id: Option<String>, path: Option<String>, reason: impl Into<String>) -> Self {
+        Self {
+            id,
+            path,
+            unlocked: false,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
 pub fn unlock(
     repo: &git_lfs_git::Repo,
     paths: &[OsString],
     opts: &UnlockOptions,
 ) -> Result<bool, LockCommandError> {
-    let has_path = !paths.is_empty();
-    let has_id = opts.id.is_some();
-    if has_path == has_id {
+    if paths.is_empty() != opts.id.is_some() {
         return Err(LockCommandError::IdOrPaths);
     }
 
@@ -397,23 +410,15 @@ pub fn unlock(
     let root = crate::work_tree(repo)?;
     let refspec = resolve_refspec(repo, opts.refspec.as_deref(), opts.remote.as_deref())?;
     let lockable_readonly = crate::lockable::lockable_readonly_enabled(repo.config());
-    let mut success = true;
+    // Only printed with `--json`. A failure also goes to stderr.
     let mut report: Vec<UnlockJsonEntry> = Vec::new();
+    let attrs = git_lfs_git::AttrSet::from_workdir(&root).ok();
 
-    if has_id {
-        let id = opts.id.clone().expect("checked above");
-        let attrs = git_lfs_git::AttrSet::from_workdir(&root).ok();
+    if let Some(id) = opts.id.clone() {
         match client.delete_lock(&id, refspec.as_deref(), opts.force) {
             Ok(lock) => {
                 if !opts.json {
                     println!("Unlocked Lock {id}");
-                } else {
-                    report.push(UnlockJsonEntry {
-                        id: Some(id.clone()),
-                        path: None,
-                        unlocked: true,
-                        reason: None,
-                    });
                 }
                 // The response has the lock's path, so the file can be
                 // made read-only again, as for a path-based unlock.
@@ -421,140 +426,81 @@ pub fn unlock(
                     let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &lock.path);
                 }
                 lock_cache::remove_by_id(repo, &id);
+                report.push(UnlockJsonEntry::unlocked(Some(id), None));
             }
             Err(e) => {
-                eprintln!("Unlocking {id} failed: {}", lock_client_error_reason(&e));
-                success = false;
-                if opts.json {
-                    report.push(UnlockJsonEntry {
-                        id: Some(id),
-                        path: None,
-                        unlocked: false,
-                        reason: Some(lock_client_error_reason(&e)),
-                    });
-                }
+                let reason = lock_client_error_reason(&e);
+                eprintln!("Unlocking {id} failed: {reason}");
+                report.push(UnlockJsonEntry::failed(Some(id), None, reason));
             }
         }
-    } else {
-        let attrs = git_lfs_git::AttrSet::from_workdir(&root).ok();
-        for raw in paths {
-            let (path, local) = match resolve_lock_path_os(repo.cwd(), &root, raw) {
-                Ok(p) => p,
-                Err(e) if opts.force => {
-                    // With `--force`, upstream sends the path as given.
-                    eprintln!("git-lfs: warning: {e} (continuing because --force)");
-                    let name = raw.to_string_lossy().replace('\\', "/");
-                    let name = name.trim_start_matches("./").to_owned();
-                    (name, PathBuf::from(raw))
-                }
-                Err(e) => {
-                    // Upstream's wording.
-                    let reason = format!("Unable to determine path: {e}");
-                    eprintln!("{reason}");
-                    success = false;
-                    if opts.json {
-                        report.push(UnlockJsonEntry {
-                            id: None,
-                            path: Some(raw.to_string_lossy().into_owned()),
-                            unlocked: false,
-                            reason: Some(reason),
-                        });
-                    }
-                    continue;
-                }
-            };
-
-            if has_uncommitted_changes(&root, &local) {
-                if opts.force {
-                    eprintln!("warning: unlocking with uncommitted changes");
-                } else {
-                    let msg = "Cannot unlock file with uncommitted changes";
-                    eprintln!("{msg}");
-                    success = false;
-                    if opts.json {
-                        report.push(UnlockJsonEntry {
-                            id: None,
-                            path: Some(path.clone()),
-                            unlocked: false,
-                            reason: Some(msg.into()),
-                        });
-                    }
-                    continue;
-                }
+    }
+    for raw in paths {
+        let (path, local) = match resolve_lock_path_os(repo.cwd(), &root, raw) {
+            Ok(p) => p,
+            Err(e) if opts.force => {
+                // With `--force`, upstream sends the path as given.
+                eprintln!("git-lfs: warning: {e} (continuing because --force)");
+                let name = raw.to_string_lossy().replace('\\', "/");
+                let name = name.trim_start_matches("./").to_owned();
+                (name, PathBuf::from(raw))
             }
-
-            // Only the first page is read. A path has at most one lock.
-            let mut lookup = ListLocksFilter::default();
-            lookup.path = Some(path.clone());
-            lookup.refspec = refspec.clone();
-            let id = match client.list_locks(&lookup) {
-                Ok(list) => list
-                    .locks
-                    .iter()
-                    .find(|l| l.path == path)
-                    .map(|l| l.id.clone()),
-                Err(e) => {
-                    eprintln!(
-                        "git-lfs: lookup failed for {path}: {}",
-                        lock_client_error_reason(&e)
-                    );
-                    success = false;
-                    if opts.json {
-                        report.push(UnlockJsonEntry {
-                            id: None,
-                            path: Some(path.clone()),
-                            unlocked: false,
-                            reason: Some(lock_client_error_reason(&e)),
-                        });
-                    }
-                    continue;
-                }
-            };
-            let Some(id) = id else {
-                eprintln!("git-lfs: {path} is not locked");
-                success = false;
-                if opts.json {
-                    report.push(UnlockJsonEntry {
-                        id: None,
-                        path: Some(path.clone()),
-                        unlocked: false,
-                        reason: Some("not locked".into()),
-                    });
-                }
+            Err(e) => {
+                // Upstream's wording.
+                let reason = format!("Unable to determine path: {e}");
+                eprintln!("{reason}");
+                let shown = raw.to_string_lossy().into_owned();
+                report.push(UnlockJsonEntry::failed(None, Some(shown), reason));
                 continue;
-            };
-            match client.delete_lock(&id, refspec.as_deref(), opts.force) {
-                Ok(_) => {
-                    if !opts.json {
-                        print_with_path("Unlocked", &local, "");
-                    }
-                    if lockable_readonly && let Some(attrs) = attrs.as_ref() {
-                        let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &local);
-                    }
-                    lock_cache::remove_by_id(repo, &id);
-                    lock_cache::remove_by_path(repo, &path);
-                    if opts.json {
-                        // Upstream leaves out `id` for path-based unlocks.
-                        report.push(UnlockJsonEntry {
-                            id: None,
-                            path: Some(path),
-                            unlocked: true,
-                            reason: None,
-                        });
-                    }
+            }
+        };
+
+        if has_uncommitted_changes(&root, &local) {
+            if opts.force {
+                eprintln!("warning: unlocking with uncommitted changes");
+            } else {
+                let reason = "Cannot unlock file with uncommitted changes";
+                eprintln!("{reason}");
+                report.push(UnlockJsonEntry::failed(None, Some(path), reason));
+                continue;
+            }
+        }
+
+        // Only the first page is read. A path has at most one lock.
+        let mut lookup = ListLocksFilter::default();
+        lookup.path = Some(path.clone());
+        lookup.refspec = refspec.clone();
+        let found = match client.list_locks(&lookup) {
+            Ok(list) => list.locks.into_iter().find(|l| l.path == path),
+            Err(e) => {
+                let reason = lock_client_error_reason(&e);
+                eprintln!("git-lfs: lookup failed for {path}: {reason}");
+                report.push(UnlockJsonEntry::failed(None, Some(path), reason));
+                continue;
+            }
+        };
+        let Some(Lock { id, .. }) = found else {
+            eprintln!("git-lfs: {path} is not locked");
+            report.push(UnlockJsonEntry::failed(None, Some(path), "not locked"));
+            continue;
+        };
+        match client.delete_lock(&id, refspec.as_deref(), opts.force) {
+            Ok(_) => {
+                if !opts.json {
+                    print_with_path("Unlocked", &local, "");
                 }
-                Err(e) => {
-                    eprintln!("Unlocking {path} failed: {}", lock_client_error_reason(&e));
-                    success = false;
-                    if opts.json {
-                        report.push(UnlockJsonEntry {
-                            id: None,
-                            path: Some(path),
-                            unlocked: false,
-                            reason: Some(lock_client_error_reason(&e)),
-                        });
-                    }
+                if lockable_readonly && let Some(attrs) = attrs.as_ref() {
+                    let _ = lockable::enforce_readonly_if_lockable(&root, attrs, &local);
                 }
+                lock_cache::remove_by_id(repo, &id);
+                lock_cache::remove_by_path(repo, &path);
+                // Upstream leaves out `id` for path-based unlocks.
+                report.push(UnlockJsonEntry::unlocked(None, Some(path)));
+            }
+            Err(e) => {
+                let reason = lock_client_error_reason(&e);
+                eprintln!("Unlocking {path} failed: {reason}");
+                report.push(UnlockJsonEntry::failed(None, Some(path), reason));
             }
         }
     }
@@ -562,7 +508,7 @@ pub fn unlock(
     if opts.json {
         println!("{}", serde_json::to_string(&report)?);
     }
-    Ok(success)
+    Ok(report.iter().all(|entry| entry.unlocked))
 }
 
 // --------------------------------------------------------------------------
@@ -722,7 +668,7 @@ fn canonicalize_lenient(path: &Path) -> PathBuf {
     }
 }
 
-fn print_lock_table(locks: &[Lock], owned: Option<&std::collections::HashSet<String>>) {
+fn print_lock_table(locks: &[Lock], owned: Option<&HashSet<String>>) {
     let mut sorted: Vec<&Lock> = locks.iter().collect();
     sorted.sort_by(|a, b| a.path.cmp(&b.path));
 

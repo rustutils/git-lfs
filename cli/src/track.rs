@@ -27,13 +27,14 @@ pub enum TrackError {
 }
 
 /// Whether `--lockable` or `--not-lockable` was given.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LockableMode {
     /// `--lockable`: the line must have the `lockable` attribute.
     Yes,
     /// `--not-lockable`: the line must not have it.
     No,
     /// Neither: existing lines are kept, and new lines aren't lockable.
+    #[default]
     Default,
 }
 
@@ -74,23 +75,13 @@ pub struct TrackOutcome {
     pub patterns: Vec<TrackedPattern>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct TrackOptions {
     pub lockable: LockableMode,
     pub dry_run: bool,
     /// `--filename`: escape glob characters so each pattern matches only
     /// the file of that name.
     pub literal_filename: bool,
-}
-
-impl Default for TrackOptions {
-    fn default() -> Self {
-        Self {
-            lockable: LockableMode::Default,
-            dry_run: false,
-            literal_filename: false,
-        }
-    }
 }
 
 /// One line of a `.gitattributes` file, without its line ending.
@@ -274,8 +265,10 @@ pub fn detect_eol(config: &git_lfs_git::Config, attrs: &Attributes) -> Eol {
     if let Some(eol) = attrs.eol() {
         return eol;
     }
-    let autocrlf = git_autocrlf(config).map(|v| v.to_ascii_lowercase());
-    if matches!(autocrlf.as_deref(), Some("true" | "t" | "1")) || cfg!(windows) {
+    let autocrlf = config
+        .get("core.autocrlf")
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "t" | "1"));
+    if autocrlf || cfg!(windows) {
         Eol::Crlf
     } else {
         Eol::Lf
@@ -339,13 +332,6 @@ fn uncommented(line: &str) -> Option<&str> {
         return None;
     }
     Some(trimmed)
-}
-
-fn git_autocrlf(config: &git_lfs_git::Config) -> Option<String> {
-    config
-        .get("core.autocrlf")
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
 }
 
 /// Escape a pattern for a `.gitattributes` line, as upstream does.

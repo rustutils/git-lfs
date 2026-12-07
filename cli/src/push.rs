@@ -10,7 +10,7 @@
 //! `pre-push`. Objects the server already has come back from the batch
 //! without actions and aren't sent again.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -99,36 +99,32 @@ pub fn push(
         return push_by_oid(repo, remote, &oids, opts);
     }
 
-    if opts.all {
-        let walk_refs = if effective_args.is_empty() {
-            all_local_refs(repo.cwd())?
-        } else {
-            effective_args.to_vec()
-        };
-        let updates = ref_updates(repo, remote, &walk_refs)?;
-        let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
-        let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
-        return upload_in_range(repo, remote, &updates, &excludes, opts.dry_run);
-    }
-
-    if effective_args.is_empty() {
-        return Err(PushCommandError::MissingArgument(
-            "At least one ref must be supplied without --all",
-        ));
-    }
-
-    // Check refs first so a typo gets `Invalid ref argument` instead of
-    // an error from `git rev-list`.
-    for r in effective_args {
-        if !is_resolvable_ref(repo.cwd(), &ref_args::rev(repo.cwd(), r)) {
-            return Err(PushCommandError::Usage(format!(
-                "Invalid ref argument: {}",
-                r.to_string_lossy()
-            )));
+    let all_refs;
+    let refs = if opts.all && effective_args.is_empty() {
+        all_refs = all_local_refs(repo.cwd())?;
+        &all_refs[..]
+    } else {
+        effective_args
+    };
+    if !opts.all {
+        if refs.is_empty() {
+            return Err(PushCommandError::MissingArgument(
+                "At least one ref must be supplied without --all",
+            ));
+        }
+        // Check refs first so a typo gets `Invalid ref argument` instead
+        // of an error from `git rev-list`.
+        for r in refs {
+            if !is_resolvable_ref(repo.cwd(), &ref_args::rev(repo.cwd(), r)) {
+                return Err(PushCommandError::Usage(format!(
+                    "Invalid ref argument: {}",
+                    r.to_string_lossy()
+                )));
+            }
         }
     }
 
-    let updates = ref_updates(repo, remote, effective_args)?;
+    let updates = ref_updates(repo, remote, refs)?;
     let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
     let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
     upload_in_range(repo, remote, &updates, &excludes, opts.dry_run)
@@ -241,11 +237,7 @@ fn push_by_oid(
         .iter()
         .filter_map(|oid| succeeded_bytes_lookup.get(oid).copied())
         .sum();
-    let percent = if total_bytes == 0 {
-        100
-    } else {
-        ((succeeded_bytes as u128 * 100) / total_bytes as u128) as u32
-    };
+    let percent = crate::humanize::percent(succeeded_bytes, total_bytes);
     println!(
         "Uploading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
         crate::humanize::format_bytes(succeeded_bytes),
@@ -283,8 +275,7 @@ fn parse_oid(raw: &str) -> Result<Oid, PushCommandError> {
 ///
 /// The last case lets a repository without remotes push to `lfs.url`.
 fn is_remote_or_url(repo: &git_lfs_git::Repo, name: &str) -> bool {
-    if name.contains("://") || name.starts_with("git@") || std::path::Path::new(name).is_absolute()
-    {
+    if name.contains("://") || name.starts_with("git@") || Path::new(name).is_absolute() {
         return true;
     }
     let key = format!("remote.{name}.url");
@@ -296,17 +287,7 @@ fn is_remote_or_url(repo: &git_lfs_git::Repo, name: &str) -> bool {
 
 /// Whether `r` resolves to a commit.
 fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{r}^{{commit}}"),
-        ])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
+    ref_args::resolve(cwd, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Every local branch and tag, as full ref names.
@@ -613,11 +594,7 @@ pub(crate) fn upload_in_range_with_args(
         .filter_map(|oid| succeeded_bytes_lookup.get(oid).copied())
         .sum::<u64>()
         + already_on_server_bytes;
-    let percent = if total_bytes == 0 {
-        100
-    } else {
-        ((succeeded_bytes as u128 * 100) / total_bytes as u128) as u32
-    };
+    let percent = crate::humanize::percent(succeeded_bytes, total_bytes);
     println!(
         "Uploading LFS objects: {percent:>3}% ({succeeded}/{total}), {}",
         crate::humanize::format_bytes(succeeded_bytes),
@@ -694,7 +671,7 @@ fn changed_paths_in_range(
     args.extend(extra_rev_list_args.iter().copied());
     // So a file named like a ref isn't taken as a path.
     args.push("--");
-    let out = std::process::Command::new("git")
+    let out = Command::new("git")
         .arg("-C")
         .arg(cwd)
         .args(&args)
@@ -706,7 +683,7 @@ fn changed_paths_in_range(
             String::from_utf8_lossy(&out.stderr).trim()
         )));
     }
-    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for raw in out.stdout.split(|&b| b == 0) {
         if raw.is_empty() {
             continue;

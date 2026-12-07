@@ -5,7 +5,7 @@
 //! a new pattern matches, and sets lockable files read-only or writable.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::Serialize;
@@ -108,7 +108,6 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
             .collect(),
         None => Vec::new(),
     };
-    let lockable_unchanged = matches!(lockable, LockableMode::Default);
     let mut already_supported: Vec<OsString> = Vec::new();
     let mut to_track: Vec<OsString> = Vec::new();
     if args.no_modify_attrs {
@@ -116,11 +115,13 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     } else {
         for pat in args.patterns {
             let full = join_repo_relative(&cwd_prefix, pat.as_encoded_bytes());
-            let already = known_full.iter().any(|(p, lockable_flag)| {
+            let already = known_full.iter().any(|(p, is_lockable)| {
                 *p == full
-                    && (lockable_unchanged
-                        || (lockable == LockableMode::Yes && *lockable_flag)
-                        || (lockable == LockableMode::No && !*lockable_flag))
+                    && match lockable {
+                        LockableMode::Default => true,
+                        LockableMode::Yes => *is_lockable,
+                        LockableMode::No => !*is_lockable,
+                    }
             });
             if already {
                 already_supported.push(pat.clone());
@@ -164,7 +165,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
                 .iter()
                 .map(|pat| track::TrackedPattern {
                     pattern: pat.as_encoded_bytes().to_vec(),
-                    result: track::TrackResult::Added,
+                    result: TrackResult::Added,
                 })
                 .collect(),
         }
@@ -250,18 +251,12 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
         }
         match lockable {
             LockableMode::Yes => {
-                if attrs.is_none() {
-                    attrs = Some(git_lfs_git::AttrSet::from_workdir(args.repo.cwd())?);
-                }
-                if held.is_none() {
-                    held = Some(HeldLocks::load(args.repo));
-                }
-                lockable::apply_modes(
-                    args.repo.cwd(),
-                    matches,
-                    attrs.as_ref().unwrap(),
-                    held.as_ref().unwrap(),
-                )?;
+                let attrs = match &mut attrs {
+                    Some(attrs) => attrs,
+                    None => attrs.insert(git_lfs_git::AttrSet::from_workdir(args.repo.cwd())?),
+                };
+                let held = held.get_or_insert_with(|| HeldLocks::load(args.repo));
+                lockable::apply_modes(args.repo.cwd(), matches, attrs, held)?;
             }
             LockableMode::No => {
                 for path in &matches {
@@ -354,7 +349,7 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
 ///
 /// Outside a repository, in a bare one, or inside the Git directory,
 /// prints upstream's message on stdout and returns exit code 128.
-pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<std::path::PathBuf, u8> {
+pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<PathBuf, u8> {
     let cwd = repo.cwd();
     if !repo.exists() {
         println!("Not in a Git repository.");
@@ -394,7 +389,7 @@ fn git_bool(cwd: &Path, flag: &str) -> Option<bool> {
 /// A pattern joined to the directory of the `.gitattributes` it came
 /// from, so `x` in `a/.gitattributes` gives `a/x`.
 fn full_pattern_path(entry: &git_lfs_git::attr::PatternEntry) -> Vec<u8> {
-    let source_dir = std::path::Path::new(&entry.source)
+    let source_dir = Path::new(&entry.source)
         .parent()
         .map(|d| d.to_string_lossy().replace('\\', "/"))
         .unwrap_or_default();

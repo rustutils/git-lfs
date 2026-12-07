@@ -16,7 +16,6 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::http_client::ClientError;
 use git_lfs_api::{
     Auth, BatchResponse, Client as ApiClient, ObjectSpec, Operation, Ref, SharedSshResolver,
     SshAuth, SshResolver,
@@ -36,6 +35,8 @@ use git_lfs_transfer::sshtransfer::pool::{Pool, PoolConfig};
 use git_lfs_transfer::{CustomAdapter, HttpClients, Report, Transfer, TransferConfig};
 use tokio::runtime::Runtime;
 
+use crate::http_client::ClientError;
+
 /// Why an [`LfsFetcher`] couldn't be built.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -53,7 +54,8 @@ pub enum FetcherError {
 /// Commands build one per run. The filter-process loop calls
 /// [`fetch`](Self::fetch) on the same fetcher for every missing object.
 pub struct LfsFetcher {
-    runtime: Runtime,
+    /// Shared with the lock client for the lock check.
+    runtime: Arc<Runtime>,
     transfer: Result<Transfer, SetupError>,
     /// The API client, kept for [`api_client`](Self::api_client), the lock
     /// check, and [`persist_access_mode`](Self::persist_access_mode).
@@ -107,6 +109,7 @@ impl LfsFetcher {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
+            .map(Arc::new)
             .map_err(FetcherError::Runtime)?;
         let endpoint_info = git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, operation);
         let endpoint_url = endpoint_info.as_ref().ok().map(|i| i.url.clone());
@@ -159,35 +162,22 @@ impl LfsFetcher {
             .as_ref()
             .map(|(ssh, _)| Arc::new(SshPools::new(repo.config(), ssh.clone())));
         let transfer = match ssh_mode {
-            Some((_, SshMode::Always)) => {
+            Some((_, mode @ (SshMode::Always | SshMode::Negotiate))) => {
                 let pools = ssh_pools.clone().expect("SSH endpoint has pools");
                 let spawner = ssh_pool_spawner(pools, transfer_config.concurrency.max(1));
+                // Without an API client there's no HTTP fallback, so a
+                // pool that can't start is an error.
+                let fallback = match (mode, api.clone()) {
+                    (SshMode::Negotiate, Ok(api)) => {
+                        Some(HttpTransport::new(api, action_clients.clone()))
+                    }
+                    _ => None,
+                };
                 Ok(Transfer::new_ssh(
-                    SshBackend::new(spawner, None),
+                    SshBackend::new(spawner, fallback),
                     store.clone(),
                     transfer_config,
                 ))
-            }
-            Some((_, SshMode::Negotiate)) => {
-                let pools = ssh_pools.clone().expect("SSH endpoint has pools");
-                let spawner = ssh_pool_spawner(pools, transfer_config.concurrency.max(1));
-                match api.clone() {
-                    Ok(api_client) => {
-                        let fallback = HttpTransport::new(api_client, action_clients.clone());
-                        Ok(Transfer::new_ssh(
-                            SshBackend::new(spawner, Some(fallback)),
-                            store.clone(),
-                            transfer_config,
-                        ))
-                    }
-                    // Without an API client there's no HTTP fallback, so a
-                    // pool that can't start is an error.
-                    Err(_) => Ok(Transfer::new_ssh(
-                        SshBackend::new(spawner, None),
-                        store.clone(),
-                        transfer_config,
-                    )),
-                }
             }
             Some((_, SshMode::Never)) | None => api.clone().map(|c| {
                 Transfer::new_with_http_clients(c, store.clone(), transfer_config, action_clients)
@@ -363,16 +353,6 @@ impl LfsFetcher {
         if self.standalone {
             return Ok(crate::locks_verify::Outcome::Skipped);
         }
-        let rt = Arc::new(
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| {
-                    crate::push::PushCommandError::Fetch(
-                        format!("build verify runtime: {e}").into(),
-                    )
-                })?,
-        );
         let api = self
             .api
             .as_ref()
@@ -382,7 +362,7 @@ impl LfsFetcher {
         let client = crate::lock_client::build_lock_client_with_api(
             &self.repo,
             remote,
-            rt,
+            self.runtime.clone(),
             api,
             self.ssh_pools.clone(),
         )
@@ -534,20 +514,11 @@ fn build_api_client_with(
     // this URL in prompts and the credentials-not-found error too.
     let mut resolved_cred_url = None;
     if matches!(initial_auth, Auth::None) {
-        let default = default_remote(repo);
-        let remote_name = remote.unwrap_or(&default);
-        let pushurl = match operation {
-            Operation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
-            Operation::Download => None,
-        };
-        let mut git_url = pushurl
-            .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
-            .and_then(|raw| url::Url::parse(raw).ok())
-            .filter(|gu| {
-                gu.scheme() == url.scheme()
-                    && gu.host_str() == url.host_str()
-                    && gu.port() == url.port()
-            });
+        let mut git_url = git_remote_url(repo, remote, operation).filter(|gu| {
+            gu.scheme() == url.scheme()
+                && gu.host_str() == url.host_str()
+                && gu.port() == url.port()
+        });
         if let Some(gu) = git_url.as_mut() {
             initial_auth = take_url_basic_auth(gu);
         }
@@ -595,24 +566,40 @@ fn build_api_client_with(
         // API call fails instead of running git-lfs-authenticate. Upstream
         // does this for any value other than `negotiate` and `never`. The
         // trace lines are upstream's.
-        let sshtransfer = read_sshtransfer_for(repo.config(), &info.url);
-        match sshtransfer.as_deref() {
+        let resolver = match read_sshtransfer_for(repo.config(), &info.url).as_deref() {
             Some("always") => {
-                ssh_trace(format_args!(
-                    "git-lfs-authenticate has been disabled by request"
-                ));
-                client = client.with_ssh_resolver(Arc::new(DisabledSshResolver));
+                log::trace!("git-lfs-authenticate has been disabled by request");
+                Arc::new(DisabledSshResolver)
             }
-            Some("never") => {
-                ssh_trace(format_args!("skipping pure SSH protocol"));
-                client = client.with_ssh_resolver(build_ssh_resolver(repo.config(), ssh_info));
+            mode => {
+                if mode == Some("never") {
+                    log::trace!("skipping pure SSH protocol");
+                }
+                build_ssh_resolver(repo.config(), ssh_info)
             }
-            _ => {
-                client = client.with_ssh_resolver(build_ssh_resolver(repo.config(), ssh_info));
-            }
-        }
+        };
+        client = client.with_ssh_resolver(resolver);
     }
     Ok(client)
+}
+
+/// The URL Git uses for `remote`, or for the default remote: its push
+/// URL for an upload if it has one, and `None` if it isn't a URL, as a
+/// path or an scp-style address isn't.
+fn git_remote_url(
+    repo: &git_lfs_git::Repo,
+    remote: Option<&str>,
+    operation: Operation,
+) -> Option<url::Url> {
+    let default = default_remote(repo);
+    let name = remote.unwrap_or(&default);
+    let push_url = match operation {
+        Operation::Upload => repo.config().get(&format!("remote.{name}.pushurl")),
+        Operation::Download => None,
+    };
+    push_url
+        .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), name))
+        .and_then(|raw| url::Url::parse(raw).ok())
 }
 
 /// Credentials for storage requests that answer 401. See
@@ -624,14 +611,7 @@ fn storage_auth(
     operation: Operation,
 ) -> Option<Arc<dyn git_lfs_transfer::ActionAuth>> {
     let endpoint = url::Url::parse(&http_compatible_endpoint(endpoint_url).ok()?).ok()?;
-    let default = default_remote(repo);
-    let remote_name = remote.unwrap_or(&default);
-    let remote_url = match operation {
-        Operation::Upload => repo.config().get(&format!("remote.{remote_name}.pushurl")),
-        Operation::Download => None,
-    }
-    .or_else(|| git_lfs_git::endpoint::remote_url(repo.config(), remote_name))
-    .and_then(|u| url::Url::parse(u).ok());
+    let remote_url = git_remote_url(repo, remote, operation);
     let mut helper_url = remote_url
         .clone()
         .filter(|r| r.scheme() == endpoint.scheme() && r.host_str() == endpoint.host_str())
@@ -656,13 +636,6 @@ pub(crate) fn read_sshtransfer_for(config: &Config, endpoint: &str) -> Option<St
     config
         .url_get("lfs", endpoint, "sshtransfer")
         .map(|v| v.trim().to_ascii_lowercase())
-}
-
-/// Print a line to stderr if `GIT_TRACE` is set and not false.
-///
-/// Prints the `sshtransfer` trace lines the upstream tests grep for.
-fn ssh_trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
 }
 
 /// SSH resolver for `sshtransfer = always`, which refuses to run
@@ -737,11 +710,7 @@ impl SshPools {
         Self {
             variant: resolve_ssh_variant(config, &program),
             // On by default everywhere but Windows, as in upstream.
-            multiplex_enabled: read_bool_default(
-                config,
-                "lfs.ssh.automultiplex",
-                !cfg!(target_os = "windows"),
-            ),
+            multiplex_enabled: config.bool("lfs.ssh.automultiplex", !cfg!(target_os = "windows")),
             program,
             metadata: {
                 let mut metadata = PoolMetadata::new(ssh.user_and_host, ssh.path);
@@ -852,10 +821,10 @@ impl SshResolver for SshAuthAdapter {
             // The server discovery spec says to use the guessed endpoint,
             // which an empty href keeps.
             Err(SshAuthError::Unavailable { .. }) => {
-                ssh_trace(format_args!(
+                log::trace!(
                     "ssh: {} does not provide git-lfs-authenticate, falling back to guessed LFS endpoint",
                     self.ssh.user_and_host
-                ));
+                );
                 Ok(SshAuth::default())
             }
             Err(e) => Err(e.into()),
@@ -904,11 +873,6 @@ fn download_encoding_source(config: &Config) -> Option<git_lfs_transfer::UrlSett
             .url_get("lfs.transfer", url, "httpdownloadencoding")
             .map(str::to_owned)
     }))
-}
-
-/// Whether the boolean setting `key` is true, or `default` if it's unset.
-fn config_true(config: &Config, key: &str, default: bool) -> bool {
-    config.bool(key, default)
 }
 
 /// The name of the built-in standalone adapter for `file://` URLs.
@@ -973,7 +937,7 @@ const STANDARD_ADAPTERS: &[&str] = &["basic", "ssh"];
 /// upstream's warning, once for each direction it handles.
 fn custom_adapters(config: &Config) -> Vec<CustomAdapter> {
     // `tus` is built in only when it's enabled, as in upstream.
-    let tus = config_true(config, "lfs.tustransfers", false);
+    let tus = config.bool("lfs.tustransfers", false);
     let (adapters, conflicts): (Vec<_>, Vec<_>) = configured_adapters(config)
         .into_iter()
         .partition(|a| !STANDARD_ADAPTERS.contains(&a.name.as_str()) && !(tus && a.name == "tus"));
@@ -1015,7 +979,7 @@ pub(crate) fn configured_adapters(config: &Config) -> Vec<CustomAdapter> {
             .unwrap_or_else(|| "both".to_owned());
         let mut adapter = CustomAdapter::new(name, path);
         adapter.args = get("args").unwrap_or_default().to_owned();
-        adapter.concurrent = config_true(config, &format!("lfs.{section}.{name}.concurrent"), true);
+        adapter.concurrent = config.bool(&format!("lfs.{section}.{name}.concurrent"), true);
         adapter.download = matches!(direction.as_str(), "download" | "both");
         adapter.upload = matches!(direction.as_str(), "upload" | "both");
         // A later setting for the same name wins.
@@ -1043,8 +1007,8 @@ fn transfer_config_for(config: &Config, endpoint_url: Option<&str>) -> TransferC
     transfer.extra_headers = Some(extra_header_source(config));
     transfer.download_encoding = download_encoding_source(config);
     transfer.custom_adapters = custom_adapters(config);
-    transfer.basic_transfers_only = config_true(config, "lfs.basictransfersonly", false);
-    transfer.tus = config_true(config, "lfs.tustransfers", false);
+    transfer.basic_transfers_only = config.bool("lfs.basictransfersonly", false);
+    transfer.tus = config.bool("lfs.tustransfers", false);
     if href_rewrite_enabled(config) {
         let aliases = config.aliases().clone();
         let push_aliases = config.push_aliases().clone();
@@ -1069,19 +1033,13 @@ fn transfer_config_for(config: &Config, endpoint_url: Option<&str>) -> TransferC
             }));
         }
     }
-    if let Some(raw) = config.get("lfs.transfer.batchSize")
-        && let Ok(n) = raw.trim().parse::<usize>()
-        && n > 0
-    {
-        transfer.batch_size = n;
+    if let Some(n) = positive_setting(config, "lfs.transfer.batchSize") {
+        transfer.batch_size = n as usize;
     }
     // Without this setting the default of 8 applies. Upstream scales its
     // default with the CPU count.
-    if let Some(raw) = config.get("lfs.concurrenttransfers")
-        && let Ok(n) = raw.trim().parse::<usize>()
-        && n > 0
-    {
-        transfer.concurrency = n;
+    if let Some(n) = positive_setting(config, "lfs.concurrenttransfers") {
+        transfer.concurrency = n as usize;
     }
     // Values below the default of 3 are ignored, like upstream's
     // `max(defaultMaxVerifyAttempts, mv)` in `tq/verify.go`.
@@ -1169,12 +1127,6 @@ fn has_credential_helper(config: &Config, cred_url: &url::Url) -> bool {
     config
         .url_get("credential", cred_url.as_str(), "helper")
         .is_some_and(|v| !v.trim().is_empty())
-}
-
-/// Read a boolean config value, or `default` if it's unset or not one of
-/// true, false, yes, no, on, off, 1, or 0.
-fn read_bool_default(config: &Config, key: &str, default: bool) -> bool {
-    config.bool(key, default)
 }
 
 /// The remote to use when none is named, or `origin` if the config can't

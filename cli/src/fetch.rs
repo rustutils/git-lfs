@@ -378,11 +378,7 @@ pub fn fetch(
         .filter(|s| report.succeeded.contains(&s.oid))
         .map(|s| s.size)
         .sum();
-    let percent = if total_bytes == 0 {
-        100
-    } else {
-        ((succeeded_bytes as u128 * 100) / total_bytes as u128) as u32
-    };
+    let percent = crate::humanize::percent(succeeded_bytes, total_bytes);
 
     if opts.json {
         print_json_transfers(&store, &to_fetch, &paths, batch_resp.as_ref())?;
