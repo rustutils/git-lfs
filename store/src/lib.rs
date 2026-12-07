@@ -122,14 +122,17 @@ impl ModePolicy {
 fn process_umask() -> u32 {
     static UMASK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *UMASK.get_or_init(|| {
-        // SAFETY: `umask` is always safe to call. The umask is briefly
-        // 0o022, which only matters to a thread creating a file at that
-        // moment.
-        unsafe {
-            let prev = libc::umask(0o022);
-            libc::umask(prev);
-            (prev as u32) & 0o777
-        }
+        use rustix::fs::Mode;
+        use rustix::process::umask;
+
+        // The umask is briefly 0o022, which only matters to a thread
+        // creating a file at that moment.
+        let previous = umask(Mode::from_bits_truncate(0o022));
+        umask(previous);
+        // The bits are a u16 on some platforms, such as macOS.
+        #[allow(clippy::useless_conversion)]
+        let bits = u32::from(previous.bits());
+        bits & 0o777
     })
 }
 
@@ -197,7 +200,7 @@ pub enum StoreError {
 
 impl StoreError {
     /// The filesystem error underneath, if there is one.
-    pub fn file_error(&self) -> Option<&FileError> {
+    fn file_error(&self) -> Option<&FileError> {
         match self {
             Self::Open { source, .. }
             | Self::Insert { source }
@@ -529,7 +532,7 @@ impl Store {
     ///
     /// Files that aren't named like an OID are skipped. A store that doesn't
     /// exist yet is empty.
-    pub fn each_object(&self) -> Result<Vec<(Oid, u64)>, StoreError> {
+    pub fn objects(&self) -> Result<Vec<(Oid, u64)>, StoreError> {
         let objects_dir = self.objects_dir();
         if !objects_dir.exists() {
             return Ok(Vec::new());
@@ -900,18 +903,18 @@ mod tests {
     }
 
     #[test]
-    fn each_object_returns_empty_when_no_objects_dir() {
+    fn objects_returns_empty_when_no_objects_dir() {
         let (_tmp, store) = fixture();
         // Store dir doesn't exist yet.
-        assert!(store.each_object().unwrap().is_empty());
+        assert!(store.objects().unwrap().is_empty());
     }
 
     #[test]
-    fn each_object_finds_inserted_objects_with_correct_size() {
+    fn objects_finds_inserted_objects_with_correct_size() {
         let (_tmp, store) = fixture();
         let (oid_a, _) = store.insert(&mut b"hello".as_slice()).unwrap();
         let (oid_b, _) = store.insert(&mut b"world!!!".as_slice()).unwrap();
-        let mut got = store.each_object().unwrap();
+        let mut got = store.objects().unwrap();
         got.sort_by_key(|(_, size)| *size);
         assert_eq!(got.len(), 2);
         // Order by size: "hello" (5 bytes) first, then "world!!!" (8 bytes).
@@ -922,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn each_object_skips_unrecognized_filenames() {
+    fn objects_skips_unrecognized_filenames() {
         let (_tmp, store) = fixture();
         let (oid, _) = store.insert(&mut b"hi".as_slice()).unwrap();
         // Drop a stray file in the same shard directory that isn't a
@@ -933,7 +936,7 @@ mod tests {
             .join(&oid.to_string()[0..2])
             .join(&oid.to_string()[2..4]);
         std::fs::write(shard.join("README"), b"ignored").unwrap();
-        let got = store.each_object().unwrap();
+        let got = store.objects().unwrap();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].0, oid);
     }
@@ -1135,7 +1138,7 @@ mod tests {
     /// Files where a shard directory belongs, and a directory named like
     /// an object, aren't listed as objects.
     #[test]
-    fn each_object_skips_stray_entries_at_every_level() {
+    fn objects_skips_stray_entries_at_every_level() {
         let (_tmp, store) = fixture();
         let (oid, _) = store.insert(&mut b"hi".as_slice()).unwrap();
         let objects = store.root().join("objects");
@@ -1146,6 +1149,6 @@ mod tests {
         let dir = objects.join(&other[0..2]).join(&other[2..4]).join(&other);
         std::fs::create_dir_all(dir).unwrap();
 
-        assert_eq!(store.each_object().unwrap(), [(oid, 2)]);
+        assert_eq!(store.objects().unwrap(), [(oid, 2)]);
     }
 }

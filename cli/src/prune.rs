@@ -110,7 +110,7 @@ pub struct Options {
 
 pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), PruneError> {
     let store = crate::open_store(repo)?;
-    let local_objects = store.each_object()?;
+    let local_objects = store.objects()?;
     if local_objects.is_empty() {
         println!("No local LFS objects to prune.");
         return Ok(());

@@ -768,8 +768,8 @@ name = "git-lfs-store"
 version = "0.17.0"
 dependencies = [
  "git-lfs-pointer",
- "libc",
  "log",
+ "rustix",
  "tempfile",
  "thiserror",
 ]
