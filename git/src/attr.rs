@@ -571,17 +571,14 @@ fn read_system_attributes(repo_root: &Path) -> Option<(String, Vec<u8>)> {
 /// Read the user's global attributes file, returning its display path and
 /// contents.
 ///
-/// Tries `core.attributesfile`, then
-/// `$XDG_CONFIG_HOME/git/attributes`, or `$HOME/.config/git/attributes`
-/// when `XDG_CONFIG_HOME` is unset or empty. Unlike Git, a configured
-/// `core.attributesfile` that can't be read falls through to the XDG
-/// path.
-fn read_global_attributes(config: &Config) -> Option<(String, Vec<u8>)> {
-    if let Some(path) = config.get("core.attributesfile") {
-        let expanded = crate::path::expand_tilde(path);
-        if let Ok(bytes) = fs::read(&expanded) {
-            return Some((path.to_owned(), bytes));
-        }
+/// That's `core.attributesfile` if it's set, as in Git and upstream, and
+/// else `$XDG_CONFIG_HOME/git/attributes`, or
+/// `$HOME/.config/git/attributes` when `XDG_CONFIG_HOME` is unset or
+/// empty. `None` if the file is missing or can't be read.
+pub fn read_global_attributes(config: &Config) -> Option<(String, Vec<u8>)> {
+    if let Some(path) = config.get("core.attributesfile").filter(|p| !p.is_empty()) {
+        let bytes = fs::read(crate::path::expand_tilde(path)).ok()?;
+        return Some((path.to_owned(), bytes));
     }
     let xdg = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())

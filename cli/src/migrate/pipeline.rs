@@ -9,7 +9,7 @@
 
 use std::ffi::OsString;
 use std::io::{BufReader, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
 
@@ -298,29 +298,6 @@ pub fn working_tree_dirty(repo: &git_lfs_git::Repo) -> Result<bool, MigrateError
 /// or unreadable.
 pub(super) fn read_info_attrs(repo: &git_lfs_git::Repo) -> Option<Vec<u8>> {
     let path = repo.common_dir().ok()?.join("info").join("attributes");
-    std::fs::read(path).ok()
-}
-
-/// Read the global attributes file, or `None` if it's missing or
-/// unreadable.
-///
-/// That's `core.attributesFile`, or as in Git
-/// `$XDG_CONFIG_HOME/git/attributes` or `$HOME/.config/git/attributes`
-/// when it's unset.
-pub(super) fn read_global_attrs(config: &git_lfs_git::Config) -> Option<Vec<u8>> {
-    let configured = config
-        .get("core.attributesFile")
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-
-    let path = if let Some(p) = configured {
-        git_lfs_git::expand_tilde(&p)
-    } else {
-        let xdg = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-        xdg.join("git").join("attributes")
-    };
     std::fs::read(path).ok()
 }
 

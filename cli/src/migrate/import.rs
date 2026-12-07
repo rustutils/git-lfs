@@ -180,7 +180,9 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
         // Fixup also applies the attribute files that aren't in commits.
         super::transform::Options {
             info_attrs: super::pipeline::read_info_attrs(repo).unwrap_or_default(),
-            global_attrs: super::pipeline::read_global_attrs(repo.config()).unwrap_or_default(),
+            global_attrs: git_lfs_git::attr::read_global_attributes(repo.config())
+                .map(|(_, bytes)| bytes)
+                .unwrap_or_default(),
             ..Default::default()
         },
         Mode::Fixup,

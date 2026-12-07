@@ -547,6 +547,30 @@ fn track_xdg_gitattributes() {
     }
 }
 
+/// A `core.attributesfile` that doesn't exist is the only global file
+/// looked at, as in Git.
+#[test]
+fn track_missing_attributesfile_hides_xdg_gitattributes() {
+    let t = Test::new();
+    let repo = t.init("track-missing-attributesfile");
+    let xdg = t.dir().join("xdg");
+    std::fs::create_dir_all(xdg.join("git")).unwrap();
+    std::fs::write(xdg.join("git/attributes"), "*.xdg filter=lfs\n").unwrap();
+    let track = || {
+        repo.lfs_command()
+            .args(["track"])
+            .env("XDG_CONFIG_HOME", &xdg)
+            .run()
+            .ok()
+    };
+    track().has("*.xdg");
+
+    let missing = t.dir().join("no-such-attributes");
+    repo.git(["config", "core.attributesfile", missing.to_str().unwrap()])
+        .ok();
+    track().lacks("*.xdg");
+}
+
 /// Git before 2.42 reads `$PREFIX/etc/gitattributes`. Later versions don't,
 /// so the test does nothing with them.
 #[test]

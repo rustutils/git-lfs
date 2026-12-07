@@ -44,6 +44,9 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - Directories under `.git/lfs` that already exist keep their permissions, as
   upstream does. Only the ones a command creates get theirs from
   `core.sharedRepository` or the umask.
+- A `core.attributesFile` that can't be read means no global attributes, as
+  in Git. Before, most commands read `$XDG_CONFIG_HOME/git/attributes`
+  instead.
 - Credentials for a storage request use the `credential.<url>.*` settings of
   the Git remote only when it has the endpoint's scheme, host and port, as
   upstream does. Before, a remote on another port of that host counted.

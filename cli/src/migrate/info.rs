@@ -179,7 +179,9 @@ fn info_fixup(
     commits: Vec<String>,
 ) -> Result<(), MigrateError> {
     let info_attrs = super::pipeline::read_info_attrs(repo).unwrap_or_default();
-    let global_attrs = super::pipeline::read_global_attrs(repo.config()).unwrap_or_default();
+    let global_attrs = git_lfs_git::attr::read_global_attributes(repo.config())
+        .map(|(_, bytes)| bytes)
+        .unwrap_or_default();
     let mut batch = CatFileBatch::spawn(repo.cwd())?;
     // Contents of `.gitattributes` blobs, and which blobs are pointers,
     // by blob ID, since most commits share them.
