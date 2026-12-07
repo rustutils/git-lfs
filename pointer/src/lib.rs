@@ -35,7 +35,7 @@
 
 mod oid;
 
-pub use oid::{CopyError, EMPTY_HEX, Oid, OidParseError, copy_and_hash};
+pub use oid::{CopyError, Oid, OidParseError, copy_and_hash};
 
 /// The version URL that encoding writes.
 ///
@@ -50,9 +50,9 @@ pub const MAX_POINTER_SIZE: usize = 1024;
 
 /// Version URLs accepted when parsing.
 const VERSION_ALIASES: &[&str] = &[
-    "http://git-media.io/v/2",            // alpha
-    "https://hawser.github.com/spec/v1",  // pre-release
-    "https://git-lfs.github.com/spec/v1", // current
+    "http://git-media.io/v/2",           // alpha
+    "https://hawser.github.com/spec/v1", // pre-release
+    VERSION_LATEST,                      // current
 ];
 
 /// A Git LFS pointer.
@@ -84,7 +84,10 @@ pub struct Pointer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Extension {
-    /// Extension name: ASCII letters, digits, and `_`.
+    /// Extension name.
+    ///
+    /// It starts with an ASCII letter, a digit, or `_`, and has no
+    /// whitespace.
     pub name: String,
     /// Priority from 0 to 9. Lower priorities run first when cleaning.
     pub priority: u8,
@@ -95,13 +98,23 @@ pub struct Extension {
 impl Extension {
     /// Build an extension.
     ///
-    /// `oid` is the SHA-256 of the extension's input when cleaning.
-    pub fn new(name: impl Into<String>, priority: u8, oid: Oid) -> Self {
-        Self {
-            name: name.into(),
+    /// `oid` is the SHA-256 of the extension's input when cleaning. A
+    /// priority above 9 is an error, and so is a name that a pointer can't
+    /// record: one that doesn't start with an ASCII letter, a digit, or
+    /// `_`, or that has whitespace.
+    pub fn new(name: impl Into<String>, priority: u8, oid: Oid) -> Result<Self, ExtensionError> {
+        let name = name.into();
+        if priority > 9 {
+            return Err(ExtensionError::InvalidPriority(priority));
+        }
+        if !starts_with_word_character(&name) || name.contains(char::is_whitespace) {
+            return Err(ExtensionError::InvalidName(name));
+        }
+        Ok(Self {
+            name,
             priority,
             oid,
-        }
+        })
     }
 }
 
@@ -131,12 +144,7 @@ impl Pointer {
     ///
     /// Parsing empty input returns this.
     pub fn empty() -> Self {
-        Self {
-            oid: Oid::EMPTY,
-            size: 0,
-            extensions: Vec::new(),
-            canonical: true,
-        }
+        Self::new(Oid::EMPTY, 0)
     }
 
     /// Whether this is the empty pointer (size 0).
@@ -174,14 +182,11 @@ impl Pointer {
             return Ok(Self::empty());
         }
         if input.len() >= MAX_POINTER_SIZE {
-            return Err(DecodeError::NotAPointer(NotAPointerReason::TooLarge {
-                size: input.len(),
-            }));
+            return Err(NotAPointerReason::TooLarge { size: input.len() }.into());
         }
-        let text = std::str::from_utf8(input)
-            .map_err(|_| DecodeError::NotAPointer(NotAPointerReason::NotUtf8))?;
+        let text = std::str::from_utf8(input).map_err(|_| NotAPointerReason::NotUtf8)?;
         if !contains_spec_marker(text) {
-            return Err(DecodeError::NotAPointer(NotAPointerReason::MissingHeader));
+            return Err(NotAPointerReason::MissingHeader.into());
         }
 
         let mut pointer = parse_lines(text.trim())?;
@@ -194,84 +199,69 @@ fn contains_spec_marker(text: &str) -> bool {
     text.contains("git-lfs") || text.contains("git-media") || text.contains("hawser")
 }
 
+/// Parse the lines of a pointer, with the whitespace around them trimmed.
 fn parse_lines(text: &str) -> Result<Pointer, DecodeError> {
     const REQUIRED: [&str; 3] = ["version", "oid", "size"];
-    let mut filled: [Option<&str>; 3] = [None, None, None];
-    let mut consumed = 0usize;
-    let mut extensions: Vec<Extension> = Vec::new();
+    let mut filled: [Option<&str>; 3] = [None; 3];
+    let mut consumed = 0;
+    let mut extensions = Vec::new();
 
-    for (line_no, raw_line) in text.split('\n').enumerate() {
-        // Upstream's bufio.Scanner accepts CRLF, so we do too.
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    // Like upstream's bufio.Scanner, `lines` accepts CRLF.
+    for (index, line) in text.lines().enumerate() {
         if line.is_empty() {
             continue;
         }
+        let line_no = index + 1;
 
-        let (key, value) = line.split_once(' ').ok_or(DecodeError::NotAPointer(
-            NotAPointerReason::MalformedLine { line: line_no + 1 },
-        ))?;
+        let (key, value) = line
+            .split_once(' ')
+            .ok_or(NotAPointerReason::MalformedLine { line: line_no })?;
 
-        if consumed == REQUIRED.len() {
-            return Err(DecodeError::NotAPointer(NotAPointerReason::ExtraLine {
-                line: line_no + 1,
+        let Some(&expected) = REQUIRED.get(consumed) else {
+            return Err(NotAPointerReason::ExtraLine {
+                line: line_no,
                 content: line.into(),
-            }));
-        }
+            }
+            .into());
+        };
 
-        let expected = REQUIRED[consumed];
         if key == expected {
             filled[consumed] = Some(value);
             consumed += 1;
-            continue;
-        }
-
-        // Mismatch: try to parse as an extension.
-        if let Some((priority, name)) = parse_extension_key(key) {
-            let ext_oid = parse_oid_value(value).map_err(DecodeError::Malformed)?;
+        } else if let Some((priority, name)) = parse_extension_key(key) {
             extensions.push(Extension {
                 name: name.to_owned(),
                 priority,
-                oid: ext_oid,
+                oid: parse_oid_value(value)?,
             });
-            continue;
-        }
-
-        // An unknown key before the version line means this isn't a pointer,
-        // as in upstream's StandardizeBadPointerError. After it, the pointer
-        // is malformed.
-        return Err(if expected == "version" {
-            DecodeError::NotAPointer(NotAPointerReason::NotVersionFirst { got: key.into() })
+        } else if expected == "version" {
+            // An unknown key before the version line means this isn't a
+            // pointer, as in upstream's StandardizeBadPointerError. After
+            // it, the pointer is malformed.
+            return Err(NotAPointerReason::NotVersionFirst { got: key.into() }.into());
         } else {
-            DecodeError::Malformed(MalformedReason::UnexpectedKey {
+            return Err(MalformedReason::UnexpectedKey {
                 expected,
                 got: key.into(),
-            })
-        });
+            }
+            .into());
+        }
     }
 
-    let version = filled[0].ok_or(DecodeError::NotAPointer(NotAPointerReason::MissingVersion))?;
+    let [version, oid, size] = filled;
+    let version = version.ok_or(NotAPointerReason::MissingVersion)?;
     if !VERSION_ALIASES.contains(&version) {
-        return Err(DecodeError::Malformed(MalformedReason::InvalidVersion(
-            version.into(),
-        )));
+        return Err(MalformedReason::InvalidVersion(version.into()).into());
     }
-
-    let oid_value =
-        filled[1].ok_or(DecodeError::Malformed(MalformedReason::MissingField("oid")))?;
-    let oid = parse_oid_value(oid_value).map_err(DecodeError::Malformed)?;
-
-    let size_value = filled[2].ok_or(DecodeError::Malformed(MalformedReason::MissingField(
-        "size",
-    )))?;
-    let size = parse_size(size_value).map_err(DecodeError::Malformed)?;
+    let oid = parse_oid_value(oid.ok_or(MalformedReason::MissingField("oid"))?)?;
+    let size = parse_size(size.ok_or(MalformedReason::MissingField("size"))?)?;
 
     extensions.sort_by_key(|e| e.priority);
-    for w in extensions.windows(2) {
-        if w[0].priority == w[1].priority {
-            return Err(DecodeError::Malformed(
-                MalformedReason::DuplicateExtensionPriority(w[0].priority),
-            ));
-        }
+    if let Some(pair) = extensions
+        .windows(2)
+        .find(|pair| pair[0].priority == pair[1].priority)
+    {
+        return Err(MalformedReason::DuplicateExtensionPriority(pair[0].priority).into());
     }
 
     Ok(Pointer {
@@ -301,20 +291,38 @@ fn parse_size(value: &str) -> Result<u64, MalformedReason> {
 }
 
 /// Split an `ext-<priority>-<name>` key into its priority and name.
+///
+/// As in upstream, the priority is one digit, and the name only has to
+/// start with a word character.
 fn parse_extension_key(key: &str) -> Option<(u8, &str)> {
-    let rest = key.strip_prefix("ext-")?;
-    let bytes = rest.as_bytes();
-    if bytes.len() < 3 {
+    let (priority, name) = key.strip_prefix("ext-")?.split_once('-')?;
+    let &[digit @ b'0'..=b'9'] = priority.as_bytes() else {
         return None;
-    }
-    if !bytes[0].is_ascii_digit() || bytes[1] != b'-' {
-        return None;
-    }
-    let name = &rest[2..];
-    if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return None;
-    }
-    Some((bytes[0] - b'0', name))
+    };
+    starts_with_word_character(name).then_some((digit - b'0', name))
+}
+
+/// Whether `name` starts with an ASCII letter, a digit, or `_`.
+fn starts_with_word_character(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Why [`Extension::new`] rejected an extension.
+///
+/// A pointer couldn't record it in a form that parses again.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ExtensionError {
+    /// The priority is above 9.
+    #[error("extension priority {0} is above 9")]
+    InvalidPriority(u8),
+    /// The name doesn't start with an ASCII letter, a digit, or `_`, or it
+    /// has whitespace.
+    #[error(
+        "extension name {0:?} must start with a letter, a digit, or an underscore, \
+         and have no whitespace"
+    )]
+    InvalidName(String),
 }
 
 /// Why [`Pointer::parse`] failed.
@@ -323,10 +331,10 @@ fn parse_extension_key(key: &str) -> Option<(u8, &str)> {
 pub enum DecodeError {
     /// The input isn't a pointer. Treat it as ordinary content.
     #[error("not a git-lfs pointer")]
-    NotAPointer(#[source] NotAPointerReason),
+    NotAPointer(#[from] NotAPointerReason),
     /// The input looks like a pointer but is invalid. Report it as an error.
     #[error("malformed git-lfs pointer")]
-    Malformed(#[source] MalformedReason),
+    Malformed(#[from] MalformedReason),
 }
 
 impl DecodeError {
@@ -587,7 +595,25 @@ mod tests {
         }
     }
 
+    /// A leading `+` on the size is accepted, as in upstream. The pointer
+    /// isn't canonical.
+    #[test]
+    fn parse_size_with_a_plus_sign() {
+        let s = format!("version {VERSION_LATEST}\noid sha256:{SAMPLE_OID_HEX}\nsize +5\n");
+        let p = Pointer::parse(s.as_bytes()).unwrap();
+        assert_eq!(p.size, 5);
+        assert!(!p.canonical);
+    }
+
     // ---------- parse: NotAPointer ----------
+
+    #[test]
+    fn non_utf8_is_not_a_pointer() {
+        let mut input = format!("version {VERSION_LATEST}\n").into_bytes();
+        input.push(0xff);
+        let err = Pointer::parse(&input).unwrap_err();
+        assert_eq!(err, DecodeError::NotAPointer(NotAPointerReason::NotUtf8));
+    }
 
     #[test]
     fn tiny_non_pointer_is_not_a_pointer() {
@@ -761,6 +787,52 @@ mod tests {
             err,
             DecodeError::Malformed(MalformedReason::MalformedOidValue(_))
         ));
+    }
+
+    // ---------- extensions ----------
+
+    #[test]
+    fn with_extensions_sorts_by_priority() {
+        let ext = |name, priority| Extension::new(name, priority, Oid::EMPTY).unwrap();
+        let p = Pointer::with_extensions(
+            sha(SAMPLE_OID_HEX),
+            5,
+            vec![ext("c", 2), ext("a", 0), ext("b", 1)],
+        );
+        let names: Vec<&str> = p.extensions.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+    }
+
+    /// Upstream only checks how an extension's name starts, so a name with
+    /// `-`, `.` or `$` parses. Its extensions can have such names.
+    #[test]
+    fn ext_name_only_has_to_start_with_a_word_character() {
+        for name in ["my-ext", "foo.bar", "a$b", "_x"] {
+            let p = Pointer::with_extensions(
+                sha(SAMPLE_OID_HEX),
+                5,
+                vec![Extension::new(name, 0, Oid::EMPTY).unwrap()],
+            );
+            let parsed = Pointer::parse(p.encode().as_bytes())
+                .unwrap_or_else(|e| panic!("failed to parse {name:?}: {e:?}"));
+            assert_eq!(parsed, p);
+        }
+    }
+
+    /// `Extension::new` rejects what a pointer can't record.
+    #[test]
+    fn new_extension_rejects_what_does_not_parse_again() {
+        assert_eq!(
+            Extension::new("foo", 10, Oid::EMPTY),
+            Err(ExtensionError::InvalidPriority(10))
+        );
+        for name in ["", "-x", "$x", "a b", "a\tb", "a\n"] {
+            assert_eq!(
+                Extension::new(name, 0, Oid::EMPTY),
+                Err(ExtensionError::InvalidName(name.into())),
+                "{name:?}"
+            );
+        }
     }
 
     // ---------- parse: extensions ----------

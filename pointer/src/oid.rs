@@ -4,13 +4,6 @@ use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
 
-/// [`Oid::EMPTY`] in hex: the SHA-256 of empty input.
-///
-/// This is the OID of the [empty pointer].
-///
-/// [empty pointer]: crate::Pointer::empty
-pub const EMPTY_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-
 /// A SHA-256 object identifier.
 ///
 /// Displayed as 64 lowercase hex characters, the only form [`Oid::from_hex`]
@@ -43,15 +36,17 @@ impl Oid {
 
     /// Parse an OID from 64 lowercase hex characters.
     pub fn from_hex(s: &str) -> Result<Self, OidParseError> {
+        // Past this check, each byte is one character.
+        if let Some(c) = s.chars().find(|c| !c.is_ascii()) {
+            return Err(OidParseError::InvalidCharacter(c));
+        }
         if s.len() != 64 {
             return Err(OidParseError::InvalidLength(s.len()));
         }
         let mut out = [0u8; 32];
-        let bytes = s.as_bytes();
-        for (i, byte) in out.iter_mut().enumerate() {
-            let hi = hex_digit(bytes[i * 2])?;
-            let lo = hex_digit(bytes[i * 2 + 1])?;
-            *byte = (hi << 4) | lo;
+        let (pairs, _) = s.as_bytes().as_chunks::<2>();
+        for (byte, &[hi, lo]) in out.iter_mut().zip(pairs) {
+            *byte = (hex_digit(hi)? << 4) | hex_digit(lo)?;
         }
         Ok(Oid(out))
     }
@@ -60,6 +55,49 @@ impl Oid {
     pub fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
+}
+
+fn hex_digit(b: u8) -> Result<u8, OidParseError> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        // The spec requires lowercase.
+        _ => Err(OidParseError::InvalidCharacter(b as char)),
+    }
+}
+
+impl fmt::Display for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in &self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Oid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Oid({self})")
+    }
+}
+
+impl FromStr for Oid {
+    type Err = OidParseError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Oid::from_hex(s)
+    }
+}
+
+/// Why [`Oid::from_hex`] failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OidParseError {
+    /// The input isn't 64 characters long.
+    #[error("oid must be 64 hex characters, got {0}")]
+    InvalidLength(usize),
+    /// The input has a character other than `0-9` and `a-f`.
+    #[error("oid contains invalid character {0:?} (must be lowercase 0-9a-f)")]
+    InvalidCharacter(char),
 }
 
 /// Copy `reader` to `writer`, and return the [`Oid`] and size of what was
@@ -125,49 +163,6 @@ impl CopyError {
     }
 }
 
-fn hex_digit(b: u8) -> Result<u8, OidParseError> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        // The spec requires lowercase.
-        _ => Err(OidParseError::InvalidCharacter(b as char)),
-    }
-}
-
-impl fmt::Display for Oid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for byte in &self.0 {
-            write!(f, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for Oid {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Oid({self})")
-    }
-}
-
-impl FromStr for Oid {
-    type Err = OidParseError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Oid::from_hex(s)
-    }
-}
-
-/// Why [`Oid::from_hex`] failed.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum OidParseError {
-    /// The input isn't 64 characters long.
-    #[error("oid must be 64 hex characters, got {0}")]
-    InvalidLength(usize),
-    /// The input has a character other than `0-9` and `a-f`.
-    #[error("oid contains invalid character {0:?} (must be lowercase 0-9a-f)")]
-    InvalidCharacter(char),
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,9 +203,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_const_matches_empty_hex() {
-        assert_eq!(Oid::EMPTY, Oid::from_hex(EMPTY_HEX).unwrap());
-        assert_eq!(Oid::EMPTY.to_string(), EMPTY_HEX);
+    fn empty_is_the_hash_of_empty_input() {
+        assert_eq!(
+            Oid::EMPTY.to_string(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 
     #[test]
@@ -257,6 +254,22 @@ mod tests {
         assert_eq!(
             Oid::from_hex(trailing_amp),
             Err(OidParseError::InvalidLength(65))
+        );
+    }
+
+    /// A character outside ASCII is reported whole, not as one of its
+    /// bytes, whatever the input's length.
+    #[test]
+    fn rejects_non_ascii() {
+        let bad = format!("{}é", "a".repeat(62));
+        assert_eq!(bad.len(), 64);
+        assert_eq!(
+            Oid::from_hex(&bad),
+            Err(OidParseError::InvalidCharacter('é'))
+        );
+        assert_eq!(
+            Oid::from_hex("é"),
+            Err(OidParseError::InvalidCharacter('é'))
         );
     }
 

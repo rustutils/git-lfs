@@ -8,6 +8,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- A pointer with an extension whose name has characters such as `-` or `.`
+  is read, as upstream does. Before, `git lfs clean` wrote such a pointer
+  for an extension like `my-ext`, and no command could read it back.
+- `git lfs clean` fails for an extension whose name has a space, instead of
+  writing a pointer that can't be read.
+
 ## [0.17.0] - 2026-12-06
 
 Ctrl-C stops the transfers that are running, so a custom adapter can clean up,

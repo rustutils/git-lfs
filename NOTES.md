@@ -158,6 +158,11 @@ come from reading the code.
 - **An extension without a command for a filter is skipped by it**, such
   as one named only by a key like `lfs.extension.foo.other`. Upstream runs
   the empty command, and `git lfs clean` fails.
+- **`git lfs clean` fails for an extension whose name a pointer can't
+  record**, such as one with a space. Upstream writes a pointer that
+  doesn't parse.
+- **A pointer's size can be up to 2^64 - 1.** Upstream reads it as a
+  signed 64-bit integer.
 - **`git lfs ext list <name>` prints the name of an extension that isn't
   configured**, with empty settings. Upstream prints an empty name.
 - **Attributes in `.gitattributes` may be separated by tabs**, as in Git.

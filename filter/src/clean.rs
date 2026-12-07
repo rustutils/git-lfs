@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use git_lfs_pointer::{Extension, Oid, Pointer};
+use git_lfs_pointer::{Extension, ExtensionError, Oid, Pointer};
 use git_lfs_store::{Store, StoreError};
 use tempfile::NamedTempFile;
 
@@ -79,6 +79,9 @@ pub enum CleanError {
     /// An extension exited with a non-zero status.
     #[error("extension {name:?} {}", crate::extension::exit_text(*status))]
     ExtensionFailed { name: String, status: Option<i32> },
+    /// An extension's name or priority can't be written to a pointer.
+    #[error("can't record an extension in the pointer")]
+    InvalidExtension(#[source] ExtensionError),
 }
 
 /// Run the clean filter on `input` and write the pointer to `output`.
@@ -131,14 +134,11 @@ fn clean_content<R: Read, W: Write>(
 
     let mut combined = head.as_slice().chain(input);
     let chain = run_chain(&mut combined, path, extensions, &store.tmp_dir())?;
-    // Stored only once every extension has succeeded.
+    // Stored only once every extension has succeeded and can be recorded.
+    let recorded = build_pointer_extensions(extensions, &chain.input_oids)?;
     let mut last = Stages::open(&chain.output).map_err(CleanError::Extensions)?;
     let (oid, size) = store.insert(&mut last)?;
-    let pointer = Pointer::with_extensions(
-        oid,
-        size,
-        build_pointer_extensions(extensions, &chain.input_oids),
-    );
+    let pointer = Pointer::with_extensions(oid, size, recorded);
     output
         .write_all(pointer.encode().as_bytes())
         .map_err(CleanError::Write)?;
@@ -169,7 +169,7 @@ pub fn build_pointer_with_extensions<R: Read>(
     Ok(Pointer::with_extensions(
         chain.oid,
         chain.size,
-        build_pointer_extensions(&extensions, &chain.input_oids),
+        build_pointer_extensions(&extensions, &chain.input_oids)?,
     ))
 }
 
@@ -261,12 +261,13 @@ fn with_clean(extensions: &[ExtensionCommands]) -> Vec<&ExtensionCommands> {
 fn build_pointer_extensions(
     extensions: &[&ExtensionCommands],
     input_oids: &[Oid],
-) -> Vec<Extension> {
+) -> Result<Vec<Extension>, CleanError> {
     extensions
         .iter()
-        .enumerate()
-        .map(|(i, ext)| Extension::new(&ext.name, ext.priority, input_oids[i]))
-        .collect()
+        .zip(input_oids)
+        .map(|(ext, &oid)| Extension::new(&ext.name, ext.priority, oid))
+        .collect::<Result<_, _>>()
+        .map_err(CleanError::InvalidExtension)
 }
 
 #[cfg(test)]

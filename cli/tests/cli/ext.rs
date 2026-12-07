@@ -191,3 +191,61 @@ fn clean_skips_an_extension_without_a_command() {
         .stdout();
     assert!(!pointer.contains("ext-"), "{pointer}");
 }
+
+/// An extension's name can have characters such as `-`, as in upstream.
+/// `clean` records it in the pointer, and `smudge` reads that pointer back.
+#[cfg(unix)]
+#[test]
+fn extension_name_with_a_hyphen() {
+    let t = Test::new();
+    let repo = t.init("ext-hyphen");
+    for (key, value) in [
+        ("clean", "tr a-z A-Z"),
+        ("smudge", "tr A-Z a-z"),
+        ("priority", "0"),
+    ] {
+        repo.git(["config", &format!("lfs.extension.my-ext.{key}"), value])
+            .ok();
+    }
+    let pointer = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("hi\n")
+        .run()
+        .ok()
+        .stdout();
+    assert!(pointer.contains("\next-0-my-ext sha256:"), "{pointer}");
+
+    let run = repo
+        .lfs_command()
+        .args(["pointer", "--check", "--stdin"])
+        .stdin(pointer.clone())
+        .run();
+    assert_eq!(run.code(), Some(0), "{run}");
+    let content = repo
+        .lfs_command()
+        .args(["smudge", "a.dat"])
+        .stdin(pointer)
+        .run()
+        .ok()
+        .stdout();
+    assert_eq!(content, "hi\n");
+}
+
+/// A pointer can't record an extension name with a space, so `clean` fails
+/// and names it. Upstream writes a pointer that doesn't parse.
+#[test]
+fn clean_fails_for_an_extension_name_with_a_space() {
+    let t = Test::new();
+    let repo = t.init("ext-space");
+    repo.git(["config", "lfs.extension.my ext.clean", "cat"])
+        .ok();
+    let run = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("hi\n")
+        .run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert!(run.stderr().contains("extension name \"my ext\""), "{run}");
+}
