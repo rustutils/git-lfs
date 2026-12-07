@@ -678,8 +678,8 @@ fn resolve_lock_path_os(
     } else {
         cwd.join(file_path)
     };
-    let cleaned = lexical_clean(&abs);
-    let root_cleaned = lexical_clean(repo_root);
+    let cleaned = git_lfs_git::path::clean(&abs);
+    let root_cleaned = git_lfs_git::path::clean(repo_root);
     let shown = || file.to_string_lossy().into_owned();
 
     let rel = cleaned
@@ -712,7 +712,7 @@ fn canonicalize_lenient(path: &Path) -> PathBuf {
     if let Ok(p) = path.canonicalize() {
         return p;
     }
-    let cleaned = lexical_clean(path);
+    let cleaned = git_lfs_git::path::clean(path);
     match (cleaned.parent(), cleaned.file_name()) {
         (Some(parent), Some(name)) => parent
             .canonicalize()
@@ -720,23 +720,6 @@ fn canonicalize_lenient(path: &Path) -> PathBuf {
             .unwrap_or(cleaned.clone()),
         _ => cleaned,
     }
-}
-
-/// Remove `.` and `..` components without touching the filesystem.
-///
-/// Like Go's `filepath.Clean` for absolute paths.
-fn lexical_clean(p: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
 }
 
 fn print_lock_table(locks: &[Lock], owned: Option<&std::collections::HashSet<String>>) {

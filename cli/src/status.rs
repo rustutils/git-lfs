@@ -407,17 +407,7 @@ fn relativize(from: &[&[u8]], to: &[u8]) -> Vec<u8> {
 }
 
 fn current_head(cwd: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
+    crate::ref_args::resolve(cwd, "HEAD")
 }
 
 fn current_branch(cwd: &Path) -> Option<String> {

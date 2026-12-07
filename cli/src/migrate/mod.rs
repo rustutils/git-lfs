@@ -366,14 +366,7 @@ fn validate_refs(
     for r in include.iter().chain(exclude.iter()) {
         let mut commit = r.clone();
         commit.push("^{commit}");
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .args(["rev-parse", "--verify", "--quiet"])
-            .arg(commit)
-            .output();
-        let ok = matches!(out, Ok(o) if o.status.success());
-        if !ok {
+        if crate::ref_args::resolve(cwd, commit).is_none() {
             return Err(MigrateError::UnresolvedRef(r.clone()));
         }
     }
@@ -539,13 +532,7 @@ pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> 
 fn peels_to_commit(cwd: &Path, refname: &OsStr) -> bool {
     let mut commit = refname.to_owned();
     commit.push("^{commit}");
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet"])
-        .arg(commit)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    crate::ref_args::resolve(cwd, commit).is_some()
 }
 
 /// Whether `refname` isn't history, and so mustn't be rewritten.

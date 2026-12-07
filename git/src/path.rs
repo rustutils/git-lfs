@@ -43,7 +43,7 @@ fn git_common_dir_command(cwd: &Path) -> Result<PathBuf, CommandError> {
     // `--git-common-dir` can print a path relative to `cwd`, such as
     // `.git`, `.`, or `.git/.`.
     let absolute = if p.is_absolute() { p } else { cwd.join(p) };
-    Ok(clean_curdir(&absolute))
+    Ok(clean(&absolute))
 }
 
 /// Remove `.` components from `p`, and `..` components with the component
@@ -51,7 +51,7 @@ fn git_common_dir_command(cwd: &Path) -> Result<PathBuf, CommandError> {
 ///
 /// This only looks at the path, not the file system, like Go's
 /// `filepath.Clean`.
-pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
+pub fn clean(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out: Vec<Component> = Vec::new();
     for c in p.components() {
@@ -207,7 +207,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn clean_curdir_resolves_dots_like_go() {
+    fn clean_resolves_dots_like_go() {
         for (path, want) in [
             ("/a/./b/../c", "/a/c"),
             ("/a/b/../../..", "/"),
@@ -216,7 +216,7 @@ mod tests {
             ("a/../../b", "../b"),
             (".git/.", ".git"),
         ] {
-            assert_eq!(clean_curdir(Path::new(path)), Path::new(want), "{path}");
+            assert_eq!(clean(Path::new(path)), Path::new(want), "{path}");
         }
     }
 

@@ -141,7 +141,7 @@ impl Repo {
         let common = self.common_dir()?;
         let storage = self.config.get("lfs.storage").filter(|s| !s.is_empty());
         Ok(match storage {
-            Some(storage) => crate::path::clean_curdir(&common.join(storage)),
+            Some(storage) => crate::path::clean(&common.join(storage)),
             None => common.join("lfs"),
         })
     }
@@ -216,7 +216,7 @@ fn read_layout(cwd: &Path) -> Result<Layout, Error> {
     };
     Ok(Layout {
         git_dir: crate::path_from_bytes(git_dir),
-        common_dir: crate::path::clean_curdir(&common),
+        common_dir: crate::path::clean(&common),
         bare: bare == b"true",
         work_tree,
     })

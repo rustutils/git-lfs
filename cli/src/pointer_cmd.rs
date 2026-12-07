@@ -112,57 +112,45 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
             writeln!(e, "Git blob OID: {blob_oid}")?;
             writeln!(e)?;
             e.flush()?;
+            built_oid = Some(blob_oid);
         }
-        built_oid = Some(git_blob_oid(encoded.as_bytes()));
     }
 
-    let mut compared_oid: Option<String> = None;
-    let mut compared_has_extensions = false;
-    if let Some(path) = &opts.pointer {
+    // The pointer to echo, and what to call it.
+    let given = if let Some(path) = &opts.pointer {
         if opts.stdin {
             // Upstream prints this and exits 1, like a pointer it can't
             // read, not as a usage error.
             eprintln!("cannot read from STDIN and --pointer");
             return Ok(1);
         }
-        something = true;
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
+        match std::fs::read(path) {
+            Ok(bytes) => Some((path.display().to_string(), bytes)),
             Err(e) => {
                 eprintln!("open {}: {}", path.display(), e);
                 return Ok(1);
             }
-        };
-        emit_compared_section(
-            &stderr,
-            &path.display().to_string(),
-            &bytes,
-            comparing,
-            &mut compared_oid,
-            &mut compared_has_extensions,
-        )?;
-        if Pointer::parse(&bytes).is_err() {
-            return Ok(1);
         }
     } else if opts.stdin {
         if !crate::filter_cmd::require_stdin("The --stdin flag expects a pointer file from STDIN.")
         {
             return Ok(1);
         }
-        something = true;
         let mut bytes = Vec::new();
         std::io::stdin().read_to_end(&mut bytes)?;
-        emit_compared_section(
-            &stderr,
-            "STDIN",
-            &bytes,
-            comparing,
-            &mut compared_oid,
-            &mut compared_has_extensions,
-        )?;
-        if Pointer::parse(&bytes).is_err() {
+        Some(("STDIN".to_owned(), bytes))
+    } else {
+        None
+    };
+    let mut compared_oid: Option<String> = None;
+    let mut compared_has_extensions = false;
+    if let Some((name, bytes)) = given {
+        something = true;
+        let Some(section) = emit_compared_section(&stderr, &name, &bytes, comparing)? else {
             return Ok(1);
-        }
+        };
+        compared_oid = section.blob_oid;
+        compared_has_extensions = section.has_extensions;
     }
 
     if comparing
@@ -188,41 +176,46 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
     Ok(0)
 }
 
+/// What [`emit_compared_section`] found in a pointer.
+struct Compared {
+    has_extensions: bool,
+    /// The pointer's Git blob ID, when comparing.
+    blob_oid: Option<String>,
+}
+
 /// Print the `Pointer from <name>` section to stderr.
 ///
-/// The input is echoed only if it parses. Otherwise an error is printed in
-/// its place. Sets `has_extensions` if the pointer has extensions, and
-/// `compared_oid` to its blob ID when `comparing`.
+/// The input is echoed only if it parses. Otherwise an error is printed
+/// in its place, and `None` returned.
 fn emit_compared_section(
     stderr: &std::io::Stderr,
     name: &str,
     bytes: &[u8],
     comparing: bool,
-    compared_oid: &mut Option<String>,
-    has_extensions: &mut bool,
-) -> std::io::Result<()> {
+) -> std::io::Result<Option<Compared>> {
     let mut e = stderr.lock();
     writeln!(e, "Pointer from {name}")?;
     writeln!(e)?;
-    let parsed = match Pointer::parse(bytes) {
-        Ok(p) => p,
-        Err(_) => {
-            // No trailing newline: t-pointer.sh compares with `printf %s`.
-            write!(e, "Pointer file error: invalid header")?;
-            e.flush()?;
-            return Ok(());
-        }
+    let Ok(parsed) = Pointer::parse(bytes) else {
+        // No trailing newline: t-pointer.sh compares with `printf %s`.
+        write!(e, "Pointer file error: invalid header")?;
+        e.flush()?;
+        return Ok(None);
     };
-    *has_extensions = !parsed.extensions.is_empty();
     e.write_all(bytes)?;
-    if comparing {
+    let blob_oid = if comparing {
         let oid = git_blob_oid(bytes);
         writeln!(e)?;
         writeln!(e, "Git blob OID: {oid}")?;
-        *compared_oid = Some(oid);
-    }
+        Some(oid)
+    } else {
+        None
+    };
     e.flush()?;
-    Ok(())
+    Ok(Some(Compared {
+        has_extensions: !parsed.extensions.is_empty(),
+        blob_oid,
+    }))
 }
 
 /// The Git blob ID of `content`, as `git hash-object` gives it in the
@@ -242,23 +235,21 @@ fn git_blob_oid(content: &[u8]) -> String {
 
 /// The Git blob ID of `content`, with SHA-256 or SHA-1.
 fn blob_oid(content: &[u8], sha256: bool) -> String {
-    let header = format!("blob {}\0", content.len());
-    let bytes: Vec<u8> = if sha256 {
-        let mut h = Sha256::new();
-        h.update(header.as_bytes());
-        h.update(content);
-        h.finalize().to_vec()
+    fn hex<D: Digest>(content: &[u8]) -> String {
+        let mut hasher = D::new();
+        hasher.update(format!("blob {}\0", content.len()));
+        hasher.update(content);
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+    if sha256 {
+        hex::<Sha256>(content)
     } else {
-        let mut h = Sha1::new();
-        h.update(header.as_bytes());
-        h.update(content);
-        h.finalize().to_vec()
-    };
-    bytes.iter().fold(String::new(), |mut s, b| {
-        use std::fmt::Write;
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+        hex::<Sha1>(content)
+    }
 }
 
 fn run_check(opts: &Options) -> Result<i32, PointerError> {

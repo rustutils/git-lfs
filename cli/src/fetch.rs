@@ -14,9 +14,11 @@
 //! drop objects by path, and objects already in the store are dropped
 //! unless `--refetch` is given.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::SystemTime;
 
 use git_lfs_api::ObjectSpec;
 use git_lfs_git::attr::PathPatterns;
@@ -194,7 +196,10 @@ pub fn fetch(
     let walk_refs: Vec<String> = if !ref_args.is_empty() {
         ref_args
     } else if opts.all {
-        all_local_refs(repo.cwd())?
+        // Remote-tracking refs too, so objects only on a branch deleted
+        // locally are fetched, as t-fetch-all.sh checks. Upstream runs
+        // `git rev-list --all`.
+        crate::ref_args::revs_matching(repo.cwd(), &["refs/heads/", "refs/tags/", "refs/remotes/"])?
     } else {
         Vec::new()
     };
@@ -221,7 +226,6 @@ pub fn fetch(
         // Like upstream's `fetchRef`, only each ref's tree. Merge the
         // paths of an object found in several refs, keeping the order objects
         // were first found in so the output is the same on every run.
-        use std::collections::HashMap;
         let mut entries: Vec<PointerEntry> = Vec::new();
         let mut index: HashMap<Oid, usize> = HashMap::new();
         for r in &walk_refs {
@@ -280,7 +284,7 @@ pub fn fetch(
         .collect();
 
     let mut to_fetch: Vec<ObjectSpec> = Vec::new();
-    let mut paths: std::collections::HashMap<Oid, PathBuf> = std::collections::HashMap::new();
+    let mut paths: HashMap<Oid, PathBuf> = HashMap::new();
     for p in &filtered {
         if let Some(path) = p.path.clone() {
             paths.entry(p.oid).or_insert(path);
@@ -435,7 +439,7 @@ fn run_dry_run_with_json(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     to_fetch: Vec<ObjectSpec>,
-    paths: std::collections::HashMap<Oid, PathBuf>,
+    paths: HashMap<Oid, PathBuf>,
     store: &Store,
 ) -> Result<FetchOutcome, FetchCommandError> {
     let fetcher = LfsFetcher::from_repo_with_remote(
@@ -459,7 +463,7 @@ fn run_dry_run_with_json(
 fn print_json_transfers(
     store: &Store,
     specs: &[ObjectSpec],
-    paths: &std::collections::HashMap<Oid, PathBuf>,
+    paths: &HashMap<Oid, PathBuf>,
     batch_resp: Option<&git_lfs_api::BatchResponse>,
 ) -> Result<(), FetchCommandError> {
     #[derive(Serialize)]
@@ -476,7 +480,7 @@ fn print_json_transfers(
         transfers: Vec<Transfer<'a>>,
     }
 
-    let actions_by_oid: std::collections::HashMap<Oid, &git_lfs_api::Actions> = batch_resp
+    let actions_by_oid: HashMap<Oid, &git_lfs_api::Actions> = batch_resp
         .map(|r| {
             r.objects
                 .iter()
@@ -691,8 +695,7 @@ pub(crate) fn print_starting_progress(config: &git_lfs_git::Config, verb: &str, 
 }
 
 fn is_remote_or_url(config: &git_lfs_git::Config, name: &str) -> bool {
-    if name.contains("://") || name.starts_with("git@") || std::path::Path::new(name).is_absolute()
-    {
+    if name.contains("://") || name.starts_with("git@") || Path::new(name).is_absolute() {
         return true;
     }
     let key = format!("remote.{name}.url");
@@ -712,11 +715,6 @@ fn rev_parse(cwd: &Path, args: &[&str]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
-/// The ID of the commit that `name` resolves to.
-fn commit_id(cwd: &Path, name: &str) -> Option<String> {
-    rev_parse(cwd, &["--verify", "--quiet", &format!("{name}^{{commit}}")])
 }
 
 /// `name` as upstream prints it: the full name of a ref, such as
@@ -740,17 +738,7 @@ pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
     if let Some((a, b)) = r.split_once("..") {
         return is_resolvable_ref(cwd, a) && is_resolvable_ref(cwd, b);
     }
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("{r}^{{commit}}"),
-        ])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
+    crate::ref_args::resolve(cwd, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Add the objects for `--recent` to `pointers`, like upstream's
@@ -768,9 +756,6 @@ fn recent_walk(
     pointers: &mut Vec<PointerEntry>,
     announce: bool,
 ) -> Result<(), FetchCommandError> {
-    use std::collections::HashSet;
-    use std::time::{Duration, SystemTime};
-
     let now = SystemTime::now();
 
     // Each as the commit, to give Git, and the name, for messages. A name
@@ -799,7 +784,7 @@ fn recent_walk(
         // already covers.
         let mut seen: HashSet<String> = named_refs
             .iter()
-            .filter_map(|r| commit_id(repo.cwd(), r))
+            .filter_map(|r| crate::ref_args::resolve(repo.cwd(), format!("{r}^{{commit}}")))
             .collect();
         for r in refs {
             if !seen.insert(r.oid.clone()) {
@@ -842,7 +827,7 @@ fn recent_walk(
     // The window ends at each ref's tip commit, not at now.
     if cfg.fetch_recent_commits_days > 0 {
         for (r, name) in &all_anchors {
-            let Some(tip_unix) = ref_tip_unix(repo.cwd(), r) else {
+            let Some(tip) = crate::ref_args::tip_time(repo.cwd(), r) else {
                 continue;
             };
             if announce {
@@ -853,7 +838,6 @@ fn recent_walk(
                     .unwrap_or_else(|| (*name).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");
             }
-            let tip = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64);
             let commits_since =
                 git_lfs_git::fetch_prune::days_before(tip, cfg.fetch_recent_commits_days);
             for entry in git_lfs_git::scanner::scan_previous_versions(repo.cwd(), r, commits_since)?
@@ -866,48 +850,6 @@ fn recent_walk(
     }
 
     Ok(())
-}
-
-/// The committer time of `reference`'s tip as a Unix timestamp, or `None`
-/// if it doesn't resolve.
-fn ref_tip_unix(cwd: &Path, reference: &str) -> Option<i64> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["log", "-1", "--format=%ct", reference])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
-}
-
-fn all_local_refs(cwd: &Path) -> Result<Vec<String>, FetchCommandError> {
-    // Remote-tracking refs too, so objects only on a branch deleted
-    // locally are fetched, as t-fetch-all.sh checks. Upstream runs
-    // `git rev-list --all`.
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args([
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads/",
-            "refs/tags/",
-            "refs/remotes/",
-        ])
-        .output()?;
-    if !out.status.success() {
-        return Err(FetchCommandError::Usage(format!(
-            "git for-each-ref failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        )));
-    }
-    Ok(crate::ref_args::lines(&out.stdout)
-        .iter()
-        .map(|r| crate::ref_args::rev(cwd, r))
-        .collect())
 }
 
 #[cfg(test)]

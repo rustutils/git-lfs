@@ -732,9 +732,5 @@ pub(crate) fn remote_tracking_refs(
     remote: &str,
 ) -> Result<Vec<String>, PushCommandError> {
     let pattern = format!("refs/remotes/{remote}/");
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &[&pattern])?;
-    Ok(ref_args::lines(&out)
-        .iter()
-        .map(|r| ref_args::rev(cwd, r))
-        .collect())
+    Ok(ref_args::revs_matching(cwd, &[&pattern])?)
 }

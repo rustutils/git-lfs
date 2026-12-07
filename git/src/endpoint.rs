@@ -345,7 +345,7 @@ pub fn local_path_url(cwd: &Path, s: &str) -> Option<String> {
     if !absolute && (bare_ssh_split(s).is_some() || !cwd.join(s).exists()) {
         return None;
     }
-    let mut path = crate::path::clean_curdir(&cwd.join(s));
+    let mut path = crate::path::clean(&cwd.join(s));
     let git_path = if path.file_name().is_some_and(|n| n == ".git") {
         let git_path = path.clone();
         path.pop();

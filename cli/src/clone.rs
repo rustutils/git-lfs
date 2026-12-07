@@ -44,6 +44,7 @@ pub enum CloneError {
 
 /// The command line split into what `git clone` gets and what this
 /// command needs to know.
+#[derive(Default)]
 struct DecodedArgs {
     /// Arguments for `git clone`, which are all of them except
     /// `--include`, `--exclude`, and `--skip-repo`.
@@ -103,7 +104,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
 
     // An empty repository has no HEAD commit. Upstream skips the pull
     // then too.
-    if has_resolvable_head(&clonedir) {
+    if crate::ref_args::resolve(&clonedir, "HEAD").is_some() {
         if decoded.bare || decoded.no_checkout {
             // Without a checkout, only fetch, like upstream's `fetchRef`.
             // The index is empty, so the ref's tree is scanned instead.
@@ -158,105 +159,67 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
 /// Split the command line into the `git clone` arguments and the flags
 /// this command handles.
 fn decode_args(raw: &[String]) -> DecodedArgs {
-    let mut forward = Vec::with_capacity(raw.len());
-    let mut positional = Vec::new();
-    let mut no_checkout = false;
-    let mut bare = false;
-    let mut skip_repo = false;
-    let mut recurse_submodules = false;
-    let mut include: Vec<String> = Vec::new();
-    let mut exclude: Vec<String> = Vec::new();
+    let mut d = DecodedArgs::default();
+    let mut args = raw.iter();
     let mut after_dashdash = false;
-
-    let mut i = 0;
-    while i < raw.len() {
-        let a = &raw[i];
+    while let Some(a) = args.next() {
         if after_dashdash {
-            forward.push(a.clone());
-            positional.push(a.clone());
-            i += 1;
+            d.forward.push(a.clone());
+            d.positional.push(a.clone());
             continue;
         }
-        if a == "--" {
-            forward.push(a.clone());
-            after_dashdash = true;
-            i += 1;
-            continue;
-        }
-        if a == "--skip-repo" {
-            skip_repo = true;
-            i += 1;
-            continue;
-        }
-        if a == "-I" || a == "--include" {
-            if let Some(v) = raw.get(i + 1) {
-                include.push(v.clone());
+        match a.as_str() {
+            "--" => {
+                d.forward.push(a.clone());
+                after_dashdash = true;
+                continue;
             }
-            i += 2;
-            continue;
+            "--skip-repo" => {
+                d.skip_repo = true;
+                continue;
+            }
+            "-I" | "--include" => {
+                d.include.extend(args.next().cloned());
+                continue;
+            }
+            "-X" | "--exclude" => {
+                d.exclude.extend(args.next().cloned());
+                continue;
+            }
+            "--bare" => d.bare = true,
+            "--recursive" | "--recurse-submodules" => d.recurse_submodules = true,
+            _ => {}
         }
         if let Some(v) = a.strip_prefix("--include=") {
-            include.push(v.to_string());
-            i += 1;
-            continue;
-        }
-        if a == "-X" || a == "--exclude" {
-            if let Some(v) = raw.get(i + 1) {
-                exclude.push(v.clone());
-            }
-            i += 2;
+            d.include.push(v.to_owned());
             continue;
         }
         if let Some(v) = a.strip_prefix("--exclude=") {
-            exclude.push(v.to_string());
-            i += 1;
+            d.exclude.push(v.to_owned());
             continue;
         }
-        if a == "--no-checkout" || a == "-n" {
-            no_checkout = true;
-        } else if a == "--bare" {
-            bare = true;
-        } else if a == "--recursive"
-            || a == "--recurse-submodules"
-            || a.starts_with("--recurse-submodules=")
-        {
-            recurse_submodules = true;
-        }
-        // Bundled short flags, such as `-lvn` or `-nbmain`.
-        let mut short_value_follows = false;
-        if let Some(rest) = a.strip_prefix('-')
-            && !rest.starts_with('-')
-        {
-            let cluster = short_cluster(rest);
-            no_checkout |= cluster.no_checkout;
-            short_value_follows = cluster.value_follows;
-        }
-        if a.starts_with('-') {
-            forward.push(a.clone());
-            // Pass a flag's separate value through without taking it as
-            // the repository or directory.
-            if (value_taking_long(a) || short_value_follows) && i + 1 < raw.len() {
-                forward.push(raw[i + 1].clone());
-                i += 2;
-                continue;
-            }
-            i += 1;
+        d.forward.push(a.clone());
+        let Some(option) = a.strip_prefix('-') else {
+            d.positional.push(a.clone());
+            continue;
+        };
+        let value_follows = if option.starts_with('-') {
+            d.no_checkout |= a == "--no-checkout";
+            d.recurse_submodules |= a.starts_with("--recurse-submodules=");
+            value_taking_long(a)
         } else {
-            forward.push(a.clone());
-            positional.push(a.clone());
-            i += 1;
+            // Bundled short flags, such as `-lvn` or `-nbmain`.
+            let cluster = short_cluster(option);
+            d.no_checkout |= cluster.no_checkout;
+            cluster.value_follows
+        };
+        // Pass a flag's separate value through without taking it as the
+        // repository or directory.
+        if value_follows {
+            d.forward.extend(args.next().cloned());
         }
     }
-    DecodedArgs {
-        forward,
-        positional,
-        no_checkout,
-        bare,
-        skip_repo,
-        recurse_submodules,
-        include,
-        exclude,
-    }
+    d
 }
 
 /// Whether `s` is a long `git clone` option whose value is the next
@@ -321,16 +284,6 @@ fn short_cluster(rest: &str) -> ShortCluster {
         no_checkout,
         value_follows: false,
     }
-}
-
-fn has_resolvable_head(cwd: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
 }
 
 /// Find the new repository, like upstream.

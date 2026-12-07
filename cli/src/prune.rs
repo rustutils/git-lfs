@@ -28,7 +28,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use git_lfs_git::fetch_prune::FetchPruneConfig;
 use git_lfs_git::scanner::{
@@ -118,12 +118,11 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), PruneError> {
 
     let retained = build_retain_set(repo, opts, FetchPruneConfig::from_config(repo.config()))?;
 
-    let mut prunable: Vec<(Oid, u64)> = Vec::new();
-    for (oid, size) in &local_objects {
-        if !retained.contains(oid) {
-            prunable.push((*oid, *size));
-        }
-    }
+    let prunable: Vec<(Oid, u64)> = local_objects
+        .iter()
+        .filter(|(oid, _)| !retained.contains(oid))
+        .copied()
+        .collect();
 
     let local_count = local_objects.len();
     let retained_count = local_count - prunable.len();
@@ -180,18 +179,14 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), PruneError> {
             delete_list.len(),
             format_bytes(delete_total_size),
         );
-        if opts.verbose {
-            for (oid, size) in &delete_list {
-                println!(" * {oid} ({})", format_bytes(*size));
-            }
-        }
-        return Ok(());
     }
-
     if opts.verbose {
         for (oid, size) in &delete_list {
             println!(" * {oid} ({})", format_bytes(*size));
         }
+    }
+    if opts.dry_run {
+        return Ok(());
     }
 
     let total = delete_list.len();
@@ -345,7 +340,7 @@ fn build_retain_set(
     }) {
         return Err(PruneError::UnbornBranch(wt.dir.clone()));
     }
-    let head_sha = current_head_sha(repo.cwd());
+    let head_sha = crate::ref_args::resolve(repo.cwd(), "HEAD");
     if !opts.force {
         let mut seen_shas: HashSet<String> = HashSet::new();
         for entry in scan_tree(repo.cwd(), "HEAD")? {
@@ -399,10 +394,9 @@ fn build_retain_set(
             .fetch_recent_commits_days
             .saturating_add(cfg.prune_offset_days);
         for r in &anchors {
-            let Some(tip_unix) = ref_tip_unix(repo.cwd(), r) else {
+            let Some(tip) = crate::ref_args::tip_time(repo.cwd(), r) else {
                 continue;
             };
-            let tip = SystemTime::UNIX_EPOCH + Duration::from_secs(tip_unix as u64);
             let commits_since = git_lfs_git::fetch_prune::days_before(tip, prune_commit_days);
             for entry in scan_previous_versions(repo.cwd(), r, commits_since)? {
                 keep(entry, &mut retained);
@@ -440,7 +434,7 @@ fn build_retain_set(
     // 6. Unpushed commits, even with `--force` and without the path
     // filter, like upstream's `scanUnpushed`.
     let excludes = remote_tracking_refs(repo.cwd(), &cfg.prune_remote_name)?;
-    let includes = local_branches_and_tags(repo.cwd())?;
+    let includes = crate::ref_args::revs_matching(repo.cwd(), &["refs/heads/", "refs/tags/"])?;
     if !includes.is_empty() {
         let include_refs: Vec<&str> = includes.iter().map(String::as_str).collect();
         let exclude_refs: Vec<&str> = excludes.iter().map(String::as_str).collect();
@@ -450,44 +444,4 @@ fn build_retain_set(
     }
 
     Ok(retained)
-}
-
-/// Every local branch and tag, as revisions: the full ref name, or the
-/// object it points at if the name isn't UTF-8.
-fn local_branches_and_tags(cwd: &Path) -> Result<Vec<String>, git_lfs_git::Error> {
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/heads/", "refs/tags/"])?;
-    Ok(crate::ref_args::lines(&out)
-        .iter()
-        .map(|r| crate::ref_args::rev(cwd, r))
-        .collect())
-}
-
-/// HEAD's commit SHA, or `None` if HEAD doesn't resolve.
-fn current_head_sha(cwd: &Path) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
-}
-
-/// The committer time of `reference`'s tip as a Unix timestamp, or `None`
-/// if it doesn't resolve.
-fn ref_tip_unix(cwd: &Path, reference: &str) -> Option<i64> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["log", "-1", "--format=%ct", reference])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }

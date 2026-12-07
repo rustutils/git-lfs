@@ -17,50 +17,30 @@ use git_lfs_git::AttrSet;
 /// Paths the user holds locks for, relative to the repository root with
 /// `/` separators.
 ///
-/// `Empty` means no locks, whether because none are held or because they
-/// couldn't be found out.
-pub enum HeldLocks {
-    Empty,
-    Paths(HashSet<String>),
-}
+/// It's empty when no locks are held, and when they couldn't be found
+/// out.
+#[derive(Debug, Default)]
+pub struct HeldLocks(HashSet<String>);
 
 impl HeldLocks {
     pub fn contains(&self, path: &str) -> bool {
-        match self {
-            Self::Empty => false,
-            Self::Paths(set) => set.contains(path),
-        }
+        self.0.contains(path)
     }
 
     /// The locks `git lfs lock` recorded in the local cache, as upstream's
     /// hooks use.
     ///
     /// Only if the cache can't be read is the server asked, as upstream
-    /// does too.
+    /// does too. A failure there keeps the locks found before it, so a
+    /// hook never fails because of it. A failure on the first page gives
+    /// no locks, which makes every lockable file read-only.
     pub fn load(repo: &git_lfs_git::Repo) -> Self {
-        match crate::lock_cache::read_checked(repo) {
-            Some(locks) => Self::from_paths(locks.into_iter().map(|l| l.path).collect()),
-            None => Self::from_server(repo),
-        }
-    }
-
-    fn from_paths(held: HashSet<String>) -> Self {
-        if held.is_empty() {
-            Self::Empty
-        } else {
-            Self::Paths(held)
-        }
-    }
-
-    /// Ask the default remote's server which locks are ours.
-    ///
-    /// A failure keeps the locks found before it, so a hook never fails
-    /// because of it. A failure on the first page gives `Empty`, which
-    /// makes every lockable file read-only.
-    fn from_server(repo: &git_lfs_git::Repo) -> Self {
-        let mut found = Vec::new();
-        let _ = our_locks_from_server(repo, &mut found);
-        Self::from_paths(found.into_iter().map(|l| l.path).collect())
+        let locks = crate::lock_cache::read_checked(repo).unwrap_or_else(|| {
+            let mut found = Vec::new();
+            let _ = our_locks_from_server(repo, &mut found);
+            found
+        });
+        Self(locks.into_iter().map(|l| l.path).collect())
     }
 }
 
@@ -263,9 +243,10 @@ fn split_paths(output: &[u8]) -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(unix)]
+/// Make the file at `path`, relative to `cwd`, writable or read-only.
+///
+/// A missing path, or one that isn't a file, is left alone.
 fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
     let full = cwd.join(path);
     let meta = match fs::metadata(&full) {
         Ok(m) => m,
@@ -276,34 +257,23 @@ fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
         return Ok(());
     }
     let mut perms = meta.permissions();
-    let mode = perms.mode();
-    let new_mode = if writable {
-        mode | 0o200
-    } else {
-        mode & !0o222
-    };
-    if new_mode != mode {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = perms.mode();
+        let new_mode = if writable {
+            mode | 0o200
+        } else {
+            mode & !0o222
+        };
+        if new_mode == mode {
+            return Ok(());
+        }
         perms.set_mode(new_mode);
-        fs::set_permissions(&full, perms)?;
     }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
-    let full = cwd.join(path);
-    let meta = match fs::metadata(&full) {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    if !meta.is_file() {
-        return Ok(());
-    }
-    let mut perms = meta.permissions();
+    #[cfg(not(unix))]
     perms.set_readonly(!writable);
-    fs::set_permissions(&full, perms)?;
-    Ok(())
+    fs::set_permissions(&full, perms)
 }
 
 #[cfg(test)]
@@ -315,11 +285,11 @@ mod tests {
     fn held_locks_contains() {
         let mut set = HashSet::new();
         set.insert("a.dat".to_string());
-        let h = HeldLocks::Paths(set);
+        let h = HeldLocks(set);
         assert!(h.contains("a.dat"));
         assert!(!h.contains("b.dat"));
 
-        let empty = HeldLocks::Empty;
+        let empty = HeldLocks::default();
         assert!(!empty.contains("a.dat"));
     }
 
@@ -335,7 +305,7 @@ mod tests {
             tmp.path(),
             [PathBuf::from("foo.dat")],
             &attrs,
-            &HeldLocks::Empty,
+            &HeldLocks::default(),
         )
         .unwrap();
         let mode = std::fs::metadata(tmp.path().join("foo.dat"))
@@ -360,7 +330,7 @@ mod tests {
             tmp.path(),
             [PathBuf::from("foo.dat")],
             &attrs,
-            &HeldLocks::Paths(held_set),
+            &HeldLocks(held_set),
         )
         .unwrap();
         let mode = std::fs::metadata(tmp.path().join("foo.dat"))
@@ -388,7 +358,7 @@ mod tests {
             tmp.path(),
             [PathBuf::from("foo.bin")],
             &attrs,
-            &HeldLocks::Empty,
+            &HeldLocks::default(),
         )
         .unwrap();
         let mode = std::fs::metadata(&f).unwrap().permissions().mode() & 0o777;

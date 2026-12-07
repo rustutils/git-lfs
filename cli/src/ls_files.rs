@@ -80,7 +80,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
     let pointers = if opts.all {
         // `scan_pointers` passes refs on stdin, where `--all` doesn't
         // work, so list them here.
-        let refs = enumerate_refs(repo.cwd())?;
+        let refs = crate::ref_args::revs_matching(repo.cwd(), &[])?;
         if refs.is_empty() {
             Vec::new()
         } else {
@@ -251,14 +251,4 @@ fn file_present(cwd: &Path, p: &PointerEntry) -> bool {
         return false;
     };
     std::fs::metadata(cwd.join(rel)).is_ok_and(|m| m.is_file() && m.len() == p.size)
-}
-
-/// Every ref, as revisions: the full ref name, or the object it points at
-/// if the name isn't UTF-8.
-fn enumerate_refs(cwd: &Path) -> Result<Vec<String>, LsFilesError> {
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &[])?;
-    Ok(crate::ref_args::lines(&out)
-        .iter()
-        .map(|r| crate::ref_args::rev(cwd, r))
-        .collect())
 }

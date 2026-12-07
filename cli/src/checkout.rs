@@ -285,21 +285,12 @@ fn resolve_user_pattern(cwd: &Path, repo_root: &Path, pat: &str) -> Option<Strin
 ///
 /// `None` if none is set. More than one is a usage error.
 fn which_stage(opts: &Options) -> Result<Option<u8>, CheckoutError> {
-    let mut stage = None;
-    let mut count = 0u8;
-    if opts.base {
-        stage = Some(1);
-        count += 1;
-    }
-    if opts.ours {
-        stage = Some(2);
-        count += 1;
-    }
-    if opts.theirs {
-        stage = Some(3);
-        count += 1;
-    }
-    if count > 1 {
+    let stages = [(opts.base, 1), (opts.ours, 2), (opts.theirs, 3)];
+    let mut chosen = stages
+        .into_iter()
+        .filter_map(|(set, stage)| set.then_some(stage));
+    let stage = chosen.next();
+    if chosen.next().is_some() {
         return Err(CheckoutError::Usage(
             "at most one of --base, --theirs, and --ours is allowed".into(),
         ));
@@ -356,7 +347,7 @@ fn run_to_conflict(
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let mut index_ref = OsString::from(format!(":{stage}:"));
     index_ref.push(&lookup_path);
-    let blob_oid = match resolve_index_blob(repo.cwd(), &index_ref) {
+    let blob_oid = match crate::ref_args::resolve(repo.cwd(), &index_ref) {
         Some(oid) => oid,
         None => {
             let ref_str = index_ref.to_string_lossy().into_owned();
@@ -407,47 +398,12 @@ fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &OsStr) -> OsString {
     } else {
         cwd.join(raw)
     };
-    let normalized = normalize_lexical(&absolute);
+    let normalized = git_lfs_git::path::clean(&absolute);
     match normalized.strip_prefix(repo_root) {
         Ok(rel) if rel.as_os_str().is_empty() => ".".into(),
         Ok(rel) => rel.as_os_str().to_owned(),
         Err(_) => raw.to_owned(),
     }
-}
-
-/// Resolve `.` and `..` without touching the filesystem.
-///
-/// A `..` that would climb above the start of the path is kept.
-fn normalize_lexical(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            std::path::Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
-                }
-            }
-            std::path::Component::CurDir => {}
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-/// Resolve `ref_str` to an object ID, or `None` if it doesn't resolve.
-fn resolve_index_blob(cwd: &Path, index_ref: &OsStr) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify"])
-        .arg(index_ref)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
 }
 
 /// Read a blob's content with `git cat-file -p`.
