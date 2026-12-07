@@ -46,6 +46,8 @@ use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::{CommandError, CommandFailure};
 
@@ -560,73 +562,17 @@ fn is_expired_within(expires_at: Option<SystemTime>, buffer: Duration) -> bool {
     }
 }
 
-/// Parse an RFC 3339 timestamp such as `2026-05-04T12:34:56.789+02:00`.
+/// Parse an RFC 3339 timestamp such as `2026-05-04T12:34:56.789+02:00`,
+/// to the second.
 ///
 /// Returns `None` for malformed input and for times before 1970. Go
 /// encodes an unset `time.Time` as `0001-01-01T00:00:00Z`, and
 /// `lfs-ssh-echo` sends that, so it has to mean no expiry rather than
-/// expired. Field ranges aren't checked.
+/// expired.
 pub fn parse_rfc3339(s: &str) -> Option<SystemTime> {
-    let bytes = s.as_bytes();
-    if bytes.len() < 20 {
-        return None;
-    }
-    if bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-    let year: i32 = s.get(0..4)?.parse().ok()?;
-    let month: u32 = s.get(5..7)?.parse().ok()?;
-    let day: u32 = s.get(8..10)?.parse().ok()?;
-    let hour: u32 = s.get(11..13)?.parse().ok()?;
-    let min: u32 = s.get(14..16)?.parse().ok()?;
-    let sec: u32 = s.get(17..19)?.parse().ok()?;
-
-    let mut idx = 19;
-    if bytes.get(idx) == Some(&b'.') {
-        idx += 1;
-        while bytes.get(idx).is_some_and(|b| b.is_ascii_digit()) {
-            idx += 1;
-        }
-    }
-    let tz_secs: i64 = match bytes.get(idx) {
-        Some(b'Z' | b'z') => 0,
-        Some(b'+' | b'-') => {
-            let sign = if bytes[idx] == b'+' { 1 } else { -1 };
-            let h: i64 = s.get(idx + 1..idx + 3)?.parse().ok()?;
-            let m: i64 = s.get(idx + 4..idx + 6)?.parse().ok()?;
-            sign * (h * 3600 + m * 60)
-        }
-        _ => return None,
-    };
-
-    let days = days_from_civil(year, month, day);
-    let secs_of_day = (hour as i64) * 3600 + (min as i64) * 60 + (sec as i64);
-    let unix = days * 86400 + secs_of_day - tz_secs;
-    if unix < 0 {
-        // Before 1970 means unset (see the function docs).
-        return None;
-    }
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(unix as u64))
-}
-
-/// Days since 1970-01-01 for a proleptic Gregorian date.
-///
-/// Howard Hinnant's `days_from_civil` algorithm. Public for git-lfs-api,
-/// which parses HTTP dates with it, and not part of the API.
-#[doc(hidden)]
-pub fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
-    let y = (if month <= 2 { year - 1 } else { year }) as i64;
-    let era = (if y >= 0 { y } else { y - 399 }) / 400;
-    let yoe = y - era * 400;
-    let m = month as i64;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
+    let at = OffsetDateTime::parse(s, &Rfc3339).ok()?;
+    let secs = u64::try_from(at.unix_timestamp()).ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
 }
 
 /// The command run on the server, with each word quoted for its shell.
@@ -714,8 +660,8 @@ mod tests {
     fn parse_rfc3339_rejects_garbage() {
         assert!(parse_rfc3339("").is_none());
         assert!(parse_rfc3339("not a timestamp").is_none());
-        // Field ranges aren't checked.
-        assert!(parse_rfc3339("2026-13-99T00:00:00Z").is_some());
+        assert!(parse_rfc3339("2026-13-99T00:00:00Z").is_none());
+        assert!(parse_rfc3339("2026-05-04 12:34:56").is_none());
     }
 
     #[test]
@@ -1032,29 +978,7 @@ mod tests {
 
     /// Format a `SystemTime` as an RFC 3339 string in UTC.
     fn format_unix_for_test(t: SystemTime) -> String {
-        let secs = t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() as i64;
-        let days = secs.div_euclid(86400);
-        let sod = secs.rem_euclid(86400);
-        let (y, m, d) = civil_from_days(days);
-        let h = sod / 3600;
-        let mi = (sod % 3600) / 60;
-        let se = sod % 60;
-        format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{se:02}Z")
-    }
-
-    /// Inverse of [`days_from_civil`], also by Howard Hinnant.
-    fn civil_from_days(z: i64) -> (i32, u32, u32) {
-        let z = z + 719468;
-        let era = if z >= 0 { z } else { z - 146096 } / 146097;
-        let doe = (z - era * 146097) as u64; // [0, 146096]
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        let y = yoe as i64 + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        let y = if m <= 2 { y + 1 } else { y };
-        (y as i32, m as u32, d as u32)
+        OffsetDateTime::from(t).format(&Rfc3339).unwrap()
     }
 
     #[test]

@@ -1,6 +1,8 @@
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use time::PrimitiveDateTime;
+use time::macros::format_description;
 
 /// Error body an LFS server sends with a non-2xx response.
 ///
@@ -331,37 +333,15 @@ fn parse_retry_after_at(value: &str, now: SystemTime) -> Option<Duration> {
 
 /// Parse an HTTP date, `<day>, DD Mon YYYY hh:mm:ss GMT`.
 ///
-/// This is the only form a server may send now. The day of the week
-/// isn't checked.
+/// This is the only form a server may send now. `None` for anything
+/// else, and for a date before 1970.
 fn parse_http_date(s: &str) -> Option<SystemTime> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let mut fields = s.split_ascii_whitespace();
-    let _weekday = fields.next()?.strip_suffix(',')?;
-    let day: u32 = fields.next()?.parse().ok()?;
-    let month_name = fields.next()?;
-    let month = MONTHS.iter().position(|m| *m == month_name)? as u32 + 1;
-    let year: i32 = fields.next()?.parse().ok()?;
-    let mut clock = fields.next()?.split(':');
-    let hour: u64 = clock.next()?.parse().ok()?;
-    let min: u64 = clock.next()?.parse().ok()?;
-    let sec: u64 = clock.next()?.parse().ok()?;
-    let zone = fields.next()?;
-    if clock.next().is_some()
-        || fields.next().is_some()
-        || !matches!(zone, "GMT" | "UTC")
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || min > 59
-        || sec > 60
-    {
-        return None;
-    }
-    let days = u64::try_from(git_lfs_creds::days_from_civil(year, month, day)).ok()?;
-    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(
-        days * 86400 + hour * 3600 + min * 60 + sec,
-    ))
+    let format = format_description!(
+        "[weekday repr:short], [day] [month repr:short] [year] [hour]:[minute]:[second] GMT"
+    );
+    let at = PrimitiveDateTime::parse(s, format).ok()?.assume_utc();
+    let secs = u64::try_from(at.unix_timestamp()).ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs))
 }
 
 #[cfg(test)]

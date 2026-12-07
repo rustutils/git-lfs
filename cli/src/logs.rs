@@ -28,7 +28,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use time::OffsetDateTime;
+use time::macros::format_description;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LogsError {
@@ -139,11 +141,11 @@ fn crash_log(report: &str) -> String {
         command.push(' ');
         command.push_str(&arg.to_string_lossy());
     }
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let (y, mo, d, h, mi, s) = epoch_to_ymdhms(secs);
+    let now = OffsetDateTime::now_utc()
+        .format(format_description!(
+            "[year]-[month]-[day] [hour]:[minute]:[second]"
+        ))
+        .unwrap_or_default();
     let mut env: Vec<String> = std::env::vars_os()
         .filter(|(k, _)| k.as_encoded_bytes().starts_with(b"GIT_"))
         .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
@@ -151,7 +153,7 @@ fn crash_log(report: &str) -> String {
     env.sort();
     format!(
         "{}\n{git_version}\n\n$ {command}\n{}\n\nCurrent time in UTC:\n\
-         {y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}\n\nEnvironment:\n{}",
+         {now}\n\nEnvironment:\n{}",
         crate::version(),
         report.trim_end(),
         env.iter()
@@ -184,63 +186,9 @@ fn sorted_logs(dir: &Path) -> Vec<String> {
 /// Like upstream's `Format("20060102T150405.999999999")`, except that
 /// upstream drops trailing zeros from the nanoseconds.
 fn panic_timestamp() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    let nanos = now.subsec_nanos();
-    let secs = now.as_secs() as i64;
-    let (y, mo, d, hr, mn, se) = epoch_to_ymdhms(secs);
-    format!("{y:04}{mo:02}{d:02}T{hr:02}{mn:02}{se:02}.{nanos:09}")
-}
-
-/// Split Unix time into UTC year, month, day, hour, minute, and second.
-fn epoch_to_ymdhms(secs: i64) -> (i32, u32, u32, u32, u32, u32) {
-    const SECS_PER_DAY: i64 = 86_400;
-    let days = secs.div_euclid(SECS_PER_DAY);
-    let tod = secs.rem_euclid(SECS_PER_DAY);
-    let hr = (tod / 3600) as u32;
-    let mn = ((tod % 3600) / 60) as u32;
-    let se = (tod % 60) as u32;
-
-    // Days since 1970-01-01.
-    let mut year = 1970;
-    let mut remaining = days;
-    loop {
-        let dy = if is_leap(year) { 366 } else { 365 };
-        if remaining < dy {
-            break;
-        }
-        remaining -= dy;
-        year += 1;
-    }
-    let months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let mut month = 1u32;
-    for (i, &dm) in months.iter().enumerate() {
-        let days_in = if i == 1 && is_leap(year) { 29 } else { dm };
-        if remaining < days_in {
-            break;
-        }
-        remaining -= days_in;
-        month += 1;
-    }
-    (year, month, remaining as u32 + 1, hr, mn, se)
-}
-
-fn is_leap(year: i32) -> bool {
-    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn epoch_to_ymdhms_basics() {
-        // 1970-01-01T00:00:00
-        assert_eq!(epoch_to_ymdhms(0), (1970, 1, 1, 0, 0, 0));
-        // 2000-01-01T00:00:00 = 946684800
-        assert_eq!(epoch_to_ymdhms(946_684_800), (2000, 1, 1, 0, 0, 0));
-        // 2024-02-29T12:00:00 (leap day)
-        assert_eq!(epoch_to_ymdhms(1_709_208_000), (2024, 2, 29, 12, 0, 0));
-    }
+    OffsetDateTime::now_utc()
+        .format(format_description!(
+            "[year][month][day]T[hour][minute][second].[subsecond digits:9]"
+        ))
+        .unwrap_or_default()
 }

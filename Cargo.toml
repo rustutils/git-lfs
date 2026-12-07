@@ -85,6 +85,7 @@ reqwest     = { version = "0.12", default-features = false, features = ["rustls-
 url         = "2"
 libc        = "0.2"
 percent-encoding = "2"
+time        = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting", "macros"] }
 wiremock    = "0.6"
 
 # Every member inherits these, with `[lints] workspace = true`.

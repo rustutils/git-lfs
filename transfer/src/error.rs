@@ -1,11 +1,12 @@
-use std::time::{Duration, SystemTime};
-
 use std::io;
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use git_lfs_api::{ApiError, ObjectError, RedirectError, TransportError};
 use git_lfs_pointer::Oid;
 use git_lfs_store::StoreError;
+use time::OffsetDateTime;
+use time::macros::format_description;
 
 use crate::sshtransfer::connection::ConnectionError;
 
@@ -298,30 +299,16 @@ impl FileError {
 /// Format `time` in UTC like Go's `time.RFC822`, such as
 /// `02 Jan 06 15:04 UTC`.
 fn format_rfc822(time: SystemTime) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+    let format =
+        format_description!("[day] [month repr:short] [year repr:last_two] [hour]:[minute] UTC");
     let secs = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let (days, rem) = (secs / 86_400, secs % 86_400);
-    // Howard Hinnant's civil_from_days.
-    let z = days as i64 + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{day:02} {} {:02} {:02}:{:02} UTC",
-        MONTHS[(month - 1) as usize],
-        year.rem_euclid(100),
-        rem / 3600,
-        rem % 3600 / 60
-    )
+    i64::try_from(secs)
+        .ok()
+        .and_then(|secs| OffsetDateTime::from_unix_timestamp(secs).ok())
+        .and_then(|time| time.format(format).ok())
+        .unwrap_or_default()
 }
 
 impl TransferError {
