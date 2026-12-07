@@ -572,6 +572,11 @@ fn lfs_url(state: &State, repo: &str, oid: &str, redirect: bool) -> String {
         }
         return format!("{host}/redirect307/objects/{oid}?r={repo_param}");
     }
+    if repo.ends_with("storage-https-localhost") {
+        // Over HTTPS, on another hostname than the API's.
+        let host = state.ssl_url.replacen("127.0.0.1", "localhost", 1);
+        return format!("{host}/storage/{oid}?r={repo_param}");
+    }
     format!("{}/storage/{oid}?r={repo_param}", state.url)
 }
 

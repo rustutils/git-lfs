@@ -583,3 +583,49 @@ fn filter_process_delays_a_file_name_that_is_not_utf8() {
     assert_eq!(std::fs::read(clone.path().join(file)).unwrap(), b"coffee");
     assert_eq!(clone.read("a.dat"), "contents_a");
 }
+
+/// With `lfs.skipdownloaderrors`, a failed download gives Git the pointer,
+/// so the checkout goes on. Without it, the checkout fails.
+#[test]
+fn filter_process_skips_download_errors_when_asked() {
+    let t = Test::new();
+    let repo = t.init("filter-process-skip-download-errors");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.remove_local_objects();
+    std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+    let refused = crate::harness::RefusedPort::new();
+    let url = format!("http://127.0.0.1:{}/repo", refused.port());
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.git(["config", "lfs.transfer.maxretries", "1"]).ok();
+    // The process filter is the one Git runs.
+    let process = repo.git(["config", "filter.lfs.process"]).ok();
+    assert_eq!(process.stdout().trim(), "git-lfs filter-process");
+
+    repo.git(["checkout", "--", "a.dat"]).fails();
+
+    repo.git(["config", "lfs.skipdownloaderrors", "true"]).ok();
+    repo.git(["checkout", "--", "a.dat"]).ok();
+    assert_eq!(repo.read("a.dat"), pointer(&oid("a\n"), 2));
+}
+
+/// With a character device such as `/dev/null` on stdin, `filter-process`
+/// exits 1 without output, before it installs the hooks.
+#[test]
+fn filter_process_refuses_a_character_device_on_stdin() {
+    let t = Test::new();
+    let repo = t.init("filter-process-null-stdin");
+    let run = repo
+        .lfs_command()
+        .args(["filter-process"])
+        .null_stdin()
+        .run();
+    assert_eq!(run.code(), Some(1), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(
+        run.stderr(),
+        "Cannot read from STDIN: This command should be run by the Git filter process\n"
+    );
+    assert!(!repo.git_dir().join("hooks/pre-push").exists());
+}

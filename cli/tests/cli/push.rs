@@ -1010,6 +1010,66 @@ fn push_with_an_invalid_ssl_verify_still_verifies() {
     t.assert_server_objects(name, &[&oid("a\n")], &[]);
 }
 
+/// `GIT_SSL_NO_VERIFY` turns verification off, even where `http.sslVerify`
+/// turns it on.
+#[test]
+fn push_with_git_ssl_no_verify() {
+    let t = Test::new();
+    let name = "push-git-ssl-no-verify";
+    let repo = https_remote(&t, name);
+    // A certificate that didn't issue the server's.
+    let ca = t.dir().join("other-ca.pem");
+    std::fs::write(&ca, t.server().client_cert_pem()).unwrap();
+    repo.git(["config", "http.sslCAInfo", ca.to_str().unwrap()])
+        .ok();
+    repo.git(["config", "http.sslVerify", "true"]).ok();
+
+    repo.lfs(["push", "origin", "main"]).fails();
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+
+    repo.lfs_command()
+        .args(["push", "origin", "main"])
+        .env("GIT_SSL_NO_VERIFY", "1")
+        .run()
+        .ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}
+
+/// A client certificate is sent when there's no `http.sslCAInfo` and
+/// `http.sslVerify` is off.
+#[test]
+fn push_with_a_client_certificate_and_no_ca_file() {
+    let t = Test::new();
+    let name = "push-client-cert-no-ca";
+    let repo = t.remote_and_clone(name);
+    let base = t.server().client_cert_url();
+    let endpoint = format!("{base}/{name}.git/info/lfs");
+    repo.git(["config", "lfs.url", &endpoint]).ok();
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    t.command(&t.home(), "git")
+        .args(["config", "--global", "--unset", "http.sslcainfo"])
+        .run()
+        .ok();
+    repo.git(["config", "http.sslVerify", "false"]).ok();
+
+    // The server ends the handshake without a certificate.
+    repo.lfs(["push", "origin", "main"]).fails();
+    t.assert_server_objects(name, &[], &[&oid("a\n")]);
+
+    let cert = t.dir().join("client.crt");
+    std::fs::write(&cert, t.server().client_cert_pem()).unwrap();
+    let key = t.dir().join("client.key");
+    std::fs::write(&key, t.server().client_key_pem()).unwrap();
+    repo.git(["config", "http.sslCert", cert.to_str().unwrap()])
+        .ok();
+    repo.git(["config", "http.sslKey", key.to_str().unwrap()])
+        .ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid("a\n")], &[]);
+}
+
 /// The ref sent is the pushed branch's, not the current one's. The server only
 /// accepts `main`.
 #[test]

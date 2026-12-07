@@ -118,3 +118,73 @@ fn post_commit_only_checks_changed_files() {
     repo.assert_writeable("a.dat");
     repo.refute_writeable("b.dat");
 }
+
+/// The remote `name` with lockable `a.dat` and `b.dat` committed and
+/// pushed, in a clone.
+fn two_lockable_files<'a>(t: &'a Test, name: &str) -> Repo<'a> {
+    let repo = t.remote_and_clone(name);
+    track_lockable(&repo);
+    repo.write("a.dat", "a\n");
+    repo.write("b.dat", "b\n");
+    repo.git(["add", "a.dat", "b.dat"]).ok();
+    repo.git(["commit", "-m", "add files"]).ok();
+    repo.git(["push", "-u", "origin", "main"]).ok();
+    repo
+}
+
+fn make_writeable(repo: &Repo, path: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = repo.path().join(path);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// The hook takes our locks from the local records, without asking the
+/// server: a lock the server no longer has still counts, and one taken in
+/// another clone doesn't.
+#[test]
+fn post_commit_uses_the_local_lock_records() {
+    let t = Test::new();
+    let name = "post-commit-lock-records";
+    let repo = two_lockable_files(&t, name);
+    repo.lfs(["lock", "a.dat"]).ok();
+    let other = t.clone(name, "post-commit-lock-records-other");
+    other.lfs(["unlock", "--force", "a.dat"]).ok();
+    other.lfs(["lock", "b.dat"]).ok();
+    assert_eq!(t.server().locked_paths(name), ["b.dat"]);
+
+    make_writeable(&repo, "b.dat");
+    repo.write("a.dat", "a again\n");
+    repo.write("b.dat", "b again\n");
+    repo.git(["add", "a.dat", "b.dat"]).ok();
+    repo.git(["commit", "-m", "change files"]).ok();
+
+    repo.assert_writeable("a.dat");
+    repo.refute_writeable("b.dat");
+}
+
+/// When the local lock records can't be read, the hook asks the server
+/// which locks are ours, and an empty `next_cursor` ends the list.
+#[test]
+fn post_commit_asks_the_server_when_the_lock_records_are_damaged() {
+    let t = Test::new();
+    let name = "post-commit-verify-empty-cursor";
+    let repo = two_lockable_files(&t, name);
+    repo.lfs(["lock", "a.dat"]).ok();
+    make_writeable(&repo, "b.dat");
+    repo.write(".git/lfs/cache/locks.json", "{not json");
+
+    // The last commit added both files. A hook that keeps asking for the
+    // next page is stopped after a while, with b.dat still writeable.
+    let b = repo.path().join("b.dat");
+    let started = std::time::Instant::now();
+    repo.lfs_command()
+        .args(["post-commit"])
+        .interrupt_when(move || {
+            let read_only = std::fs::metadata(&b).unwrap().permissions().readonly();
+            read_only || started.elapsed() > std::time::Duration::from_secs(20)
+        })
+        .run();
+
+    repo.assert_writeable("a.dat");
+    repo.refute_writeable("b.dat");
+}

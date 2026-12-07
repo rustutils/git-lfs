@@ -200,8 +200,18 @@ fn create(state: &State, req: &Request, repo: &str) -> Resp {
 
     let mut all = state.locks.lock().unwrap();
     let locks = all.entry(repo.to_owned()).or_default();
-    if locks.iter().any(|l| l.path == request.path) {
-        return json(LockResponse::message("lock already created"));
+    if let Some(existing) = locks.iter().find(|l| l.path == request.path) {
+        let message = "lock already created";
+        // The spec's answer, with the lock. Upstream's server only sends
+        // the message.
+        if repo.ends_with("conflict-409") {
+            let body = json_line(&LockResponse {
+                lock: Some(existing.clone()),
+                message: message.to_owned(),
+            });
+            return respond(409, &[("Content-Type", JSON)], body);
+        }
+        return json(LockResponse::message(message));
     }
     let mut id = [0u8; 20];
     OsRng.fill_bytes(&mut id);
@@ -259,6 +269,7 @@ fn unlock(state: &State, req: &Request, repo: &str) -> Resp {
 fn verify(state: &State, req: &Request, repo: &str) -> Resp {
     for (suffix, code) in [
         ("verify-5xx", 500),
+        ("verify-400", 400),
         ("verify-501", 501),
         ("verify-403", 403),
     ] {
@@ -317,6 +328,12 @@ fn verify(state: &State, req: &Request, repo: &str) -> Resp {
             }
         }
         Err(e) => list.message = e,
+    }
+    if repo.ends_with("verify-empty-cursor") && list.next_cursor.is_empty() {
+        // Some servers end the list with an empty cursor, not without one.
+        let mut body = serde_json::to_value(&list).expect("serializable");
+        body["next_cursor"] = "".into();
+        return respond(200, &[("Content-Type", JSON)], json_line(&body));
     }
     respond(200, &[("Content-Type", JSON)], json_line(&list))
 }

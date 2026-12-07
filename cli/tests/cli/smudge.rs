@@ -277,6 +277,35 @@ fn smudge_with_skip() {
     skipped.lfs(["install", "--force"]).ok();
 }
 
+/// `GIT_LFS_SKIP_SMUDGE` is read as a boolean: only a true value skips.
+#[test]
+fn smudge_with_skip_values() {
+    let t = Test::new();
+    let repo = a_dat(&t, "t-smudge-skip-values", "skip-values", true);
+    for (value, skips) in [
+        ("no", false),
+        ("false", false),
+        ("0", false),
+        ("off", false),
+        ("yes", true),
+    ] {
+        repo.remove_local_objects();
+        let run = repo
+            .lfs_command()
+            .args(["smudge"])
+            .stdin(a_pointer())
+            .env("GIT_LFS_SKIP_SMUDGE", value)
+            .run()
+            .ok();
+        let expected = if skips {
+            a_pointer()
+        } else {
+            "smudge a\n".into()
+        };
+        assert_eq!(run.stdout(), expected, "GIT_LFS_SKIP_SMUDGE={value}");
+    }
+}
+
 #[test]
 fn smudge_clone_with_include_exclude() {
     let t = Test::new();
@@ -386,4 +415,20 @@ fn smudge_no_ref_non_origin() {
     repo.git(["checkout", &main]).ok();
 
     assert_eq!(repo.read("a.dat"), "smudge a\n");
+}
+
+/// With a character device such as `/dev/null` on stdin, `smudge`
+/// exits 1 without output, before it installs the hooks.
+#[test]
+fn smudge_refuses_a_character_device_on_stdin() {
+    let t = Test::new();
+    let repo = t.init("smudge-null-stdin");
+    let run = repo.lfs_command().args(["smudge"]).null_stdin().run();
+    assert_eq!(run.code(), Some(1), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert_eq!(
+        run.stderr(),
+        "Cannot read from STDIN: This command should be run by the Git 'smudge' filter\n"
+    );
+    assert!(!repo.git_dir().join("hooks/pre-push").exists());
 }

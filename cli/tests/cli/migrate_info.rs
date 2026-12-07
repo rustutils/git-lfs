@@ -842,3 +842,26 @@ fn migrate_info_a_branch_that_is_not_utf8() {
     .ok()
     .has("*.bin");
 }
+
+/// `--fixup` checks each commit against its own attributes, so it counts
+/// files that only older commits track.
+#[test]
+fn migrate_info_fixup_with_gitattributes_removed_later() {
+    let t = Test::new();
+    let repo = t.init("migrate-info-fixup-attributes-removed");
+    // Without the filters, the files are committed as they are.
+    repo.lfs(["uninstall"]).ok();
+    repo.write(
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    repo.write("a.bin", "aaa\n");
+    repo.commit_all("one");
+    repo.write("b.bin", "bbb\n");
+    repo.commit_all("two");
+    repo.git(["rm", ".gitattributes"]).ok();
+    repo.git(["commit", "-m", "drop attributes"]).ok();
+
+    let run = run_info(&repo, &["--fixup", "--everything"], false).ok();
+    assert!(run.stdout().contains("2/2 files"), "{run}");
+}

@@ -775,6 +775,28 @@ fn checkout_leaves_a_pointer_whose_object_is_not_local() {
     assert_eq!(repo.read("a.dat"), pointer);
 }
 
+/// A file whose object isn't local, in a directory that was deleted, gets
+/// its pointer written, and the other files are checked out.
+#[test]
+fn checkout_writes_a_pointer_in_a_deleted_directory() {
+    let t = Test::new();
+    let repo = t.init("checkout-pointer-deleted-dir");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "hello world\n");
+    repo.write("dir/z.dat", "missing");
+    repo.commit_all("add files");
+    let missing = oid("missing");
+    repo.delete_local_object(&missing);
+    std::fs::remove_file(repo.path().join("a.dat")).unwrap();
+    std::fs::remove_dir_all(repo.path().join("dir")).unwrap();
+
+    repo.lfs(["checkout"])
+        .ok()
+        .has(r#"Skipped checkout for "dir/z.dat", content not local."#);
+    assert_eq!(repo.read("dir/z.dat"), pointer(&missing, 7));
+    assert_eq!(repo.read("a.dat"), "hello world\n");
+}
+
 /// The same for a read-only pointer file, which doesn't stop the checkout.
 #[cfg(unix)]
 #[test]

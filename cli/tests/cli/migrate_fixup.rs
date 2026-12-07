@@ -364,3 +364,35 @@ fn migrate_import_fixup_prints_upstream_progress() {
         ],
     );
 }
+
+/// `--fixup` converts a file added after the commit that adds
+/// `.gitattributes`, and leaves a symlink as it is.
+#[cfg(unix)]
+#[test]
+fn migrate_import_fixup_keeps_symlinks() {
+    let t = Test::new();
+    let repo = t.init("migrate-fixup-symlink");
+    // Without the filters, the files are committed as they are.
+    repo.lfs(["uninstall"]).ok();
+    repo.write(
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+    );
+    repo.write("a.bin", "aaa\n");
+    repo.commit_all("one");
+    repo.write("b.bin", "bbb\n");
+    repo.commit_all("two");
+    std::os::unix::fs::symlink("a.bin", repo.path().join("link")).unwrap();
+    repo.commit_all("three");
+
+    fixup(&repo, &["--everything"]).ok();
+
+    repo.assert_pointer("refs/heads/main", "a.bin", &oid("aaa\n"), 4);
+    repo.assert_pointer("refs/heads/main", "b.bin", &oid("bbb\n"), 4);
+    let link = repo.git(["ls-tree", "refs/heads/main", "link"]).ok();
+    assert!(link.stdout().starts_with("120000 blob "), "{link}");
+    assert_eq!(
+        repo.blob("refs/heads/main", "link").as_deref(),
+        Some("a.bin")
+    );
+}

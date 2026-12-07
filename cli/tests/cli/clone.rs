@@ -347,8 +347,15 @@ fn clone_with_flags() {
     .ok();
     remove_dir(&t, dir);
 
+    // Without a checkout, the objects of the default branch are fetched.
+    let assert_main_objects = |clone: &Repo| {
+        for (file, size) in [("file1", 100), ("file2", 75), ("file3", 120), ("file4", 30)] {
+            clone.assert_local_object(&oid(sized(file, size)), size);
+        }
+    };
     lfs_clone(&t, &["--quiet", "--no-checkout", &url, dir]).ok();
     assert!(!t.dir().join(dir).join("file1.dat").exists());
+    assert_main_objects(&t.repo(dir));
     remove_dir(&t, dir);
 
     lfs_clone(
@@ -388,6 +395,8 @@ fn clone_with_flags() {
 
     lfs_clone(&t, &["--bare", &url, dir]).ok();
     assert!(t.dir().join(dir).join("objects").is_dir());
+    assert_hooks(&t.dir().join(dir));
+    assert_main_objects(&t.repo(dir));
     remove_dir(&t, dir);
 
     lfs_clone(&t, &["-l", "-v", "-n", "-s", "-b", "branch2", &url, dir]).ok();
@@ -613,6 +622,32 @@ fn clone_with_submodules() {
         repo.assert_local_object(&oid(contents), contents.len());
         assert_eq!(repo.read(file).len(), contents.len(), "{dir}/{file}");
     }
+}
+
+/// A submodule whose `git lfs pull` fails makes the clone exit 2.
+#[test]
+fn clone_with_a_submodule_that_cannot_be_pulled() {
+    let t = Test::new();
+    let (root, sub) = ("submod-fail-root", "submod-fail-sub");
+    t.remote(root);
+    t.remote(sub);
+    let contents = "gone from the server";
+    let repo = t.clone(sub, "submod-fail-sub");
+    commit_with_submodules(&t, &repo, "sub.dat", contents, &[], "Submodule");
+    let repo = t.clone(root, "submod-fail-root");
+    commit_with_submodules(&t, &repo, "root.dat", "root", &[("sub", sub)], "Root repo");
+    t.server().delete_object(sub, &oid(contents));
+
+    let run = lfs_clone(
+        &t,
+        &["--recursive", &t.remote_url(root), "submod-fail-clone"],
+    );
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(
+        run.stderr()
+            .contains("Error performing `git lfs pull` for submodules"),
+        "{run}"
+    );
 }
 
 #[test]

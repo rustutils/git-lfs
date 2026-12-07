@@ -353,7 +353,9 @@ fn unlocking_a_lock_by_id() {
     let repo = setup_repo(&t, name, "d.dat");
     let id = lock(&t, &repo, name, "d.dat");
     repo.assert_writeable("d.dat");
-    repo.lfs(["unlock", &format!("--id={id}")]).ok();
+    repo.lfs(["unlock", &format!("--id={id}")])
+        .ok()
+        .has(&format!("Unlocked Lock {id}"));
     repo.refute_writeable("d.dat");
     t.refute_server_lock(name, &id);
 }
@@ -368,6 +370,18 @@ fn unlocking_a_lock_by_id_json() {
         .ok()
         .has(r#""unlocked":true"#);
     t.refute_server_lock(name, &id);
+}
+
+/// Unlocking a path that has no lock fails, and says it isn't locked.
+#[test]
+fn unlocking_a_file_that_is_not_locked() {
+    let t = Test::new();
+    let name = "unlock_not_locked";
+    let repo = setup_repo(&t, name, "a.dat");
+    let run = repo.lfs(["unlock", "a.dat"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert!(run.stderr().contains("a.dat is not locked"), "{run}");
 }
 
 const EXACTLY_ONE: &str = "Exactly one of --id or a set of paths must be provided";

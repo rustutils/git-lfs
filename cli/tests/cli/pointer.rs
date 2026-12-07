@@ -238,13 +238,22 @@ fn pointer_to_console() {
 /// Check `git lfs pointer --check` on `file`, through `--file` and
 /// `--stdin`, by default and with `--no-strict` and `--strict`. It should
 /// pass all but `strict` checks, and pass those if `strict_passes`.
+///
+/// A file that isn't a pointer exits 1, and a pointer that only fails the
+/// strict check exits 2.
 #[track_caller]
 fn assert_check(repo: &Repo, file: &str, passes: bool, strict_passes: bool) {
     let contents = std::fs::read(repo.path().join(file)).unwrap();
-    for (flag, should_pass) in [
-        (None, passes),
-        (Some("--no-strict"), passes),
-        (Some("--strict"), strict_passes),
+    let code = if passes { 0 } else { 1 };
+    let strict_code = match (passes, strict_passes) {
+        (_, true) => 0,
+        (true, false) => 2,
+        (false, false) => 1,
+    };
+    for (flag, code) in [
+        (None, code),
+        (Some("--no-strict"), code),
+        (Some("--strict"), strict_code),
     ] {
         let mut args = vec!["pointer", "--check"];
         args.extend(flag);
@@ -255,7 +264,7 @@ fn assert_check(repo: &Repo, file: &str, passes: bool, strict_passes: bool) {
             .stdin(contents.clone())
             .run();
         for run in [by_file, by_stdin] {
-            assert_eq!(run.code() == Some(0), should_pass, "{run}");
+            assert_eq!(run.code(), Some(code), "{run}");
         }
     }
 }
@@ -312,6 +321,15 @@ fn pointer_check_with_crlf_endings() {
          size 12345\r\n",
     );
     assert_check(&repo, "crlf.ptr", true, false);
+}
+
+/// A pointer without its final newline is valid, but not canonical.
+#[test]
+fn pointer_check_without_final_newline() {
+    let t = Test::new();
+    let repo = t.init("pointer---check-no-newline");
+    repo.write("short.ptr", POINTER);
+    assert_check(&repo, "short.ptr", true, false);
 }
 
 #[test]

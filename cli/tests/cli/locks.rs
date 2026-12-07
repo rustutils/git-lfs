@@ -377,6 +377,114 @@ fn cached_locks_that_cannot_be_parsed() {
     }
 }
 
+/// `locks --cached` fails before any search. After one, it lists the last
+/// search made without filters, with or without `--verify`, and doesn't
+/// ask the server.
+#[test]
+fn cached_locks_list_the_last_search() {
+    let t = Test::new();
+    let name = "cached-locks-search";
+    let repo = files_setup(&t, name, name, &["a.dat", "theirs.dat"]);
+    lock(&t, &repo, name, "a.dat");
+    lock(&t, &repo, name, "theirs.dat");
+
+    let run = repo.lfs(["locks", "--cached"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("Error while retrieving locks: no cached locks present");
+
+    let live = repo.lfs(["locks"]).ok();
+    assert_lines(&live, 2);
+    let live_verify = repo.lfs(["locks", "--verify", "--json"]).ok();
+    // A search with a filter isn't saved.
+    assert_lines(&repo.lfs(["locks", "--path", "a.dat"]).ok(), 1);
+
+    let refused = crate::harness::RefusedPort::new();
+    let url = format!("http://127.0.0.1:{}/repo.git", refused.port());
+    repo.git(["config", "lfs.url", &url]).ok();
+    repo.lfs(["locks"]).fails();
+    let cached = repo.lfs(["locks", "--cached"]).ok();
+    assert_eq!(cached.stdout(), live.stdout(), "{cached}");
+    let cached_verify = repo.lfs(["locks", "--cached", "--verify", "--json"]).ok();
+    assert_eq!(cached_verify.stdout(), live_verify.stdout());
+    cached_verify.has("theirs.dat");
+}
+
+/// `locks --cached` can't be combined with `--limit`, a filter, or
+/// `--local`.
+#[test]
+fn cached_locks_with_other_options() {
+    let t = Test::new();
+    let repo = t.init("cached-locks-options");
+    for (args, other) in [
+        (&["--limit", "1"][..], "--limit"),
+        (&["--id", "1"], "filters"),
+        (&["--path", "a.dat"], "filters"),
+        (&["--local"], "--local"),
+    ] {
+        let run = repo.lfs(["locks", "--cached"].iter().chain(args));
+        assert_eq!(run.code(), Some(2), "{run}");
+        run.has(&format!("--cached option can't be combined with {other}"));
+    }
+}
+
+/// `locks --verify` can't be combined with `--local` or a filter.
+#[test]
+fn verify_locks_with_other_options() {
+    let t = Test::new();
+    let repo = t.init("verify-locks-options");
+    for (args, other) in [
+        (&["--local"][..], "--local"),
+        (&["--id", "1"], "filters"),
+        (&["--path", "a.dat"], "filters"),
+    ] {
+        let run = repo.lfs(["locks", "--verify"].iter().chain(args));
+        assert_eq!(run.code(), Some(2), "{run}");
+        run.has(&format!("--verify option can't be combined with {other}"));
+    }
+}
+
+/// `locks --verify` marks our locks with `O`, and indents the others by as
+/// much. The server counts a path with "theirs" in it as someone else's.
+#[test]
+fn verify_locks_marks_our_locks() {
+    let t = Test::new();
+    let name = "verify-locks-ours";
+    let repo = files_setup(&t, name, name, &["a.dat", "theirs.dat"]);
+    lock(&t, &repo, name, "a.dat");
+    lock(&t, &repo, name, "theirs.dat");
+
+    let run = repo.lfs(["locks", "--verify"]).ok();
+    assert_lines(&run, 2);
+    let stdout = run.stdout();
+    assert!(stdout.lines().any(|l| l.starts_with("O a.dat")), "{run}");
+    assert!(
+        stdout.lines().any(|l| l.starts_with("  theirs.dat")),
+        "{run}"
+    );
+}
+
+/// `locks --verify` replaces the local records with our locks on the
+/// server: it adds one taken in another clone, drops one that's gone, and
+/// leaves out other people's.
+#[test]
+fn verify_locks_refreshes_the_local_records() {
+    let t = Test::new();
+    let name = "verify-locks-refresh";
+    let files = ["gone.dat", "mine.dat", "theirs.dat"];
+    let repo = files_setup(&t, name, name, &files);
+    let other = t.clone(name, "verify-locks-refresh-other");
+    lock(&t, &repo, name, "gone.dat");
+    other.lfs(["unlock", "gone.dat"]).ok();
+    lock(&t, &other, name, "mine.dat");
+    lock(&t, &other, name, "theirs.dat");
+
+    let local = repo.lfs(["locks", "--local"]).ok().has("gone.dat");
+    assert_lines(&local, 1);
+    assert_lines(&repo.lfs(["locks", "--verify"]).ok(), 2);
+    let local = repo.lfs(["locks", "--local"]).ok().has("mine.dat");
+    assert_lines(&local, 1);
+}
+
 /// `locks --verify --limit` prints at most that many locks in all, though
 /// the server has more.
 #[test]

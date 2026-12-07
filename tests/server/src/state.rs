@@ -67,6 +67,8 @@ pub(crate) struct State {
     pub repo_dir: PathBuf,
     /// The plain HTTP server's URL, such as `http://127.0.0.1:1234`.
     pub url: String,
+    /// The HTTPS server's URL, such as `https://127.0.0.1:1235`.
+    pub ssl_url: String,
     /// Which content handler an OID's contents name.
     handlers: HashMap<String, &'static str>,
     pub objects: Mutex<Storage>,
@@ -81,7 +83,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    pub(crate) fn new(repo_dir: PathBuf, url: String) -> Self {
+    pub(crate) fn new(repo_dir: PathBuf, url: String, ssl_url: String) -> Self {
         let handlers = CONTENT_HANDLERS
             .iter()
             .map(|c| (hex(&Sha256::digest(c.as_bytes())), *c))
@@ -89,6 +91,7 @@ impl State {
         Self {
             repo_dir,
             url,
+            ssl_url,
             handlers,
             objects: Mutex::default(),
             locks: Mutex::default(),
@@ -283,7 +286,7 @@ mod tests {
 
     #[test]
     fn handlers_are_found_by_oid() {
-        let state = State::new(PathBuf::new(), String::new());
+        let state = State::new(PathBuf::new(), String::new(), String::new());
         let oid = hex(&Sha256::digest(b"unknown-oid"));
         assert_eq!(state.handler(&oid), "unknown-oid");
         assert_eq!(state.handler("0000"), "");
@@ -291,7 +294,7 @@ mod tests {
 
     #[test]
     fn rate_limit_waits_then_refills() {
-        let state = State::new(PathBuf::new(), String::new());
+        let state = State::new(PathBuf::new(), String::new(), String::new());
         state.set_rate_limit("k", 1);
         assert_eq!(state.check_rate_limit("k"), None);
         assert_eq!(state.check_rate_limit("k"), Some(11));

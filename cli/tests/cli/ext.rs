@@ -74,6 +74,44 @@ fn extension_gets_a_file_name_that_is_not_utf8() {
     assert_eq!(std::fs::read(&seen).unwrap(), b"caf\xe9.dat");
 }
 
+/// A path with spaces is one argument to the extension, in place of `%f`.
+#[cfg(unix)]
+#[test]
+fn extension_gets_a_path_with_spaces_as_one_argument() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let repo = t.init("ext-spaces");
+    let seen = repo.path().with_file_name("ext-spaces-seen");
+    let script = repo.path().with_file_name("ext-spaces-record");
+    // It changes the content, so the pointer names the extension.
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" > '{}'\ntr a-z A-Z\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let command = format!("{} %f", script.display());
+    repo.git(["config", "lfs.extension.record.clean", &command])
+        .ok();
+    repo.git(["config", "lfs.extension.record.smudge", &command])
+        .ok();
+    repo.git(["config", "lfs.extension.record.priority", "0"])
+        .ok();
+
+    let run = repo
+        .lfs_command()
+        .args(["clean", "--", "a b.dat"])
+        .stdin("hello\n")
+        .run()
+        .ok();
+    assert!(run.stdout().contains("ext-0-record sha256:"), "{run}");
+    assert_eq!(std::fs::read_to_string(&seen).unwrap(), "1\na b.dat\n");
+}
+
 /// `ext list` with an extension that isn't configured prints its name with
 /// empty settings. Upstream prints an empty name, as NOTES.md records.
 #[test]

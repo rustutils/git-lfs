@@ -1267,3 +1267,32 @@ fn prune_keeps_the_objects_of_a_recent_lightweight_tag() {
         }
     }
 }
+
+/// An object that can't be deleted fails the prune with exit code 2.
+#[cfg(unix)]
+#[test]
+fn prune_fails_when_an_object_cannot_be_deleted() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("prune-read-only");
+    repo.git(["commit", "--allow-empty", "-m", "initial commit"])
+        .ok();
+    // No commit refers to this object, so it's pruned.
+    let orphan = "orphan\n";
+    repo.lfs_command().args(["clean"]).stdin(orphan).run().ok();
+    let object = repo.local_object_path(&oid(orphan));
+    let dir = object.parent().unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo.lfs(["prune"]);
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(run.code(), Some(2), "{run}");
+    let stderr = run.stderr();
+    assert!(stderr.contains("Failed to remove file"), "{run}");
+    assert!(stderr.contains("Prune failed, see errors above"), "{run}");
+    repo.assert_local_object(&oid(orphan), orphan.len());
+}

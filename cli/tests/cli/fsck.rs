@@ -302,6 +302,51 @@ fn fsck_does_not_detect_invalid_pointers_with_negated_macro_patterns() {
     assert_fsck_ok(&repo, "--pointers");
 }
 
+/// `fsck --pointers` passes when a pointer's object is missing.
+#[test]
+fn fsck_pointers_does_not_check_objects() {
+    let t = Test::new();
+    let repo = two_files(&t, "fsck-pointers-missing-object");
+    repo.delete_local_object(&oid(DATA_A));
+    assert_output(&repo.lfs(["fsck", "--pointers"]).ok(), "Git LFS fsck OK");
+}
+
+/// A pointer that isn't canonical is only reported at a path with the LFS
+/// filter.
+#[test]
+fn fsck_does_not_detect_invalid_pointers_in_untracked_paths() {
+    let t = Test::new();
+    let repo = two_files(&t, "fsck-pointers-untracked");
+    let pointer = repo.git(["cat-file", "blob", ":a.dat"]).ok().stdout();
+    repo.write("crlf.txt", pointer.replace('\n', "\r\n"));
+    repo.git(["add", "crlf.txt"]).ok();
+    repo.git(["commit", "-m", "a pointer outside LFS"]).ok();
+    assert_output(&repo.lfs(["fsck", "--pointers"]).ok(), "Git LFS fsck OK");
+    assert_output(&repo.lfs(["fsck"]).ok(), "Git LFS fsck OK");
+}
+
+/// `fsck --objects` passes when a pointer isn't canonical, and checks the
+/// object it names.
+#[test]
+fn fsck_objects_does_not_check_pointers() {
+    let t = Test::new();
+    let repo = setup_invalid_pointers(&t, "fsck-objects-invalid-pointers");
+    assert_output(&repo.lfs(["fsck", "--objects"]).ok(), "Git LFS fsck OK");
+
+    repo.delete_local_object(&oid(DATA_A));
+    let run = repo.lfs(["fsck", "--objects"]);
+    assert_eq!(run.code(), Some(1), "{run}");
+    let output = run.output();
+    let missing = "objects: openError: ";
+    assert_eq!(
+        count(&output, missing, ") could not be checked: "),
+        1,
+        "{run}"
+    );
+    assert_eq!(non_canonical(&output), 0, "{run}");
+    assert_eq!(not_a_pointer(&output, "large.dat"), 0, "{run}");
+}
+
 const REPAIR: &str = "objects: repair: moving corrupt objects to ";
 
 const FOO_A: &str = "test test 3\n";

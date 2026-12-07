@@ -1138,3 +1138,92 @@ fn fetch_all_json_prints_only_json() {
     assert!(run.stdout().starts_with('{'), "{run}");
     serde_json::from_str::<Value>(&run.stdout()).unwrap();
 }
+
+/// An `http.<url>.sslVerify` for the endpoint doesn't turn verification off
+/// for a storage host with another name.
+#[test]
+fn fetch_verifies_a_storage_host_the_endpoint_setting_does_not_name() {
+    let t = Test::new();
+    let name = "fetch-storage-https-localhost";
+    let repo = t.remote_and_clone(name);
+    // A certificate that didn't issue the server's, so nothing verifies.
+    let ca = t.dir().join("other-ca.pem");
+    std::fs::write(&ca, t.server().client_cert_pem()).unwrap();
+    repo.git(["config", "http.sslCAInfo", ca.to_str().unwrap()])
+        .ok();
+    let api = t.server().ssl_url();
+    let storage = api.replace("127.0.0.1", "localhost");
+    let endpoint = format!("{api}/{name}.git/info/lfs");
+    repo.git(["config", "lfs.url", &endpoint]).ok();
+    repo.git(["config", "lfs.transfer.maxretries", "1"]).ok();
+    let verify = |url: &str, value: &str| {
+        let key = format!("http.{url}/.sslVerify");
+        repo.git(["config", &key, value]).ok();
+    };
+    verify(api, "false");
+    verify(&storage, "false");
+
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.lfs(["push", "origin", "main"]).ok();
+    let a = oid("a\n");
+    t.assert_server_objects(name, &[&a], &[]);
+
+    // With verification off for both hosts, the download works.
+    repo.remove_local_objects();
+    repo.lfs(["fetch", "origin", "main"]).ok();
+    repo.assert_local_object(&a, 2);
+
+    repo.remove_local_objects();
+    let key = format!("http.{storage}/.sslVerify");
+    repo.git(["config", "--unset", &key]).ok();
+    repo.lfs(["fetch", "origin", "main"])
+        .fails()
+        .has("certificate");
+    repo.refute_local_object(&a);
+}
+
+/// `fetch --prune` prunes when there's nothing to download. With
+/// `--dry-run` it lists what it would prune, and a prune that fails makes
+/// it exit 2.
+#[cfg(unix)]
+#[test]
+fn fetch_prune_without_downloads() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    if t.is_root() {
+        return;
+    }
+    let repo = t.init("fetch-prune-no-downloads");
+    repo.git(["commit", "--allow-empty", "-m", "initial commit"])
+        .ok();
+    // Never asked: there's nothing to fetch.
+    let refused = crate::harness::RefusedPort::new();
+    let url = format!("http://127.0.0.1:{}/repo", refused.port());
+    repo.git(["config", "lfs.url", &url]).ok();
+    // No commit refers to this object, so it's pruned.
+    let orphan = "orphan\n";
+    repo.lfs_command().args(["clean"]).stdin(orphan).run().ok();
+    let id = oid(orphan);
+
+    let run = repo.lfs(["fetch", "--prune", "--dry-run"]).ok();
+    assert!(run.stdout().contains(&id), "{run}");
+    repo.assert_local_object(&id, orphan.len());
+
+    let object = repo.local_object_path(&id);
+    let dir = object.parent().unwrap();
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let run = repo.lfs(["fetch", "--prune"]);
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert!(
+        run.stderr().contains("Prune failed, see errors above"),
+        "{run}"
+    );
+    repo.assert_local_object(&id, orphan.len());
+
+    repo.lfs(["fetch", "--prune"]).ok();
+    repo.refute_local_object(&id);
+}

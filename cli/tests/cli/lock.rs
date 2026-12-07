@@ -256,9 +256,15 @@ fn creating_a_lock_with_output() {
     let t = Test::new();
     let name = "lock_create_simple_output";
     let repo = t.remote_with_file(name, "a_output.dat");
-    repo.lfs(["lock", "a_output.dat"])
-        .ok()
-        .has("Locked a_output.dat");
+    let run = repo.lfs(["lock", "a_output.dat"]).ok();
+    // The lock's ID follows the path.
+    let stdout = run.stdout();
+    let id = stdout
+        .trim_end()
+        .strip_prefix("Locked a_output.dat (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("no lock ID\n{run}"));
+    t.assert_server_lock(name, id, "a_output.dat");
     assert_eq!(t.server().locked_paths(name), ["a_output.dat"]);
 }
 
@@ -279,7 +285,27 @@ fn locking_a_previously_locked_file() {
     let name = "lock_create_previously_created";
     let repo = t.remote_with_file(name, "b.dat");
     t.assert_lock(name, &repo.lfs(["lock", "--json", "b.dat"]).ok(), "b.dat");
-    repo.lfs(["lock", "b.dat"]).has("lock already created");
+    let run = repo.lfs(["lock", "b.dat"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    run.has("lock already created");
+}
+
+/// When the server answers a locked path with 409 and the lock, the
+/// failure names the lock's owner.
+#[test]
+fn locking_a_previously_locked_file_names_the_owner() {
+    let t = Test::new();
+    let name = "lock_create_conflict-409";
+    let repo = t.remote_with_file(name, "b.dat");
+    t.assert_lock(name, &repo.lfs(["lock", "--json", "b.dat"]).ok(), "b.dat");
+    let run = repo.lfs(["lock", "b.dat"]);
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    let stderr = run.stderr();
+    let failed = "Locking b.dat failed: server unable to create lock: lock already created";
+    assert!(stderr.lines().any(|l| l == failed), "{run}");
+    let owner = "  Lock owner: Git LFS Tests";
+    assert!(stderr.lines().any(|l| l == owner), "{run}");
 }
 
 #[test]

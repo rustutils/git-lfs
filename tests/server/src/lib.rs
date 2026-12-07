@@ -90,7 +90,7 @@ impl Server {
         let ssl_url = format!("https://{}", addr(&listeners.1)?);
         let client_cert_url = format!("https://{}", addr(&listeners.2)?);
 
-        let state = Arc::new(State::new(repo_dir, url.clone()));
+        let state = Arc::new(State::new(repo_dir, url.clone(), ssl_url.clone()));
         let (stop, stopped) = watch::channel(false);
         let (request_shutdown, shutdown_requests) = mpsc::channel();
         let shared = Arc::new(Shared {

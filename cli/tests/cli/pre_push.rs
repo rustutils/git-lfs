@@ -176,6 +176,28 @@ fn pre_push_skip_push() {
     t.assert_server_objects(name, &[], &[&oid("dry\n")]);
 }
 
+/// `GIT_LFS_SKIP_PUSH` is read as a boolean: a false value leaves the push
+/// on.
+#[test]
+fn pre_push_skip_push_false_values() {
+    let t = Test::new();
+    let name = "t-pre-push-skip-push-false";
+    let repo = pre_push_tracked(&t, name, "repo-skip-push-false");
+    let url = t.remote_url(name);
+    for value in ["false", "no", "0"] {
+        let contents = format!("{value}\n");
+        repo.write("hi.dat", &contents);
+        repo.commit_all("change hi.dat");
+        repo.lfs_command()
+            .args(["pre-push", "origin", &url])
+            .env("GIT_LFS_SKIP_PUSH", value)
+            .stdin(MAIN)
+            .run()
+            .ok();
+        t.assert_server_objects(name, &[&oid(&contents)], &[]);
+    }
+}
+
 #[test]
 fn pre_push_307_redirects() {
     let t = Test::new();
@@ -679,6 +701,41 @@ fn pre_push_locks_verify_5xx_with_verification_unset() {
         .ok()
         .has(r#""origin" does not support the Git LFS locking API"#);
     t.assert_server_objects(name, &[&oid(EXAMPLE)], &[]);
+}
+
+/// `git lfs push` checks the locks as the hook does. With `lfs.locksverify`
+/// on, a check the server answers with 400 stops the push. Unset, it only
+/// warns.
+#[test]
+fn push_locks_verify_400() {
+    let t = Test::new();
+    let name = "lock-push-verify-400";
+    let repo = lock_verify_setup(&t, name, None);
+    let unsupported = r#""origin" does not support the Git LFS locking API"#;
+
+    repo.git(["config", "lfs.locksverify", "true"]).ok();
+    repo.lfs(["push", "origin", "main"])
+        .fails()
+        .has(unsupported);
+    t.assert_server_objects(name, &[], &[&oid(EXAMPLE)]);
+
+    repo.git(["config", "--unset", "lfs.locksverify"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok().has(unsupported);
+    t.assert_server_objects(name, &[&oid(EXAMPLE)], &[]);
+}
+
+/// A 404 from the lock check means the server has no locking API. The push
+/// goes ahead though `lfs.locksverify` is on, and the check is turned off
+/// for the endpoint.
+#[test]
+fn push_locks_verify_404() {
+    let t = Test::new();
+    let name = "pre_push_locks_verify_404";
+    let repo = lock_verify_setup(&t, name, None);
+    repo.git(["config", "lfs.locksverify", "true"]).ok();
+    repo.lfs(["push", "origin", "main"]).ok();
+    t.assert_server_objects(name, &[&oid(EXAMPLE)], &[]);
+    assert_eq!(locksverify(&t, &repo, name), "false");
 }
 
 /// A server without lock verification turns it off, whatever it was set
