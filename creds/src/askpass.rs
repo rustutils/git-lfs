@@ -2,6 +2,8 @@
 
 use std::process::{Command, Stdio};
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+
 use crate::helper::{Credentials, FillContext, Helper, HelperError, HelperOutcome};
 use crate::query::Query;
 use crate::{CommandError, CommandFailure};
@@ -9,13 +11,15 @@ use crate::{CommandError, CommandFailure};
 /// A [`Helper`] that asks an askpass program for the username and password.
 ///
 /// The program runs once per field, with the prompt `Username for "<url>"`
-/// or `Password for "<url>"` as its last argument, and prints the answer on
+/// or `Password for "<url>"` as its only argument, and prints the answer on
 /// stdout. If it exits non-zero or writes anything to stderr, fill fails. An
 /// empty answer is kept, as in upstream: a token for a username often has
 /// an empty password. Approve and reject do nothing.
 ///
-/// Under `GIT_TRACE`, `creds: filling with GIT_ASKPASS: <command>` is
-/// printed to stderr before each run.
+/// A username in the [`FillContext`] isn't asked for, even an empty one.
+///
+/// Each run is logged first, as a
+/// `creds: filling with GIT_ASKPASS: <command>` trace line.
 ///
 /// The Git LFS CLI takes the program from `GIT_ASKPASS`, `core.askpass`, or
 /// `SSH_ASKPASS`, in that order, and uses this helper only when no
@@ -87,12 +91,11 @@ impl Helper for AskpassHelper {
         query: &Query,
         ctx: &FillContext,
     ) -> Result<Option<Credentials>, HelperError> {
-        // The password prompt's URL includes the username, as upstream's
-        // does. A username that's already known isn't asked for.
-        let bare_url = format_url(query, None);
-        let username = match ctx.username.as_deref() {
-            Some(username) if !username.is_empty() => username.to_owned(),
-            _ => self.spawn(&format!("Username for \"{bare_url}\""))?,
+        // A username that's given isn't asked for, even an empty one, as
+        // for the passphrase of a client key.
+        let username = match &ctx.username {
+            Some(username) => username.clone(),
+            None => self.spawn(&format!("Username for \"{}\"", format_url(query, None)))?,
         };
         // Without a username, the password prompt's URL has none either.
         let user_url = format_url(query, Some(username.as_str()).filter(|u| !u.is_empty()));
@@ -109,22 +112,40 @@ impl Helper for AskpassHelper {
     }
 }
 
+/// The characters Go's `net/url` leaves as they are in a path.
+const PATH: &AsciiSet = &USERNAME.remove(b'/').remove(b':').remove(b'@');
+
+/// The characters Go's `net/url` leaves as they are in a username.
+const USERNAME: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'+')
+    .remove(b',')
+    .remove(b';')
+    .remove(b'=');
+
 /// Format `query` as a URL for a prompt, with `username` before the host
 /// if given.
+///
+/// The username and path are percent-encoded as upstream's are, by Go's
+/// `url.URL.String`. Without a host, as for a client key, the path follows
+/// the `//` directly.
 fn format_url(query: &Query, username: Option<&str>) -> String {
-    let mut s = String::with_capacity(query.host.len() + query.path.len() + 16);
-    s.push_str(&query.protocol);
-    s.push_str("://");
-    if let Some(u) = username {
-        s.push_str(u);
-        s.push('@');
+    let mut url = format!("{}://", query.protocol);
+    if let Some(username) = username {
+        url.extend(percent_encode(username.as_bytes(), USERNAME));
+        url.push('@');
     }
-    s.push_str(&query.host);
-    if !query.path.is_empty() {
-        s.push('/');
-        s.push_str(&query.path_lossy());
+    url.push_str(&query.host);
+    if !query.host.is_empty() && !query.path.is_empty() && !query.path.starts_with(b"/") {
+        url.push('/');
     }
-    s
+    url.extend(percent_encode(&query.path, PATH));
+    url
 }
 
 #[cfg(test)]
@@ -151,6 +172,22 @@ mod tests {
         assert_eq!(
             format_url(&q, Some("alice")),
             "https://alice@git.example.com/foo/bar.git",
+        );
+    }
+
+    /// A client key has no host, and its path is absolute.
+    #[test]
+    fn format_url_no_host() {
+        let q = Query::new("cert", "", "/home/me/key.pem");
+        assert_eq!(format_url(&q, None), "cert:///home/me/key.pem");
+    }
+
+    #[test]
+    fn format_url_escapes_like_go() {
+        let q = Query::new("https", "h", "a b/c?d@e:f");
+        assert_eq!(
+            format_url(&q, Some("me@example.com:x/y")),
+            "https://me%40example.com%3Ax%2Fy@h/a%20b/c%3Fd@e:f",
         );
     }
 

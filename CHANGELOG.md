@@ -34,6 +34,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   for an extension like `my-ext`, and no command could read it back.
 - `git lfs clean` fails for an extension whose name has a space, instead of
   writing a pointer that can't be read.
+- An askpass program is asked only for the passphrase of an encrypted
+  client key, as upstream does. Before, it was asked for a username first.
+  Its prompts also show the URL as upstream does, with the username and
+  path percent-encoded.
 - An object linked from a Git alternate keeps its permissions, as upstream
   does. Before, they were set from `core.sharedRepository` or the umask,
   which also changed the file in the other repository.

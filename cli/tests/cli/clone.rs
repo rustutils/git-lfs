@@ -259,6 +259,45 @@ fn clone_client_cert_with_homedir_certs() {
     );
 }
 
+/// The passphrase of an encrypted client key is asked for as a password
+/// only, since a key has no username.
+#[test]
+fn askpass_gets_only_the_password_prompt_for_a_client_key() {
+    let t = Test::new();
+    let home = t.home();
+    let server = t.server();
+    let [cert, key, encrypted] = ["cert.pem", "key.pem", "key-encrypted.pem"].map(|f| home.join(f));
+    std::fs::write(&cert, server.client_cert_pem()).unwrap();
+    std::fs::write(&key, server.client_key_pem()).unwrap();
+    std::fs::write(&encrypted, server.client_key_encrypted_pem()).unwrap();
+    let base = server.client_cert_url();
+    t.git_config_global(&format!("http.{base}/.sslCert"), cert.to_str().unwrap());
+    t.git_config_global(&format!("http.{base}/.sslKey"), key.to_str().unwrap());
+
+    let name = "askpass-client-key";
+    push_history(&t, base, name, &small_history());
+    let repo = t.repo(name);
+    repo.remove_local_objects();
+    repo.git(["config", "credential.helper", ""]).ok();
+    let sslkey = format!("http.{base}/.sslKey");
+    t.git_config_global(&sslkey, encrypted.to_str().unwrap());
+
+    let run = repo
+        .lfs_command()
+        .args(["fetch"])
+        .env("GIT_TRACE", "1")
+        .env("GIT_ASKPASS", "lfs-askpass")
+        .merged()
+        .run()
+        .ok();
+    assert_eq!(run.count("lfs-askpass Username for \"cert:"), 0, "{run}");
+    let prompt = format!(
+        "lfs-askpass Password for \"cert://{}\"",
+        encrypted.display()
+    );
+    assert!(run.count(&prompt) >= 1, "{run}");
+}
+
 #[test]
 fn clone_with_flags() {
     let t = Test::new();
