@@ -13,8 +13,8 @@ use crate::Config;
 
 /// One configured extension.
 ///
-/// Unset keys come back empty, and an unset or unparsable priority as 0,
-/// as in upstream. Callers that run extensions must reject an empty
+/// Unset keys come back empty, and an unset, unparsable or negative
+/// priority as 0, as in upstream. Callers that run extensions must reject an empty
 /// `clean` or `smudge` themselves.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -31,7 +31,7 @@ pub struct ExtensionConfig {
 /// Every configured extension, sorted by priority.
 ///
 /// Extensions with the same priority are sorted by name. Upstream rejects
-/// duplicate priorities, but this function returns them.
+/// duplicate priorities, which [`duplicate_priority`] finds.
 pub fn list_extensions(config: &Config) -> Vec<ExtensionConfig> {
     let mut extensions: Vec<ExtensionConfig> = list_extension_names(config)
         .into_iter()
@@ -39,6 +39,18 @@ pub fn list_extensions(config: &Config) -> Vec<ExtensionConfig> {
         .collect();
     extensions.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.name.cmp(&b.name)));
     extensions
+}
+
+/// The second of two `extensions` with the same priority, if there are any.
+///
+/// Upstream doesn't run or list extensions then, since their order isn't
+/// defined. `extensions` must be sorted by priority, as [`list_extensions`]
+/// returns them.
+pub fn duplicate_priority(extensions: &[ExtensionConfig]) -> Option<&ExtensionConfig> {
+    extensions
+        .windows(2)
+        .find(|pair| pair[0].priority == pair[1].priority)
+        .map(|pair| &pair[1])
 }
 
 /// The names of all configured extensions.
@@ -71,7 +83,11 @@ fn read_extension(config: &Config, name: &str) -> ExtensionConfig {
     };
     let clean = lookup("clean");
     let smudge = lookup("smudge");
-    let priority = lookup("priority").parse::<i64>().unwrap_or(0);
+    let priority = lookup("priority")
+        .parse::<i64>()
+        .ok()
+        .filter(|priority| *priority >= 0)
+        .unwrap_or(0);
     ExtensionConfig {
         name: name.to_owned(),
         clean,

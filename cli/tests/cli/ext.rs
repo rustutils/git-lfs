@@ -155,7 +155,9 @@ fn ext_names_from_config_keys() {
     let t = Test::new();
     let repo = t.init("ext-keys");
     repo.git(["config", "lfs.extension.foo.other", "x"]).ok();
-    repo.git(["config", "lfs.extension.a.b.clean", "cat"]).ok();
+    // It would change the content, and so be recorded, if it ran.
+    repo.git(["config", "lfs.extension.a.b.clean", "tr a-z A-Z"])
+        .ok();
     repo.git(["config", "lfs.extension.a.b.priority", "1"]).ok();
 
     assert_eq!(
@@ -234,11 +236,12 @@ fn extension_name_with_a_hyphen() {
 
 /// A pointer can't record an extension name with a space, so `clean` fails
 /// and names it. Upstream writes a pointer that doesn't parse.
+#[cfg(unix)]
 #[test]
 fn clean_fails_for_an_extension_name_with_a_space() {
     let t = Test::new();
     let repo = t.init("ext-space");
-    repo.git(["config", "lfs.extension.my ext.clean", "cat"])
+    repo.git(["config", "lfs.extension.my ext.clean", "tr a-z A-Z"])
         .ok();
     let run = repo
         .lfs_command()
@@ -248,4 +251,118 @@ fn clean_fails_for_an_extension_name_with_a_space() {
     assert_eq!(run.code(), Some(2), "{run}");
     assert_eq!(run.stdout(), "", "{run}");
     assert!(run.stderr().contains("extension name \"my ext\""), "{run}");
+}
+
+/// Set `lfs.extension.<name>` in `repo`.
+#[cfg(unix)]
+fn configure(repo: &crate::harness::Repo, name: &str, priority: &str, clean: &str, smudge: &str) {
+    for (key, value) in [("clean", clean), ("smudge", smudge), ("priority", priority)] {
+        repo.git(["config", &format!("lfs.extension.{name}.{key}"), value])
+            .ok();
+    }
+}
+
+/// Clean `hello` in `repo`, check that smudging the pointer gives it
+/// back, and return the pointer.
+#[cfg(unix)]
+fn clean_and_smudge_hello(repo: &crate::harness::Repo) -> String {
+    let clean = repo.lfs_command().args(["clean", "a.dat"]).stdin("hello\n");
+    let pointer = clean.run().ok().stdout();
+    let smudge = repo
+        .lfs_command()
+        .args(["smudge", "a.dat"])
+        .stdin(pointer.clone());
+    assert_eq!(smudge.run().ok().stdout(), "hello\n");
+    pointer
+}
+
+/// `clean` numbers the extensions from 0 in the order they ran, as
+/// upstream does, whatever their priorities are, also above 9.
+#[cfg(unix)]
+#[test]
+fn clean_numbers_extensions_in_order() {
+    use crate::harness::oid;
+
+    let t = Test::new();
+    let repo = t.init("ext-order");
+    configure(&repo, "swap", "12", "tr L X", "tr X L");
+    configure(&repo, "up", "3", "tr a-z A-Z", "tr A-Z a-z");
+
+    assert_eq!(
+        clean_and_smudge_hello(&repo),
+        format!(
+            "version https://git-lfs.github.com/spec/v1\n\
+             ext-0-up sha256:{}\n\
+             ext-1-swap sha256:{}\n\
+             oid sha256:{}\n\
+             size 6\n",
+            oid("hello\n"),
+            oid("HELLO\n"),
+            oid("HEXXO\n"),
+        )
+    );
+}
+
+/// An extension that leaves the content as it was gets no line in the
+/// pointer, as in upstream, and the ones after it move up.
+#[cfg(unix)]
+#[test]
+fn clean_leaves_out_an_extension_that_changed_nothing() {
+    use crate::harness::oid;
+
+    let t = Test::new();
+    let repo = t.init("ext-unchanged");
+    configure(&repo, "same", "0", "cat", "cat");
+    configure(&repo, "up", "1", "tr a-z A-Z", "tr A-Z a-z");
+
+    assert_eq!(
+        clean_and_smudge_hello(&repo),
+        format!(
+            "version https://git-lfs.github.com/spec/v1\n\
+             ext-0-up sha256:{}\n\
+             oid sha256:{}\n\
+             size 6\n",
+            oid("hello\n"),
+            oid("HELLO\n"),
+        )
+    );
+}
+
+/// Two extensions with the same priority have no defined order, so `clean`
+/// fails and `ext` says so in place of its list, as in upstream.
+#[cfg(unix)]
+#[test]
+fn duplicate_extension_priority() {
+    let t = Test::new();
+    let repo = t.init("ext-duplicate");
+    configure(&repo, "a", "1", "cat", "cat");
+    configure(&repo, "b", "1", "cat", "cat");
+    let message = "duplicate priority 1 on ";
+
+    let run = repo
+        .lfs_command()
+        .args(["clean", "a.dat"])
+        .stdin("hi\n")
+        .run();
+    assert_eq!(run.code(), Some(2), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
+    assert!(run.stderr().contains(message), "{run}");
+
+    let listed = repo.lfs(["ext"]).ok().stdout();
+    assert!(listed.starts_with(message), "{listed}");
+    assert!(!listed.contains("Extension:"), "{listed}");
+}
+
+/// A negative priority reads as 0, as in upstream.
+#[test]
+fn negative_extension_priority_is_zero() {
+    let t = Test::new();
+    let repo = t.init("ext-negative");
+    repo.git(["config", "lfs.extension.foo.priority", "-3"])
+        .ok();
+
+    assert_eq!(
+        repo.lfs(["ext", "list"]).ok().stdout(),
+        "Extension: foo\n    clean = \n    smudge = \n    priority = 0\n"
+    );
 }

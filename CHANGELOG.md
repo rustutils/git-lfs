@@ -13,6 +13,20 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 - `GIT_TRACE` shows each leftover temporary file a command removes, as
   upstream does.
 
+### Changed
+
+- `git lfs clean` writes the same pointer as upstream when extensions are
+  configured. The `ext-N-<name>` lines are numbered from 0 in the order the
+  extensions ran, where `N` used to be the configured priority, and an
+  extension that leaves the content unchanged gets no line. A file cleaned
+  by an earlier version with such extensions can show as modified once.
+  Pointers written before are still read.
+- An extension's priority can be above 9. Such an extension used to be
+  ignored.
+- Two extensions with the same priority are an error, as in upstream:
+  `git lfs clean` fails, and `git lfs ext` prints the error in place of its
+  list. A negative priority reads as 0.
+
 ### Fixed
 
 - A pointer with an extension whose name has characters such as `-` or `.`

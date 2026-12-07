@@ -18,7 +18,8 @@ filter-process`.
 LFS extensions are external programs that transform file content on the way in
 and reverse it on the way out, for things like encryption. They're configured
 with `lfs.extension.<name>.*` settings. Clean runs them in priority order and
-records each step in the pointer, and smudge runs them in reverse.
+records each one that changed the content in the pointer, and smudge runs
+those in reverse.
 
 [filter-process]:
 https://git-scm.com/docs/gitattributes#_long_running_filter_process

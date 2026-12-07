@@ -13,9 +13,17 @@
 use git_lfs_git::Config;
 
 /// Print every configured extension, in priority order.
+///
+/// As in upstream, two extensions with the same priority print that
+/// instead, since their order isn't defined.
 pub fn run(config: &Config) {
-    for ext in git_lfs_git::extension::list_extensions(config) {
-        print_ext(&ext);
+    let extensions = git_lfs_git::extension::list_extensions(config);
+    if let Some(ext) = git_lfs_git::extension::duplicate_priority(&extensions) {
+        println!("duplicate priority {} on {}", ext.priority, ext.name);
+        return;
+    }
+    for ext in &extensions {
+        print_ext(ext);
     }
 }
 

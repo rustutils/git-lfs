@@ -7,20 +7,21 @@ use git_lfs_git::Config;
 
 /// The commands of one configured pointer extension.
 ///
-/// Clean runs each extension with a clean command, by priority, and
-/// records each stage's input OID in the pointer. Smudge runs the ones the
-/// pointer names in reverse, and checks each stage's output against the
-/// recorded OID. An extension without a command for a filter is skipped
-/// by that filter.
+/// Clean runs each extension with a clean command, by priority. Each one
+/// that changes the content gets a line in the pointer, with its place
+/// among those and the OID of its input. Smudge runs the ones the pointer
+/// names in reverse, and checks each stage's output against the recorded
+/// OID. An extension without a command for a filter is skipped by that
+/// filter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExtensionCommands {
     /// Extension name, as configured under `lfs.extension.<name>`.
     pub name: String,
-    /// Position in the chain, from 0 to 9. Lower runs first on clean.
+    /// Position in the chain, from `lfs.extension.<name>.priority`.
     ///
-    /// It's written into the pointer as the `N` in `ext-N-<name>`.
-    pub priority: u8,
+    /// Lower runs first on clean. Two extensions can't have the same.
+    pub priority: u64,
     /// Command from `lfs.extension.<name>.clean`, or empty.
     ///
     /// Commands are split on whitespace into a program and arguments,
@@ -33,19 +34,14 @@ pub struct ExtensionCommands {
 
 impl ExtensionCommands {
     /// The extensions configured in `config`, by priority.
-    ///
-    /// Those with a priority outside 0 to 9 are left out, since a pointer
-    /// can't record them.
     pub fn from_config(config: &Config) -> Vec<Self> {
         git_lfs_git::extension::list_extensions(config)
             .into_iter()
-            .filter_map(|ext| {
-                Some(Self {
-                    priority: u8::try_from(ext.priority).ok().filter(|&p| p <= 9)?,
-                    name: ext.name,
-                    clean: ext.clean,
-                    smudge: ext.smudge,
-                })
+            .map(|ext| Self {
+                priority: u64::try_from(ext.priority).unwrap_or(0),
+                name: ext.name,
+                clean: ext.clean,
+                smudge: ext.smudge,
             })
             .collect()
     }

@@ -60,9 +60,20 @@ pub enum CleanError {
     /// An extension failed.
     #[error(transparent)]
     Extension(#[from] ExtensionRunError),
-    /// An extension's name or priority can't be written to a pointer.
+    /// An extension can't be written to a pointer: its name can't be, or
+    /// more than ten extensions changed the content.
     #[error("can't record an extension in the pointer")]
     InvalidExtension(#[source] ExtensionError),
+    /// Two extensions have the same priority, so their order isn't defined.
+    ///
+    /// Displays with upstream's wording.
+    #[error("duplicate priority {priority} on {name}")]
+    DuplicatePriority {
+        /// The priority both have.
+        priority: u64,
+        /// The second extension with it, by name.
+        name: String,
+    },
 }
 
 impl From<RunError> for CleanError {
@@ -78,9 +89,13 @@ impl From<RunError> for CleanError {
 ///
 /// Input shorter than [`MAX_POINTER_SIZE`](git_lfs_pointer::MAX_POINTER_SIZE)
 /// that parses as a pointer is written out unchanged. Anything else is
-/// streamed through `extensions` in the order given, which should be by
-/// priority, and the last stage's output is inserted into the store. Each
-/// stage's input OID goes into the pointer as an `ext-N-<name>` line.
+/// streamed through `extensions` by priority, and the last stage's output
+/// is inserted into the store. As in upstream, each extension that changes
+/// the content gets an `ext-N-<name>` line in the pointer, with the OID of
+/// its input, where `N` counts those extensions from 0.
+///
+/// Fails with [`CleanError::DuplicatePriority`], before reading anything,
+/// if two extensions have the same priority.
 ///
 /// `path` is the working-tree path, substituted for `%f` in extension
 /// commands. It may be empty when Git didn't pass one.
@@ -91,7 +106,7 @@ pub fn clean<R: Read, W: Write>(
     path: &Path,
     extensions: &[ExtensionCommands],
 ) -> Result<CleanOutcome, CleanError> {
-    let outcome = clean_content(store, input, output, path, &with_clean(extensions))?;
+    let outcome = clean_content(store, input, output, path, &by_priority(extensions)?)?;
     if let CleanOutcome::Stored(pointer) = &outcome {
         crate::progress::log_file("clean", path, pointer.size);
     }
@@ -125,10 +140,9 @@ fn clean_content<R: Read, W: Write>(
     let mut combined = head.as_slice().chain(input);
     let chain = run_chain(&mut combined, path, extensions, &store.tmp_dir())?;
     // Stored only once every extension has succeeded and can be recorded.
-    let recorded = build_pointer_extensions(extensions, &chain.input_oids)?;
     let mut last = Stages::open(&chain.output).map_err(CleanError::Stage)?;
     let (oid, size) = store.insert(&mut last)?;
-    let pointer = Pointer::with_extensions(oid, size, recorded);
+    let pointer = Pointer::with_extensions(oid, size, chain.recorded);
     output
         .write_all(pointer.encode().as_bytes())
         .map_err(CleanError::Write)?;
@@ -148,7 +162,7 @@ pub fn build_pointer_with_extensions<R: Read>(
     extensions: &[ExtensionCommands],
     tmp_dir: &Path,
 ) -> Result<Pointer, CleanError> {
-    let extensions = with_clean(extensions);
+    let extensions = by_priority(extensions)?;
     if extensions.is_empty() {
         let (oid, size) = git_lfs_pointer::copy_and_hash(input, &mut io::sink())
             .map_err(|e| CleanError::Read(e.into_io_error()))?;
@@ -159,7 +173,7 @@ pub fn build_pointer_with_extensions<R: Read>(
     Ok(Pointer::with_extensions(
         chain.oid,
         chain.size,
-        build_pointer_extensions(&extensions, &chain.input_oids)?,
+        chain.recorded,
     ))
 }
 
@@ -169,8 +183,8 @@ struct Chain {
     output: NamedTempFile,
     oid: Oid,
     size: u64,
-    /// The OID of each extension's input, in order.
-    input_oids: Vec<Oid>,
+    /// The pointer's line for each extension that changed the content.
+    recorded: Vec<Extension>,
 }
 
 /// Run `extensions` in order over `input`, each on the one before's
@@ -188,11 +202,20 @@ fn run_chain<R: Read>(
         FillError::Read(e) => CleanError::Read(e),
         FillError::File(e) => CleanError::Stage(e),
     })?;
-    let mut input_oids: Vec<Oid> = Vec::with_capacity(extensions.len());
+    let mut recorded = Vec::new();
 
     for ext in extensions {
-        input_oids.push(oid);
-        (current, oid) = stages.run(ext, Filter::Clean, path, None, &current)?;
+        let (output, output_oid) = stages.run(ext, Filter::Clean, path, None, &current)?;
+        // As in upstream, an extension that left the content as it was
+        // isn't recorded, and the others are numbered in order. An
+        // eleventh has no number a pointer can hold.
+        if output_oid != oid {
+            let order = u8::try_from(recorded.len()).unwrap_or(u8::MAX);
+            let extension =
+                Extension::new(&ext.name, order, oid).map_err(CleanError::InvalidExtension)?;
+            recorded.push(extension);
+        }
+        (current, oid) = (output, output_oid);
     }
 
     let size = current
@@ -204,28 +227,28 @@ fn run_chain<R: Read>(
         output: current,
         oid,
         size,
-        input_oids,
+        recorded,
     })
 }
 
-/// The extensions with a clean command, which clean runs.
-fn with_clean(extensions: &[ExtensionCommands]) -> Vec<&ExtensionCommands> {
-    extensions
-        .iter()
-        .filter(|e| !e.clean.trim().is_empty())
-        .collect()
-}
-
-fn build_pointer_extensions(
-    extensions: &[&ExtensionCommands],
-    input_oids: &[Oid],
-) -> Result<Vec<Extension>, CleanError> {
-    extensions
-        .iter()
-        .zip(input_oids)
-        .map(|(ext, &oid)| Extension::new(&ext.name, ext.priority, oid))
-        .collect::<Result<_, _>>()
-        .map_err(CleanError::InvalidExtension)
+/// The extensions with a clean command, which clean runs, by priority.
+///
+/// As in upstream, two extensions with the same priority are an error,
+/// whether or not they have a clean command.
+fn by_priority(extensions: &[ExtensionCommands]) -> Result<Vec<&ExtensionCommands>, CleanError> {
+    let mut sorted: Vec<&ExtensionCommands> = extensions.iter().collect();
+    sorted.sort_by(|a, b| a.priority.cmp(&b.priority).then(a.name.cmp(&b.name)));
+    if let Some(pair) = sorted
+        .windows(2)
+        .find(|pair| pair[0].priority == pair[1].priority)
+    {
+        return Err(CleanError::DuplicatePriority {
+            priority: pair[1].priority,
+            name: pair[1].name.clone(),
+        });
+    }
+    sorted.retain(|ext| !ext.clean.trim().is_empty());
+    Ok(sorted)
 }
 
 #[cfg(test)]
@@ -233,6 +256,53 @@ mod tests {
     use super::*;
     use git_lfs_pointer::VERSION_LATEST;
     use tempfile::TempDir;
+
+    fn extension(name: &str, priority: u64, clean: &str) -> ExtensionCommands {
+        ExtensionCommands {
+            name: name.into(),
+            priority,
+            clean: clean.into(),
+            smudge: String::new(),
+        }
+    }
+
+    /// The extensions run by priority, whatever order they're given in,
+    /// and those without a clean command are left out.
+    #[test]
+    fn extensions_run_by_priority() {
+        let extensions = [
+            extension("late", 12, "x"),
+            extension("none", 5, " "),
+            extension("early", 3, "x"),
+        ];
+        let names: Vec<&str> = by_priority(&extensions)
+            .unwrap()
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(names, ["early", "late"]);
+    }
+
+    /// Two extensions with the same priority are an error before anything
+    /// is read, also when one has no clean command.
+    #[test]
+    fn duplicate_priority_is_an_error() {
+        let (_tmp, store) = fixture();
+        let extensions = [extension("b", 1, ""), extension("a", 1, "x")];
+        let err = clean(
+            &store,
+            &mut &b"content"[..],
+            &mut Vec::new(),
+            Path::new("a.dat"),
+            &extensions,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(&err, CleanError::DuplicatePriority { priority: 1, name } if name == "b"),
+            "{err:?}"
+        );
+        assert!(!store.root().exists());
+    }
 
     fn fixture() -> (TempDir, Store) {
         let tmp = TempDir::new().unwrap();

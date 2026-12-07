@@ -5337,7 +5337,8 @@ fn clone_fails_when_a_submodule_pull_fails() {
 fn extension_gets_a_path_with_spaces_as_one_argument() {
     let repo = fresh_repo();
     let script = repo.path().join("one-arg.sh");
-    std::fs::write(&script, "[ \"$#\" = 1 ] || exit 9\ncat\n").unwrap();
+    // It changes the content, so that clean records it in the pointer.
+    std::fs::write(&script, "[ \"$#\" = 1 ] || exit 9\ntr a-z A-Z\n").unwrap();
     git_in(
         repo.path(),
         &[

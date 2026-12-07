@@ -160,7 +160,10 @@ come from reading the code.
   the empty command, and `git lfs clean` fails.
 - **`git lfs clean` fails for an extension whose name a pointer can't
   record**, such as one with a space. Upstream writes a pointer that
-  doesn't parse.
+  doesn't parse. The same goes for an eleventh extension that changes the
+  content, which upstream numbers 10.
+- **`git lfs clean` runs three or more extensions.** Upstream fails with
+  `extension '<name>' failed with:` and no reason, as of `v3.8.1`.
 - **A pointer's size can be up to 2^64 - 1.** Upstream reads it as a
   signed 64-bit integer.
 - **`git lfs ext list <name>` prints the name of an extension that isn't
