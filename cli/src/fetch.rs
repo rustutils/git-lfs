@@ -17,7 +17,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::SystemTime;
 
 use git_lfs_api::ObjectSpec;
@@ -705,26 +704,11 @@ fn is_remote_or_url(config: &git_lfs_git::Config, name: &str) -> bool {
     config.get(&key).is_some()
 }
 
-/// The output of `git rev-parse <args>`, if it succeeds.
-fn rev_parse(cwd: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .arg("rev-parse")
-        .args(args)
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
 /// `name` as upstream prints it: the full name of a ref, such as
 /// `refs/heads/main` for `main` or for a `HEAD` that is on it, and
 /// anything else as it was given.
 fn full_ref_name(cwd: &Path, name: &str) -> Option<String> {
-    let full = rev_parse(cwd, &["--symbolic-full-name", name])?;
+    let full = git_lfs_git::refs::symbolic_full_name(cwd, name)?;
     Some(if full.is_empty() {
         name.to_owned()
     } else {
@@ -741,7 +725,7 @@ pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
     if let Some((a, b)) = r.split_once("..") {
         return is_resolvable_ref(cwd, a) && is_resolvable_ref(cwd, b);
     }
-    crate::ref_args::resolve(cwd, format!("{r}^{{commit}}")).is_some()
+    git_lfs_git::refs::resolve(cwd, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Add the objects for `--recent` to `pointers`, like upstream's
@@ -787,7 +771,7 @@ fn recent_walk(
         // already covers.
         let mut seen: HashSet<String> = named_refs
             .iter()
-            .filter_map(|r| crate::ref_args::resolve(repo.cwd(), format!("{r}^{{commit}}")))
+            .filter_map(|r| git_lfs_git::refs::resolve(repo.cwd(), format!("{r}^{{commit}}")))
             .collect();
         for r in refs {
             if !seen.insert(r.oid.clone()) {
@@ -830,13 +814,13 @@ fn recent_walk(
     // The window ends at each ref's tip commit, not at now.
     if cfg.fetch_recent_commits_days > 0 {
         for (r, name) in &all_anchors {
-            let Some(tip) = crate::ref_args::tip_time(repo.cwd(), r) else {
+            let Some(tip) = git_lfs_git::refs::committer_time(repo.cwd(), r) else {
                 continue;
             };
             if announce {
                 let days = cfg.fetch_recent_commits_days;
                 let unit = if days == 1 { "day" } else { "days" };
-                let name = rev_parse(repo.cwd(), &["--abbrev-ref", name])
+                let name = git_lfs_git::refs::abbrev_ref(repo.cwd(), name)
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| (*name).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");

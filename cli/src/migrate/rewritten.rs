@@ -4,9 +4,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-
-use git_lfs_git::CommandError;
+use std::process::Command;
 
 use super::{MigrateError, Step};
 use crate::error::{FileAction, FileError};
@@ -102,22 +100,14 @@ pub(super) fn write_object_map(
 /// message, as upstream writes. Every ref is tried. If any can't be
 /// moved, the error names them.
 fn update_local_refs(cwd: &Path, oid_map: &HashMap<String, String>) -> Result<(), MigrateError> {
-    let mut list = Command::new("git");
-    list.arg("-C").arg(cwd).args([
-        "for-each-ref",
-        "--format=%(objectname) %(objecttype) %(refname)",
-        "refs/heads/",
-        "refs/tags/",
-    ]);
-    let out = list
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::ListRefs, &list, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(Step::ListRefs, &list, &out));
-    }
+    let listing = git_lfs_git::refs::for_each_ref(
+        cwd,
+        "%(objectname) %(objecttype) %(refname)",
+        &["refs/heads/", "refs/tags/"],
+    )?;
     let mut failed: Vec<(String, MigrateError)> = Vec::new();
     let mut tags: HashMap<String, Option<String>> = HashMap::new();
-    for line in out.stdout.split(|&b| b == b'\n') {
+    for line in listing.split(|&b| b == b'\n') {
         // The name keeps its bytes, even if they aren't UTF-8, so the
         // ref moved is the one listed.
         let mut fields = line.splitn(3, |&b| b == b' ');
@@ -187,17 +177,11 @@ fn rewrite_tag(
     if let Some(known) = done.get(id) {
         return Ok(known.clone());
     }
-    let mut cat_file = Command::new("git");
-    cat_file.arg("-C").arg(cwd).args(["cat-file", "tag", id]);
-    let read_tag = || Step::ReadTag(id.to_owned());
-    let out = cat_file
-        .output()
-        .map_err(|e| MigrateError::spawn(read_tag(), &cat_file, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(read_tag(), &cat_file, &out));
-    }
     // The headers are ASCII, and the message needn't be UTF-8.
-    let body = out.stdout;
+    let body = git_lfs_git::object::read(cwd, "tag", id).map_err(|source| MigrateError::Step {
+        step: Step::ReadTag(id.to_owned()),
+        source,
+    })?;
     let header_end = body
         .windows(2)
         .position(|w| w == b"\n\n")
@@ -225,31 +209,12 @@ fn rewrite_tag(
     let first_line_end = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
     let mut rewritten = format!("object {new_target}").into_bytes();
     rewritten.extend_from_slice(&body[first_line_end..]);
-    let mut hash_object = Command::new("git");
-    hash_object
-        .arg("-C")
-        .arg(cwd)
-        .args(["hash-object", "-t", "tag", "-w", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let write_tag = || Step::WriteTag(id.to_owned());
-    let mut child = hash_object
-        .spawn()
-        .map_err(|e| MigrateError::spawn(write_tag(), &hash_object, e))?;
-    let io_error = |e| MigrateError::Step {
-        step: write_tag(),
-        source: CommandError::io(&hash_object, e),
-    };
-    {
-        let mut stdin = child.stdin.take().expect("piped");
-        stdin.write_all(&rewritten).map_err(io_error)?;
-    }
-    let out = child.wait_with_output().map_err(io_error)?;
-    if !out.status.success() {
-        return Err(MigrateError::output(write_tag(), &hash_object, &out));
-    }
-    let new_id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    let new_id = git_lfs_git::object::write(cwd, "tag", &rewritten).map_err(|source| {
+        MigrateError::Step {
+            step: Step::WriteTag(id.to_owned()),
+            source,
+        }
+    })?;
     done.insert(id.to_owned(), Some(new_id.clone()));
     Ok(Some(new_id))
 }

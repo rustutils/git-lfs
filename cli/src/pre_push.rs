@@ -70,7 +70,7 @@ pub fn pre_push<R: BufRead>(
         // `git rev-list` fail. t-pre-push.sh checks this.
         if is_zero_oid(remote_sha) {
             needs_remote_tracking = true;
-        } else if object_exists(repo.cwd(), remote_sha) {
+        } else if git_lfs_git::object::exists(repo.cwd(), remote_sha) {
             excludes.push(remote_sha.to_owned());
         }
     }
@@ -119,18 +119,6 @@ fn matching_remote_name(repo: &git_lfs_git::Repo, value: &str) -> Option<String>
 /// Whether `s` is Git's all-zero object ID, for SHA-1 or SHA-256.
 fn is_zero_oid(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b == b'0')
-}
-
-/// Whether the Git object `oid` exists locally.
-fn object_exists(cwd: &Path, oid: &str) -> bool {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["cat-file", "-e", oid])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
 }
 
 /// Whether `remote` is a URL, an SCP-style `host:path`, a name with an LFS

@@ -156,24 +156,16 @@ fn ref_updates(
 ) -> Result<Vec<RefUpdate>, git_lfs_git::Error> {
     let mut updates = Vec::with_capacity(refs.len());
     for name in refs {
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(repo.cwd())
-            .args(["rev-parse", "--symbolic-full-name"])
-            .arg(name)
-            .arg("--");
-        let out = command
-            .output()
-            .map_err(|e| git_lfs_git::Error::LookUpRef {
+        let full = git_lfs_git::refs::full_name(repo.cwd(), name).map_err(|source| {
+            git_lfs_git::Error::LookUpRef {
                 name: name.to_string_lossy().into_owned(),
-                source: git_lfs_git::CommandError::spawn(&command, e),
-            })?;
-        let full = String::from_utf8_lossy(&out.stdout);
-        let full = full.lines().next().unwrap_or_default();
+                source,
+            }
+        })?;
+        let full = String::from_utf8_lossy(&full);
         let remote_ref = match full.strip_prefix("refs/heads/") {
             Some(branch) => git_lfs_git::refs::push_refspec_for(repo, Some(remote), branch)?,
-            None if full.starts_with("refs/tags/") => full.to_owned(),
+            None if full.starts_with("refs/tags/") => full.into_owned(),
             None => name.to_string_lossy().into_owned(),
         };
         updates.push(RefUpdate {
@@ -299,7 +291,7 @@ fn is_remote_or_url(repo: &git_lfs_git::Repo, name: &str) -> bool {
 
 /// Whether `r` resolves to a commit.
 fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
-    ref_args::resolve(cwd, format!("{r}^{{commit}}")).is_some()
+    git_lfs_git::refs::resolve(cwd, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Every local branch and tag, as full ref names.

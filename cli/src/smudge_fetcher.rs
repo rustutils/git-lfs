@@ -173,15 +173,8 @@ impl Fetch for SmudgeFetcher {
 /// nothing is returned when a remote's name has a slash.
 fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<String> {
     log::trace!("git: treeish: {treeish:?}");
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo.cwd())
-        .args(["branch", "-r", "--contains", treeish])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    let listing = String::from_utf8_lossy(&out.stdout).into_owned();
-    let branch = listing.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let branches = git_lfs_git::refs::remote_branches_containing(repo.cwd(), treeish)?;
+    let branch = branches.first()?;
     let (remote, _) = branch.split_once('/')?;
     let remotes = repo.remotes().unwrap_or_default();
     if remotes.iter().any(|r| r.contains('/')) {

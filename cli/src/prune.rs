@@ -340,7 +340,7 @@ fn build_retain_set(
     }) {
         return Err(PruneError::UnbornBranch(wt.dir.clone()));
     }
-    let head_sha = crate::ref_args::resolve(repo.cwd(), "HEAD");
+    let head_sha = git_lfs_git::refs::resolve(repo.cwd(), "HEAD");
     if !opts.force {
         let mut seen_shas: HashSet<String> = HashSet::new();
         for entry in scan_tree(repo.cwd(), "HEAD")? {
@@ -394,7 +394,7 @@ fn build_retain_set(
             .fetch_recent_commits_days
             .saturating_add(cfg.prune_offset_days);
         for r in &anchors {
-            let Some(tip) = crate::ref_args::tip_time(repo.cwd(), r) else {
+            let Some(tip) = git_lfs_git::refs::committer_time(repo.cwd(), r) else {
                 continue;
             };
             let commits_since = git_lfs_git::fetch_prune::days_before(tip, prune_commit_days);

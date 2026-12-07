@@ -14,7 +14,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_git::attr::PathPatterns;
 use git_lfs_git::scanner::scan_index_lfs;
@@ -342,7 +341,7 @@ fn run_to_conflict(
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let mut index_ref = OsString::from(format!(":{stage}:"));
     index_ref.push(&lookup_path);
-    let blob_oid = match crate::ref_args::resolve(repo.cwd(), &index_ref) {
+    let blob_oid = match git_lfs_git::refs::resolve(repo.cwd(), &index_ref) {
         Some(oid) => oid,
         None => {
             let ref_str = index_ref.to_string_lossy().into_owned();
@@ -403,19 +402,8 @@ fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &OsStr) -> OsString {
 
 /// Read a blob's content with `git cat-file -p`.
 fn read_blob(cwd: &Path, oid: &str) -> Result<Vec<u8>, CheckoutError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args(["cat-file", "-p", oid]);
-    let failed = |source| CheckoutError::ReadBlob {
+    git_lfs_git::object::read_pretty(cwd, oid).map_err(|source| CheckoutError::ReadBlob {
         oid: oid.to_owned(),
         source,
-    };
-    let out = command
-        .output()
-        .map_err(|e| failed(git_lfs_git::CommandError::spawn(&command, e)))?;
-    if !out.status.success() {
-        return Err(failed(git_lfs_git::CommandError::from_output(
-            &command, &out,
-        )));
-    }
-    Ok(out.stdout)
+    })
 }

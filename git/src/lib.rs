@@ -34,6 +34,7 @@ mod error;
 pub mod extension;
 pub mod fetch_prune;
 pub mod http_options;
+pub mod object;
 pub mod path;
 pub mod pktline;
 pub mod refs;

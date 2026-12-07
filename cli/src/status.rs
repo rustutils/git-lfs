@@ -89,7 +89,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     let Ok(repo_root) = repo.work_tree() else {
         return Err(StatusError::NotInWorkTree);
     };
-    let head = crate::ref_args::resolve(cwd, "HEAD");
+    let head = git_lfs_git::refs::resolve(cwd, "HEAD");
     // Before the first commit, every staged file is an addition.
     let has_head = head.is_some();
     // Git's empty tree stands in for HEAD then.
@@ -146,7 +146,7 @@ struct UpstreamRef {
 /// or `refs/tags/`, as upstream names it. Git's own short name would be
 /// `remotes/origin/main` if a local branch were named `origin/main`.
 fn upstream_tracking_ref(cwd: &Path) -> Option<UpstreamRef> {
-    let full = run_git(cwd, &["rev-parse", "--symbolic-full-name", "@{u}"])?;
+    let full = git_lfs_git::refs::symbolic_full_name(cwd, "@{u}").filter(|s| !s.is_empty())?;
     let display = ["refs/remotes/", "refs/heads/", "refs/tags/"]
         .iter()
         .find_map(|prefix| full.strip_prefix(prefix))
@@ -156,20 +156,6 @@ fn upstream_tracking_ref(cwd: &Path) -> Option<UpstreamRef> {
         display,
         full_ref: full,
     })
-}
-
-fn run_git(cwd: &Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() { None } else { Some(s) }
 }
 
 fn emit_default(
@@ -185,7 +171,7 @@ fn emit_default(
     let quote_path = quote_path(repo);
     // Like upstream, there's no header line before the first commit.
     if has_head {
-        if let Some(branch) = current_branch(cwd) {
+        if let Ok(Some(branch)) = repo.current_branch() {
             println!("On branch {branch}");
         } else {
             println!("HEAD detached at {}", &refname[..refname.len().min(7)]);
@@ -395,10 +381,6 @@ fn relativize(from: &[&[u8]], to: &[u8]) -> Vec<u8> {
     let mut out = b"../".repeat(from.len() - shared);
     out.extend_from_slice(&to[shared..].join(&b'/'));
     out
-}
-
-fn current_branch(cwd: &Path) -> Option<String> {
-    run_git(cwd, &["symbolic-ref", "--short", "-q", "HEAD"])
 }
 
 /// Classify the source side of a change.

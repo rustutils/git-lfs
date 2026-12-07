@@ -189,8 +189,6 @@ pub enum Step {
     CheckWorkTree,
     #[error("can't check out the rewritten files")]
     CheckOut,
-    #[error("can't list the branches and tags")]
-    ListRefs,
     #[error("can't list the tags on {0}")]
     ListRemoteTags(String),
     #[error("can't fetch from the remotes")]
@@ -336,19 +334,10 @@ fn resolve_refs(
 /// ref, so a tag wins over a branch of the same name. Anything that isn't
 /// a ref, such as a commit ID, is returned as it is.
 fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--symbolic-full-name"])
-        .arg(name)
-        .arg("--")
-        .output();
-    if let Ok(o) = out
-        && o.status.success()
-        && let Some(full) = o.stdout.split(|&b| b == b'\n').next()
+    if let Ok(full) = git_lfs_git::refs::full_name(cwd, name)
         && full.starts_with(b"refs/")
     {
-        return crate::ref_args::from_bytes(full);
+        return crate::ref_args::from_bytes(&full);
     }
     // Git prints no name when several refs match. Take the first in the
     // order Git itself looks them up.
@@ -359,15 +348,7 @@ fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
             candidate.push(name);
             candidate
         })
-        .find(|candidate| {
-            Command::new("git")
-                .arg("-C")
-                .arg(cwd)
-                .args(["show-ref", "--verify", "--quiet"])
-                .arg(candidate)
-                .status()
-                .is_ok_and(|s| s.success())
-        })
+        .find(|candidate| git_lfs_git::refs::exists(cwd, candidate))
         .unwrap_or_else(|| name.to_owned())
 }
 
@@ -382,7 +363,7 @@ fn validate_refs(
     for r in include.iter().chain(exclude.iter()) {
         let mut commit = r.clone();
         commit.push("^{commit}");
-        if crate::ref_args::resolve(cwd, commit).is_none() {
+        if git_lfs_git::refs::resolve(cwd, commit).is_none() {
             return Err(MigrateError::UnresolvedRef(r.clone()));
         }
     }
@@ -500,16 +481,9 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
 
 /// Every ref under `refs/remotes/`, or none if `git` fails.
 pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["for-each-ref", "--format=%(refname)", "refs/remotes/"])
-        .output();
-    let Ok(out) = out else { return Vec::new() };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    crate::ref_args::lines(&out.stdout)
+    git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/remotes/"])
+        .map(|out| crate::ref_args::lines(&out))
+        .unwrap_or_default()
 }
 
 /// The refs `--everything` rewrites.
@@ -518,17 +492,8 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
 /// `isSpecialGitRef` skips: the stash, notes, bisect, and replace refs.
 /// Upstream also rewrites remote-tracking branches.
 pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["for-each-ref", "--format=%(objecttype) %(refname)"]);
-    let out = cmd
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::ListRefs, &cmd, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(Step::ListRefs, &cmd, &out));
-    }
-    Ok(crate::ref_args::lines(&out.stdout)
+    let out = git_lfs_git::refs::for_each_ref(cwd, "%(objecttype) %(refname)", &[])?;
+    Ok(crate::ref_args::lines(&out)
         .into_iter()
         .filter_map(|line| {
             let lossy = line.to_string_lossy();
@@ -553,7 +518,7 @@ pub(super) fn revs(cwd: &Path, refs: &[OsString]) -> Vec<String> {
 fn peels_to_commit(cwd: &Path, refname: &OsStr) -> bool {
     let mut commit = refname.to_owned();
     commit.push("^{commit}");
-    crate::ref_args::resolve(cwd, commit).is_some()
+    git_lfs_git::refs::resolve(cwd, commit).is_some()
 }
 
 /// Whether `refname` isn't history, and so mustn't be rewritten.

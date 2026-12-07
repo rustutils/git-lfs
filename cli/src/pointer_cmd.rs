@@ -229,13 +229,7 @@ fn emit_compared_section(
 /// other and outside a repository.
 fn git_blob_oid(content: &[u8]) -> String {
     static SHA256_REPOSITORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let sha256 = *SHA256_REPOSITORY.get_or_init(|| {
-        std::process::Command::new("git")
-            .args(["rev-parse", "--show-object-format"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"sha256")
-    });
+    let sha256 = *SHA256_REPOSITORY.get_or_init(git_lfs_git::object::uses_sha256);
     blob_oid(content, sha256)
 }
 

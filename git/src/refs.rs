@@ -1,8 +1,9 @@
 //! The current refspec, recently updated refs, and linked worktrees.
 
+use std::ffi::OsStr;
 use std::path::Path;
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{CommandError, Config, Error, Repo};
 
@@ -87,6 +88,112 @@ fn head_exists_command(cwd: &Path) -> Result<bool, CommandError> {
         Some(1) => Ok(false),
         _ => Err(CommandError::from_output(&command, &out)),
     }
+}
+
+/// The ID of the object that `rev` names.
+///
+/// `None` if it names none, or Git can't be asked.
+pub fn resolve(cwd: &Path, rev: impl AsRef<OsStr>) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+        .arg(rev)
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()).filter(|id| !id.is_empty())
+}
+
+/// The committer time of the commit that `rev` names, or `None` if it
+/// names none.
+pub fn committer_time(cwd: &Path, rev: &str) -> Option<SystemTime> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["log", "-1", "--format=%ct", rev])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    let seconds: i64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
+}
+
+/// The full name of the ref that `rev` means, such as `refs/heads/main`
+/// for `main`, or for a `HEAD` or an `@{u}` that is it.
+///
+/// Empty for a revision that isn't a ref, such as a commit ID. `None` if
+/// Git fails, as it does when `rev` names nothing.
+pub fn symbolic_full_name(cwd: &Path, rev: &str) -> Option<String> {
+    rev_parse_name(cwd, "--symbolic-full-name", rev)
+}
+
+/// The short name of the ref that `rev` means, such as `main` for
+/// `refs/heads/main`. Otherwise like [`symbolic_full_name`].
+pub fn abbrev_ref(cwd: &Path, rev: &str) -> Option<String> {
+    rev_parse_name(cwd, "--abbrev-ref", rev)
+}
+
+fn rev_parse_name(cwd: &Path, option: &str, rev: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", option, rev])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The full name of the ref that `name` means, with its bytes kept, even
+/// when a file has the same name.
+///
+/// Empty when `name` isn't a ref, or when several refs match. Errors only
+/// if Git can't be run.
+pub fn full_name(cwd: &Path, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--symbolic-full-name"])
+        .arg(name)
+        .arg("--");
+    let out = crate::error::output(&mut command)?;
+    let line = out.stdout.split(|&b| b == b'\n').next().unwrap_or_default();
+    Ok(line.to_vec())
+}
+
+/// Whether there is a ref with the full name `name`.
+pub fn exists(cwd: &Path, name: &OsStr) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["show-ref", "--verify", "--quiet"])
+        .arg(name)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// The remote-tracking branches that contain `treeish`, such as
+/// `origin/main`, in Git's order. `None` if Git fails.
+pub fn remote_branches_containing(cwd: &Path, treeish: &str) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["branch", "-r", "--contains", treeish])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// The value of `key`, if it's set and not empty.
