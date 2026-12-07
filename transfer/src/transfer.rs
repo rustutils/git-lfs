@@ -632,9 +632,8 @@ impl Transfer {
                     if log::log_enabled!(log::Level::Trace) {
                         let secs = delay.as_secs_f64();
                         for obj in &req.objects {
-                            // For a hex OID, {:?} quotes like Go's %q.
                             log::trace!(
-                                "tq: enqueue retry #{retry_count} after {secs:.2}s for {:?} (size: {}): {e}",
+                                "tq: enqueue retry #{retry_count} after {secs:.2}s for \"{}\" (size: {}): {e}",
                                 obj.oid,
                                 obj.size
                             );
@@ -956,7 +955,6 @@ fn emit_retry_trace(oid: Oid, size: u64, count: u32, delay: Duration, err: &Tran
     } else {
         log::trace!("tq: retrying object {oid}: {err}");
     }
-    // For a hex OID, {:?} quotes like Go's %q.
     log::trace!("tq: enqueue retry #{count} after {secs:.2}s for \"{oid}\" (size: {size}): {err}");
 }
 

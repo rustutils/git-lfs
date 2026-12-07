@@ -53,14 +53,18 @@ fn assert_clone_retries(name: &str, dir: &str, files: &[(&str, &str)], counts: &
 
 const TWO_FILES: [(&str, &str); 2] = [("a.dat", "content 1"), ("b.dat", "content 2")];
 
+/// The retry's trace line names the object as upstream's does, with the
+/// OID in quotes.
 #[test]
 fn batch_api_http_upload_causes_delayed_retries() {
-    assert_upload_retries(
+    let trace = assert_upload_retries(
         "upload-batch-retry-later",
         "batch-repo-upload",
         &[("a.dat", "content")],
         &[("tq: enqueue retry", 1)],
     );
+    let object = format!("for \"{}\" (size: 7)", oid("content"));
+    assert!(trace.contains(&object), "{trace}");
 }
 
 #[test]
