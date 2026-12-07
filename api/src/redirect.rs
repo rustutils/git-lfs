@@ -49,9 +49,9 @@ pub fn http_client() -> Client {
 /// returned.
 ///
 /// A request that fails to connect is sent again, up to `retries` times, as
-/// in upstream's `DoWithRedirect`. Under `GIT_TRACE`, each request prints
-/// `HTTP: <method> <url>` and each response `HTTP: <status>`, like
-/// upstream.
+/// in upstream's `DoWithRedirect`. Each request is logged as an
+/// `HTTP: <method> <url>` trace line and each response as `HTTP: <status>`,
+/// like upstream.
 pub async fn send_with_redirects(
     client: &Client,
     request: Request,
@@ -88,7 +88,9 @@ pub async fn send_with_redirects(
 }
 
 /// Send `request`, sending it again up to `retries` times if it fails to
-/// connect. A request whose body can't be copied is sent once.
+/// connect.
+///
+/// A request whose body can't be copied is sent once.
 async fn execute_with_retries(
     client: &Client,
     request: Request,
@@ -108,21 +110,17 @@ async fn execute_with_retries(
     }
 }
 
-/// Under `GIT_TRACE`, print `HTTP: <method> <url>` without the query, as
+/// Log `HTTP: <method> <url>` as a trace line, without the query, as
 /// upstream's `traceReq` does.
 pub fn trace_request(request: &Request) {
     let url = request.url().as_str();
     let url = url.split_once('?').map_or(url, |(base, _)| base);
-    trace(format_args!("HTTP: {} {url}", request.method()));
+    log::trace!("HTTP: {} {url}", request.method());
 }
 
-/// Under `GIT_TRACE`, print `HTTP: <status>`, as upstream does.
+/// Log `HTTP: <status>` as a trace line, as upstream does.
 pub fn trace_response(response: &Response) {
-    trace(format_args!("HTTP: {}", response.status().as_u16()));
-}
-
-fn trace(args: std::fmt::Arguments) {
-    log::trace!("{args}");
+    log::trace!("HTTP: {}", response.status().as_u16());
 }
 
 /// The URL `response` redirects to, if it's a redirect that should be

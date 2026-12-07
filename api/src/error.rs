@@ -38,7 +38,9 @@ pub enum ApiError {
         /// URL of the request that failed.
         url: Option<String>,
         /// `LFS-Authenticate` response header, which names the auth scheme
-        /// the server wants. Servers send it with 401 responses.
+        /// the server wants.
+        ///
+        /// Servers send it with 401 responses.
         lfs_authenticate: Option<String>,
         /// Parsed error body, if the response had one.
         body: Option<ServerError>,
@@ -61,18 +63,11 @@ pub enum ApiError {
     /// The `href` from `git-lfs-authenticate` isn't a URL.
     #[error("git-lfs-authenticate returned an invalid href {href:?}")]
     InvalidHref {
+        /// What the server sent.
         href: String,
         #[source]
         source: url::ParseError,
     },
-
-    /// A credential helper failed to store credentials that worked.
-    #[error("can't save the credentials")]
-    SaveCredentials(#[source] git_lfs_creds::HelperError),
-
-    /// A credential helper failed to erase credentials that were refused.
-    #[error("can't erase the credentials")]
-    EraseCredentials(#[source] git_lfs_creds::HelperError),
 
     /// A task running a credential helper or `git-lfs-authenticate`
     /// panicked or was cancelled.
@@ -117,18 +112,24 @@ pub enum ApiError {
     /// The server kept answering 401 after every allowed auth attempt.
     #[error("too many authentication attempts")]
     AuthAttemptsExceeded,
+
     /// The `href` from `git-lfs-authenticate` contains a control character,
     /// such as a newline.
     ///
     /// The `url` crate would strip it, so it's rejected first, with
     /// upstream's message.
     #[error("parse {href:?}: net/url: invalid control character in URL")]
-    ControlCharacterInHref { href: String },
+    ControlCharacterInHref {
+        /// What the server sent.
+        href: String,
+    },
+
     /// SSH auth failed: `git-lfs-authenticate` failed or is disabled.
     ///
     /// Returned by an [`SshResolver`](crate::SshResolver).
     #[error(transparent)]
     SshAuth(#[from] git_lfs_creds::SshAuthError),
+
     /// A redirect wasn't followed.
     #[error(transparent)]
     Redirect(#[from] RedirectError),
@@ -161,8 +162,9 @@ pub enum RedirectError {
     Insecure,
 }
 
-/// A request that failed before a response came back, such as for a
-/// refused connection or an untrusted certificate.
+/// A request that failed before a response came back.
+///
+/// Such as for a refused connection or an untrusted certificate.
 ///
 /// The message says what failed, from the kind of error. The trace below
 /// starts at the cause, without reqwest's message and hyper's "client

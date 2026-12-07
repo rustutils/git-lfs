@@ -4,13 +4,12 @@
 //!
 //! [locking spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/api/locking.md
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use crate::client::{Client, decode};
 use crate::error::{ApiError, ResponseError};
 use crate::models::{Lock, Ref};
-
-// ---- create ---------------------------------------------------------------
 
 /// Request body for `POST /locks`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -78,8 +77,6 @@ pub enum CreateLockError {
     Api(#[from] ApiError),
 }
 
-// ---- list -----------------------------------------------------------------
-
 /// Query parameters for `GET /locks`.
 ///
 /// Fields left as `None` are not sent.
@@ -115,8 +112,6 @@ pub struct LockList {
     pub next_cursor: Option<String>,
 }
 
-// ---- verify ---------------------------------------------------------------
-
 /// Request body for `POST /locks/verify`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
@@ -148,8 +143,6 @@ pub struct VerifyLocksResponse {
     pub next_cursor: Option<String>,
 }
 
-// ---- delete ---------------------------------------------------------------
-
 /// Request body for `POST /locks/{id}/unlock`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
@@ -180,8 +173,6 @@ where
     let opt = Option::<T>::deserialize(d)?;
     Ok(opt.unwrap_or_default())
 }
-
-// ---- client ---------------------------------------------------------------
 
 impl Client {
     /// Lock a path with `POST /locks`.
@@ -305,16 +296,12 @@ impl Client {
 ///
 /// Everything except RFC 3986 unreserved characters is encoded.
 fn url_path_segment(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
-        if unreserved {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    utf8_percent_encode(s, SEGMENT).to_string()
 }
 
 #[cfg(test)]

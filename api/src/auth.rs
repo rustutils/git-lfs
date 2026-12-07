@@ -15,7 +15,12 @@ pub enum Auth {
     /// No `Authorization` header.
     None,
     /// HTTP Basic auth, sent as `Authorization: Basic <base64(user:pass)>`.
-    Basic { username: String, password: String },
+    Basic {
+        /// The username, possibly empty.
+        username: String,
+        /// The password or token.
+        password: String,
+    },
     /// Bearer token, sent as `Authorization: Bearer <token>`.
     Bearer(String),
     /// A scheme chosen by a credential helper that supports
@@ -24,7 +29,9 @@ pub enum Auth {
     /// Sent as `Authorization: <authtype> <credential>`. A value that isn't
     /// a valid header value is not sent at all.
     Custom {
+        /// The scheme, such as `Bearer`.
         authtype: String,
+        /// What follows the scheme in the header.
         credential: String,
     },
 }

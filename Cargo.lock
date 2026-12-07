@@ -685,6 +685,7 @@ dependencies = [
  "flate2",
  "git-lfs-creds",
  "log",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

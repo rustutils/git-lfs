@@ -18,11 +18,8 @@ use crate::models::Ref;
 /// The error wording matches upstream, which `t-push.sh` checks.
 fn deserialize_object_size<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
     use serde::de::Error;
-    let v = i64::deserialize(d)?;
-    if v < 0 {
-        return Err(D::Error::custom(format!("invalid size (got: {v})")));
-    }
-    Ok(v as u64)
+    let size = i64::deserialize(d)?;
+    u64::try_from(size).map_err(|_| D::Error::custom(format!("invalid size (got: {size})")))
 }
 
 pub use git_lfs_creds::Operation;
@@ -37,7 +34,6 @@ pub struct ObjectSpec {
     pub size: u64,
 }
 
-/// Request body for `POST /objects/batch`.
 impl ObjectSpec {
     /// An object to request, by OID and size.
     pub fn new(oid: impl Into<String>, size: u64) -> Self {
@@ -48,6 +44,7 @@ impl ObjectSpec {
     }
 }
 
+/// Request body for `POST /objects/batch`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BatchRequest {
@@ -64,8 +61,9 @@ pub struct BatchRequest {
     pub r#ref: Option<Ref>,
     /// The objects to transfer.
     pub objects: Vec<ObjectSpec>,
-    /// Hash algorithm naming the objects. The server assumes `sha256` when
-    /// it is absent.
+    /// Hash algorithm naming the objects.
+    ///
+    /// The server assumes `sha256` when it is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hash_algo: Option<String>,
 }
@@ -135,8 +133,9 @@ pub struct ObjectResult {
     /// action URLs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authenticated: Option<bool>,
-    /// What to do next for this object. Also accepted as `_links`, the name
-    /// used by older servers.
+    /// What to do next for this object.
+    ///
+    /// Also accepted as `_links`, the name used by older servers.
     #[serde(default, alias = "_links", skip_serializing_if = "Option::is_none")]
     pub actions: Option<Actions>,
     /// Why the server can't transfer this object.
@@ -144,10 +143,6 @@ pub struct ObjectResult {
     pub error: Option<ObjectError>,
 }
 
-/// Error for one object in a batch response.
-///
-/// The spec uses these codes: 404 (not found), 409 (hash algorithm
-/// mismatch), 410 (removed by the owner), and 422 (validation error).
 impl BatchResponse {
     /// A response with `objects`, the `basic` transfer adapter and the
     /// default hash algorithm.
@@ -173,6 +168,10 @@ impl ObjectResult {
     }
 }
 
+/// Error for one object in a batch response.
+///
+/// The spec uses these codes: 404 (not found), 409 (hash algorithm
+/// mismatch), 410 (removed by the owner), and 422 (validation error).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ObjectError {
@@ -383,7 +382,7 @@ mod tests {
 
     #[test]
     fn action_expires_in_takes_precedence_over_expires_at() {
-        // Past expires_at, future expires_in → not expired (expires_in wins).
+        // A past expires_at and a future expires_in: expires_in wins.
         let action = Action {
             href: "x".into(),
             expires_in: Some(3600),

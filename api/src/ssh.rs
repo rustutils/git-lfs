@@ -4,7 +4,7 @@
 //! HTTPS URL and headers for the API. This crate doesn't run SSH itself.
 //! Instead, the [`Client`](crate::Client) asks an [`SshResolver`] once per API
 //! call. A non-empty [`SshAuth::href`] replaces the endpoint for that call,
-//! and [`SshAuth::headers`] are added to the request.
+//! and [`SshAuth::header`] is added to the request.
 //!
 //! Caching is up to the resolver. [`git_lfs_creds::SshAuthClient`] runs the
 //! command and caches the responses.

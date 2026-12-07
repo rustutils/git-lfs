@@ -1,7 +1,7 @@
-//! Integration tests for the API client, using wiremock to stand in for
-//! a real LFS server. These tests cover the full HTTP path: request
-//! building, header injection, JSON encoding, status-code handling, and
-//! response decoding.
+//! Tests of the API client against a wiremock server.
+//!
+//! They cover the whole HTTP path: building requests, adding headers,
+//! encoding JSON, handling status codes, and decoding responses.
 
 use std::sync::Arc;
 
@@ -21,8 +21,6 @@ fn client(server: &MockServer, auth: Auth) -> Client {
     let endpoint = Url::parse(&server.uri()).unwrap();
     Client::new(endpoint, auth)
 }
-
-// ---- batch ----------------------------------------------------------------
 
 #[tokio::test]
 async fn batch_download_happy_path() {
@@ -292,9 +290,9 @@ async fn auth_bearer_is_sent_on_the_wire() {
 
 #[tokio::test]
 async fn endpoint_with_subpath_preserves_prefix() {
-    // Endpoint = http://host/foo/bar.git/info/lfs (typical real-world shape).
-    // Per RFC 3986 join semantics, a relative subpath only joins cleanly
-    // when the base ends with a slash; the client adds one if needed.
+    // A typical endpoint: http://host/foo/bar.git/info/lfs. By RFC 3986, a
+    // relative path replaces the last segment of a base that doesn't end
+    // with a slash, so the client adds one.
     let server = MockServer::start().await;
     let endpoint = Url::parse(&format!("{}/foo/bar.git/info/lfs", server.uri())).unwrap();
     let client = Client::new(endpoint, Auth::None);
@@ -310,8 +308,6 @@ async fn endpoint_with_subpath_preserves_prefix() {
         .await
         .unwrap();
 }
-
-// ---- locks ---------------------------------------------------------------
 
 #[tokio::test]
 async fn create_lock_happy_path() {
@@ -585,8 +581,6 @@ async fn delete_lock_id_is_url_encoded() {
         .unwrap();
 }
 
-// ---- credential helper retry loop -----------------------------------------
-
 /// Stub `Helper` that hands out a static set of credentials and records
 /// every approve/reject call. Used by the tests below to verify the
 /// retry/approve/reject lifecycle without actually shelling out.
@@ -637,10 +631,10 @@ impl Helper for StubHelper {
     }
 }
 
-/// State machine for a server that 401s the first call (no auth) then
-/// 200s the second call when it sees the Basic header. Pure
-/// `respond_with` mocks can't differentiate by header content easily, so
-/// we hand-roll a `Respond`.
+/// A server that answers 401 without the Basic header and 200 with it.
+///
+/// wiremock's matchers can't easily tell requests apart by a header's
+/// value, so this is a `Respond` of its own.
 struct AuthGate {
     expected_basic: String,
     body_when_authed: serde_json::Value,
@@ -741,15 +735,14 @@ async fn batch_unauthorized_with_no_creds_returns_credentials_not_found() {
 
     let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let err = client.batch(&req).await.unwrap_err();
-    // Helper returned nothing for a 401 → surface upstream's
-    // "Git credentials for X not found" wording so callers don't see
-    // a bare 401 (which would render as "server returned status 401"
-    // and lose the "no helper had anything" signal).
+    // With nothing from the helper, the error is upstream's "Git
+    // credentials for X not found", so callers can tell it from a plain
+    // 401.
     assert!(
         matches!(err, ApiError::CredentialsNotFound { source: None, .. }),
         "expected CredentialsNotFound, got {err:?}"
     );
-    // Helper had nothing to give → no approve, no reject.
+    // Nothing was filled, so nothing is approved or rejected.
     assert_eq!(helper.approve_count(), 0);
     assert_eq!(helper.reject_count(), 0);
 }
@@ -830,12 +823,9 @@ async fn credentials_not_found_hides_the_url_password() {
 
 #[tokio::test]
 async fn batch_persistent_unauthorized_rejects_filled_creds() {
-    // Server always 401s, even with the right header. Helper hands out
-    // creds that the server doesn't accept → multi-attempt loop tries
-    // up to `MAX_AUTH_ATTEMPTS` more times after the anonymous send
-    // (each cycle rejects the just-filled creds), then surfaces
-    // `AuthAttemptsExceeded`. Reject count should match the number of
-    // filled-then-rejected cycles.
+    // The server always answers 401. After the anonymous send, the client
+    // fills and sends up to `MAX_AUTH_ATTEMPTS` more times, rejecting the
+    // credentials each time, and then fails with `AuthAttemptsExceeded`.
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/objects/batch"))
@@ -855,17 +845,13 @@ async fn batch_persistent_unauthorized_rejects_filled_creds() {
 
     let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
     let err = client.batch(&req).await.unwrap_err();
-    // Wrapped by TransferError::BatchResponse on the caller side, but
-    // at the api layer we surface the upstream-shaped "too many
-    // authentication attempts" variant.
     let err_str = err.to_string();
     assert!(
         err_str.contains("too many authentication attempts"),
         "expected too-many error, got: {err_str}"
     );
-    // Helper hands creds 3 times (one per non-final attempt after the
-    // anonymous probe); each cycle rejects them before re-filling,
-    // plus a final reject on overrun.
+    // The helper fills three times, once after each 401 but the last,
+    // and each of those is rejected.
     assert_eq!(
         helper.reject_count(),
         3,
@@ -876,10 +862,9 @@ async fn batch_persistent_unauthorized_rejects_filled_creds() {
 
 #[tokio::test]
 async fn second_request_reuses_filled_credentials_no_extra_fill() {
-    // After a successful 401→fill→200 round-trip, the next request should
-    // go straight out with the cached Basic header — proven here because
-    // the server's 200 path requires the header on the FIRST hit, with no
-    // 401 fallback configured.
+    // After a 401, a fill and a 200, the next request goes out with the
+    // Basic header right away. The second server has no 401 to fall back
+    // on, so it must.
     let server = MockServer::start().await;
     let basic = basic_value("alice", "hunter2");
     Mock::given(method("POST"))

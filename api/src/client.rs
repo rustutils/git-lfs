@@ -1,4 +1,3 @@
-use crate::CURL_LOG_TARGET;
 use std::sync::{Arc, Mutex};
 
 use git_lfs_creds::{Credentials, FillContext, Helper, Query};
@@ -10,16 +9,16 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use url::Url;
 
-use crate::Operation;
 use crate::auth::{Auth, verbose_header_line};
 use crate::error::{ApiError, ResponseError};
 use crate::redirect::send_with_redirects;
 use crate::ssh::{SharedSshResolver, SshAuth};
+use crate::{CURL_LOG_TARGET, Operation};
 
 /// `Content-Type` and `Accept` value for LFS API requests.
 ///
-/// The spec in `docs/api/batch.md` also allows a `charset=utf-8` parameter.
-/// We send the bare media type.
+/// The spec in `docs/api/batch.md` also allows a `charset=utf-8` parameter,
+/// which isn't sent.
 pub(crate) const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 
 /// Maximum number of authenticated sends per request.
@@ -192,10 +191,9 @@ impl Client {
         self
     }
 
-    /// Say that the endpoint is known to want Basic auth, as recorded in
-    /// `lfs.<url>.access` by an earlier run.
+    /// Say that the endpoint is known to want Basic auth.
     ///
-    /// When `true`, the helpers are asked for credentials before the first
+    /// An earlier run records that in `lfs.<url>.access`. When `true`, the helpers are asked for credentials before the first
     /// request, which saves the round trip of a 401. If they have none,
     /// the request goes out without.
     #[must_use]
@@ -205,9 +203,10 @@ impl Client {
     }
 
     /// Set how many times a batch request that fails to connect is sent
-    /// again, as for upstream's `lfs.transfer.maxRetries`. Default 8.
+    /// again, as for upstream's `lfs.transfer.maxRetries`.
     ///
-    /// Other requests aren't sent again, also as in upstream.
+    /// The default is 8. Other requests aren't sent again, also as in
+    /// upstream.
     #[must_use]
     pub fn with_batch_retries(mut self, retries: u32) -> Self {
         self.batch_retries = retries;
@@ -269,8 +268,8 @@ impl Client {
             })?;
             // Collapse repeated slashes in the path. The `lfs-ssh-echo`
             // test server returns hrefs like
-            // `http://host:port//repo.git/info/lfs`, because the path we
-            // pass to `git-lfs-authenticate` starts with a slash. Go's
+            // `http://host:port//repo.git/info/lfs`, because the path
+            // passed to `git-lfs-authenticate` starts with a slash. Go's
             // `http.ServeMux` answers those with a 301 to the cleaned
             // path. Cleaning it first saves that round trip.
             let path = u.path().to_owned();
@@ -454,7 +453,7 @@ impl Client {
     /// Returns the response on success, on any status other than 401, and
     /// on a 401 when no helper is attached. Matches upstream's `DoWithAuth`
     /// in `lfsapi/auth.go`, including the
-    /// `api: too many authentication attempts` trace under `GIT_TRACE`.
+    /// `api: too many authentication attempts` trace line.
     ///
     /// With `own_auth`, the request has an `Authorization` header from
     /// `git-lfs-authenticate`. The helpers aren't asked, and a 401 is
@@ -604,18 +603,6 @@ impl Client {
                 state = prev_state;
             }
 
-            // Out of attempts.
-            if attempt + 1 >= max {
-                if was_multistage {
-                    *self.filled.lock().unwrap() = None;
-                    *self.auth.lock().unwrap() = Auth::None;
-                } else {
-                    self.reject_filled().await;
-                }
-                log::trace!("api: too many authentication attempts");
-                return Err(ApiError::AuthAttemptsExceeded);
-            }
-
             // Rejecting clears the cached entry and makes netrc skip its
             // entry, so the next fill moves on to the next helper.
             // Multistage credentials are dropped without telling the
@@ -625,6 +612,12 @@ impl Client {
                 *self.auth.lock().unwrap() = Auth::None;
             } else {
                 self.reject_filled().await;
+            }
+
+            // Out of attempts.
+            if attempt + 1 >= max {
+                log::trace!("api: too many authentication attempts");
+                return Err(ApiError::AuthAttemptsExceeded);
             }
 
             let query = self.cred_query();
@@ -642,14 +635,8 @@ impl Client {
                         });
                     }
                 };
-            {
-                let mut auth = self.auth.lock().unwrap();
-                *auth = auth_from_creds(&creds);
-            }
-            {
-                let mut filled = self.filled.lock().unwrap();
-                *filled = Some((query.clone(), creds));
-            }
+            *self.auth.lock().unwrap() = auth_from_creds(&creds);
+            *self.filled.lock().unwrap() = Some((query, creds));
         }
 
         unreachable!("the loop returns or errors before exhausting max attempts")
@@ -676,17 +663,17 @@ impl Client {
     /// Approve the filled credentials, if any.
     async fn approve_filled(&self) {
         let snapshot = self.filled.lock().unwrap().clone();
-        if let (Some(helper), Some((q, c))) = (self.credentials.clone(), snapshot) {
+        if let (Some(helper), Some((query, creds))) = (self.credentials.clone(), snapshot) {
             // Failing to store the credentials shouldn't fail the API call.
-            let _ = approve_blocking(helper, q, c).await;
+            let _ = tokio::task::spawn_blocking(move || helper.approve(&query, &creds)).await;
         }
     }
 
     /// Reject the filled credentials, if any, and fall back to no auth.
     async fn reject_filled(&self) {
         let snapshot = self.filled.lock().unwrap().take();
-        if let (Some(helper), Some((q, c))) = (self.credentials.clone(), snapshot) {
-            let _ = reject_blocking(helper, q, c).await;
+        if let (Some(helper), Some((query, creds))) = (self.credentials.clone(), snapshot) {
+            let _ = tokio::task::spawn_blocking(move || helper.reject(&query, &creds)).await;
             *self.auth.lock().unwrap() = Auth::None;
         }
     }
@@ -695,16 +682,9 @@ impl Client {
 /// Collapse each run of slashes in a URL path to one slash.
 fn collapse_slashes(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
-    let mut last_was_slash = false;
     for c in path.chars() {
-        if c == '/' {
-            if !last_was_slash {
-                out.push('/');
-            }
-            last_was_slash = true;
-        } else {
+        if c != '/' || !out.ends_with('/') {
             out.push(c);
-            last_was_slash = false;
         }
     }
     out
@@ -765,7 +745,7 @@ pub(crate) async fn status_error(resp: Response) -> ApiError {
 
 /// Read the body of `resp`, decompressing it if it's gzipped.
 ///
-/// Under `GIT_TRACE`, a decompressed body is traced as upstream does.
+/// A decompressed body gets a trace line, as in upstream.
 pub(crate) async fn body_bytes(resp: Response) -> std::io::Result<Vec<u8>> {
     let gzipped = resp
         .headers()
@@ -804,36 +784,6 @@ async fn fill_for_endpoint(
             url: endpoint_str,
             source: Some(e),
         })
-}
-
-async fn approve_blocking(
-    helper: Arc<dyn Helper>,
-    query: Query,
-    creds: Credentials,
-) -> Result<(), ApiError> {
-    tokio::task::spawn_blocking(move || helper.approve(&query, &creds))
-        .await
-        .map_err(|source| ApiError::Task {
-            what: "credential helper",
-            source,
-        })?
-        .map(|_| ())
-        .map_err(ApiError::SaveCredentials)
-}
-
-async fn reject_blocking(
-    helper: Arc<dyn Helper>,
-    query: Query,
-    creds: Credentials,
-) -> Result<(), ApiError> {
-    tokio::task::spawn_blocking(move || helper.reject(&query, &creds))
-        .await
-        .map_err(|source| ApiError::Task {
-            what: "credential helper",
-            source,
-        })?
-        .map(|_| ())
-        .map_err(ApiError::EraseCredentials)
 }
 
 /// Turn filled credentials into an [`Auth`].
