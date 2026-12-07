@@ -663,7 +663,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             };
             match fetch::fetch(repo, &opts) {
                 Ok(outcome) => {
-                    if !outcome.report.failed.is_empty() {
+                    if !outcome.report.is_complete_success() {
                         eprintln!(
                             "error: failed to fetch some objects from '{}'",
                             outcome.endpoint
@@ -750,7 +750,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if outcome.aborted {
                 return Ok(2);
             }
-            if !outcome.report.failed.is_empty() {
+            if !outcome.report.is_complete_success() {
                 return Err(Box::new(SomeFailed::Upload));
             }
         }
@@ -776,7 +776,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             if outcome.aborted {
                 return Ok(2);
             }
-            if !outcome.report.failed.is_empty() {
+            if !outcome.report.is_complete_success() {
                 return Err(Box::new(SomeFailed::PrePush));
             }
         }

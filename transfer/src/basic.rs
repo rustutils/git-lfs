@@ -36,8 +36,8 @@ use crate::transfer::until_cancelled;
 const OCTET_STREAM: &str = "application/octet-stream";
 
 #[derive(Debug, Serialize)]
-struct VerifyBody<'a> {
-    oid: &'a str,
+struct VerifyBody {
+    oid: Oid,
     size: u64,
 }
 
@@ -46,7 +46,7 @@ struct VerifyBody<'a> {
 pub(crate) struct HttpJob<'a> {
     pub clients: &'a HttpClients,
     pub store: &'a Arc<Store>,
-    pub oid: &'a str,
+    pub oid: Oid,
     pub size: u64,
     /// For the extra headers, the download encoding, content type
     /// detection and the number of verify attempts.
@@ -89,7 +89,7 @@ pub(crate) async fn download(
     let store = job.store.clone();
     let extra_headers = job.config.extra_headers.as_ref();
     let encoding = job.config.download_encoding.as_ref();
-    let expected = Oid::from_hex(oid)?;
+    let expected = oid;
     let partial_path = store.incomplete_path(expected);
 
     // A partial file at least `size` long can't be resumed: it may be
@@ -135,7 +135,7 @@ pub(crate) async fn download(
     if let Some(range) = &range_header {
         req = req.header(RANGE, range);
         log::trace!(
-            "xfer: Attempting to resume download of {oid:?} from byte {}",
+            "xfer: Attempting to resume download of \"{oid}\" from byte {}",
             resume_offset.unwrap()
         );
     }
@@ -182,7 +182,7 @@ pub(crate) async fn download(
         && resp.status().as_u16() == 416
     {
         log::trace!(
-            "xfer: server rejected resume download request for {oid:?} from byte {offset}; re-downloading from start"
+            "xfer: server rejected resume download request for \"{oid}\" from byte {offset}; re-downloading from start"
         );
         let _ = std::fs::remove_file(&partial_path);
         return Box::pin(download(job, action, zstd_slot)).await;
@@ -198,7 +198,7 @@ pub(crate) async fn download(
         && content_range_start(&resp) != Some(offset)
     {
         log::trace!(
-            "xfer: failed to resume download for {oid:?} from byte {offset}: unexpected Content-Range. Re-downloading from start"
+            "xfer: failed to resume download for \"{oid}\" from byte {offset}: unexpected Content-Range. Re-downloading from start"
         );
         let _ = std::fs::remove_file(&partial_path);
         return Box::pin(download(job, action, zstd_slot)).await;
@@ -208,7 +208,7 @@ pub(crate) async fn download(
     if let Some(offset) = resume_offset
         && server_resumed
     {
-        log::trace!("xfer: server accepted resume download request: {oid:?} from byte {offset}");
+        log::trace!("xfer: server accepted resume download request: \"{oid}\" from byte {offset}");
     }
 
     let mut bytes_done: u64 = if server_resumed {
@@ -216,7 +216,6 @@ pub(crate) async fn download(
     } else {
         0
     };
-    let oid_owned = oid.to_owned();
     let events_clone = events.cloned();
     // On cancelling, the body ends early, so the writer below stops, and
     // what it wrote stays in the partial file.
@@ -227,10 +226,7 @@ pub(crate) async fn download(
             if let Ok(ref c) = chunk {
                 bytes_done += c.len() as u64;
                 if let Some(s) = &events_clone {
-                    let _ = s.send(Event::Progress {
-                        oid: oid_owned.clone(),
-                        bytes_done,
-                    });
+                    let _ = s.send(Event::Progress { oid, bytes_done });
                 }
             }
             chunk.map_err(std::io::Error::other)
@@ -509,12 +505,9 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| InvalidResponse::NoUploadAction {
-            oid: oid.to_owned(),
-        })?;
+        .ok_or(InvalidResponse::NoUploadAction { oid })?;
 
-    let oid_parsed = Oid::from_hex(oid)?;
-    let path = store.object_path(oid_parsed);
+    let path = store.object_path(oid);
 
     let action_has_content_type = upload_action
         .header
@@ -563,17 +556,13 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         let file = tokio::fs::File::open(&path)
             .await
             .map_err(|e| TransferError::ReadUpload(FileError::new(FileAction::Open, &path, e)))?;
-        let oid_owned = oid.to_owned();
         let events_clone = events.cloned();
         let mut bytes_done: u64 = 0;
         let stream = ReaderStream::new(file).map(move |chunk| {
             if let Ok(ref c) = chunk {
                 bytes_done += c.len() as u64;
                 if let Some(s) = &events_clone {
-                    let _ = s.send(Event::Progress {
-                        oid: oid_owned.clone(),
-                        bytes_done,
-                    });
+                    let _ = s.send(Event::Progress { oid, bytes_done });
                 }
             }
             chunk
@@ -752,7 +741,8 @@ pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), Tra
     } = *job;
     let extra_headers = job.config.extra_headers.as_ref();
     let max_attempts = job.config.max_verifies;
-    let short = oid.get(..7).unwrap_or(oid);
+    let oid_text = oid.to_string();
+    let short = &oid_text[..7];
     let http = &clients.for_url(&action.href)?;
     let extra = extra_for(extra_headers, &action.href);
     let mut request_auth =
@@ -792,7 +782,7 @@ pub(crate) async fn verify(job: &HttpJob<'_>, action: &Action) -> Result<(), Tra
 /// Send one verify request.
 async fn send_verify(
     http: &reqwest::Client,
-    oid: &str,
+    oid: Oid,
     size: u64,
     action: &Action,
     extra: &[(String, String)],

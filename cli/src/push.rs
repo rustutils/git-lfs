@@ -204,7 +204,7 @@ fn push_by_oid(
         let size = std::fs::metadata(&path).map(|m| m.len()).map_err(|_| {
             PushCommandError::Usage(format!("object {oid} not found in local LFS store"))
         })?;
-        to_upload.push(ObjectSpec::new(oid.to_string(), size));
+        to_upload.push(ObjectSpec::new(oid, size));
     }
 
     if opts.dry_run {
@@ -224,8 +224,8 @@ fn push_by_oid(
 
     let total = to_upload.len();
     let total_bytes: u64 = to_upload.iter().map(|s| s.size).sum();
-    let succeeded_bytes_lookup: HashMap<String, u64> =
-        to_upload.iter().map(|s| (s.oid.clone(), s.size)).collect();
+    let succeeded_bytes_lookup: HashMap<Oid, u64> =
+        to_upload.iter().map(|s| (s.oid, s.size)).collect();
 
     // When the whole upload fails, as when the batch request does, the
     // progress line is still printed, like upstream's meter.
@@ -251,9 +251,7 @@ fn push_by_oid(
         crate::humanize::format_bytes(succeeded_bytes),
     );
     let report = uploaded.map_err(PushCommandError::Fetch)?;
-    for (oid, err) in &report.failed {
-        eprint!("[{oid}] {}", crate::error::trace(err));
-    }
+    crate::fetch::print_failed(&report);
     Ok(PushOutcome {
         report,
         aborted: false,
@@ -262,7 +260,7 @@ fn push_by_oid(
 
 /// The objects an upload that failed had uploaded, as when a later batch
 /// request failed.
-fn uploaded_before(e: &git_lfs_filter::FetchError) -> &[String] {
+fn uploaded_before(e: &git_lfs_filter::FetchError) -> &[Oid] {
     match e.downcast_ref::<git_lfs_transfer::TransferError>() {
         Some(git_lfs_transfer::TransferError::Partial { report, .. }) => &report.succeeded,
         _ => &[],
@@ -380,7 +378,7 @@ pub(crate) fn upload_in_range_with_args(
     // checked against the server.
     let mut groups: Vec<RefObjects> = Vec::with_capacity(updates.len());
     let mut seen: HashSet<Oid> = HashSet::new();
-    let mut paths: HashMap<String, PathBuf> = HashMap::new();
+    let mut paths: HashMap<Oid, PathBuf> = HashMap::new();
     let mut corrupt: Vec<(ObjectSpec, Option<PathBuf>)> = Vec::new();
     for update in updates {
         let mut group = RefObjects {
@@ -401,11 +399,10 @@ pub(crate) fn upload_in_range_with_args(
                 if entry.size == 0 || !seen.insert(entry.oid) {
                     continue;
                 }
-                let oid_str = entry.oid.to_string();
                 if let Some(p) = entry.path.clone() {
-                    paths.entry(oid_str.clone()).or_insert(p);
+                    paths.entry(entry.oid).or_insert(p);
                 }
-                let spec = ObjectSpec::new(oid_str, entry.size);
+                let spec = ObjectSpec::new(entry.oid, entry.size);
                 if store.contains_with_size(entry.oid, entry.size) {
                     group.to_upload.push(spec);
                 } else if store.contains(entry.oid) {
@@ -579,10 +576,10 @@ pub(crate) fn upload_in_range_with_args(
         .map(|s| s.size)
         .sum();
     let total_bytes = to_upload_bytes + already_on_server_bytes;
-    let succeeded_bytes_lookup: HashMap<String, u64> = groups
+    let succeeded_bytes_lookup: HashMap<Oid, u64> = groups
         .iter()
         .flat_map(|g| &g.to_upload)
-        .map(|s| (s.oid.clone(), s.size))
+        .map(|s| (s.oid, s.size))
         .collect();
 
     // A ref whose upload fails doesn't stop the others, like upstream.
@@ -599,12 +596,9 @@ pub(crate) fn upload_in_range_with_args(
             }
             fetcher = fetcher.with_refspec(ref_of(&group));
             match fetcher.upload_many(group.to_upload) {
-                Ok(r) => {
-                    report.succeeded.extend(r.succeeded);
-                    report.failed.extend(r.failed);
-                }
+                Ok(r) => report.extend(r),
                 Err(e) => {
-                    report.succeeded.extend(uploaded_before(&e).iter().cloned());
+                    report.succeeded.extend(uploaded_before(&e));
                     upload_error.get_or_insert(e);
                 }
             }
@@ -632,14 +626,12 @@ pub(crate) fn upload_in_range_with_args(
         return Err(PushCommandError::Fetch(e));
     }
 
-    for (oid, err) in &report.failed {
-        eprint!("[{oid}] {}", crate::error::trace(err));
-    }
+    crate::fetch::print_failed(&report);
 
     // Corrupt objects fail the push even with `lfs.allowincompletepush`.
     // They're reported after the upload because t-push.sh expects the
     // healthy objects on the server, like upstream.
-    let aborted = !corrupt.is_empty() || !report.failed.is_empty();
+    let aborted = !corrupt.is_empty() || !report.is_complete_success();
     if !corrupt.is_empty() {
         report_left_out(&[], &corrupt, false);
     }

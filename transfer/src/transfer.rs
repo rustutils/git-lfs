@@ -1,5 +1,6 @@
 //! The transfer queue: batch request, then concurrent object transfers.
 
+use git_lfs_pointer::Oid;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -268,7 +269,7 @@ impl Transfer {
         session: &mut Session,
     ) -> Result<Report, TransferError> {
         let mut report = Report::default();
-        let mut retries: HashMap<String, RetryState> = HashMap::new();
+        let mut retries: HashMap<Oid, RetryState> = HashMap::new();
         let mut waiting: Vec<(Instant, ObjectSpec)> = Vec::new();
         let mut next = objects;
         loop {
@@ -276,7 +277,10 @@ impl Transfer {
                 .run_batch(dir, next, r#ref.clone(), events.clone(), session)
                 .await
             {
-                Ok(results) => results,
+                Ok((results, unknown)) => {
+                    report.unknown.extend(unknown);
+                    results
+                }
                 Err(e) => return Err(TransferError::partial(e, report)),
             };
             // Once cancelled, nothing is retried, and the objects that
@@ -286,9 +290,7 @@ impl Transfer {
                 match result {
                     Ok(()) => {
                         if let Some(s) = &events {
-                            let _ = s.send(Event::Completed {
-                                oid: spec.oid.clone(),
-                            });
+                            let _ = s.send(Event::Completed { oid: spec.oid });
                         }
                         report.succeeded.push(spec.oid);
                     }
@@ -304,7 +306,7 @@ impl Transfer {
                             None => {
                                 if let Some(s) = &events {
                                     let _ = s.send(Event::Failed {
-                                        oid: spec.oid.clone(),
+                                        oid: spec.oid,
                                         error: err.to_string(),
                                     });
                                 }
@@ -344,10 +346,10 @@ impl Transfer {
         &self,
         spec: &ObjectSpec,
         err: &TransferError,
-        retries: &mut HashMap<String, RetryState>,
+        retries: &mut HashMap<Oid, RetryState>,
     ) -> Option<Duration> {
         let config = &self.config;
-        let state = retries.entry(spec.oid.clone()).or_insert(RetryState {
+        let state = retries.entry(spec.oid).or_insert(RetryState {
             attempts: 0,
             backoff: config.initial_backoff,
         });
@@ -359,7 +361,7 @@ impl Transfer {
         if let Some(wait) = server_delay
             && wait > config.max_retry_time
         {
-            trace_retry_refused(&spec.oid, wait, config.max_retry_time);
+            trace_retry_refused(spec.oid, wait, config.max_retry_time);
             return None;
         }
         let delay = server_delay.unwrap_or_else(|| jittered(state.backoff, state.attempts));
@@ -367,17 +369,16 @@ impl Transfer {
         if server_delay.is_none() {
             state.backoff = (state.backoff * 2).min(config.backoff_max);
         }
-        emit_retry_trace(&spec.oid, spec.size, state.attempts, delay, err);
+        emit_retry_trace(spec.oid, spec.size, state.attempts, delay, err);
         Some(delay)
     }
 
     /// Send one batch request for `objects` and make one attempt at each
     /// object in the response.
     ///
-    /// Returns each object's outcome, including objects the response
-    /// didn't ask for, which fail with
-    /// [`UnknownOid`](TransferError::UnknownOid). Emits `Started` the first
-    /// time an object starts. The caller emits `Completed` or `Failed`.
+    /// Returns each requested object's outcome, and the OIDs in the
+    /// response that weren't requested. Emits `Started` the first time an
+    /// object starts. The caller emits `Completed` or `Failed`.
     async fn run_batch(
         &self,
         dir: Dir,
@@ -385,11 +386,10 @@ impl Transfer {
         r#ref: Option<Ref>,
         events: Option<UnboundedSender<Event>>,
         session: &mut Session,
-    ) -> Result<Vec<(ObjectSpec, Result<(), TransferError>)>, TransferError> {
+    ) -> Result<(Vec<(ObjectSpec, Result<(), TransferError>)>, Vec<String>), TransferError> {
         // Some servers, including the upstream test server, omit `size`
         // from the response. Fill it back in from the request.
-        let req_sizes: HashMap<String, u64> =
-            objects.iter().map(|o| (o.oid.clone(), o.size)).collect();
+        let req_sizes: HashMap<Oid, u64> = objects.iter().map(|o| (o.oid, o.size)).collect();
 
         // Largest objects first, so they start early and small ones fill
         // in around them. Upstream sends the batch in the same order, and
@@ -415,7 +415,7 @@ impl Transfer {
             _ if standalone.is_some() => BatchResponse::new(
                 req.objects
                     .iter()
-                    .map(|o| ObjectResult::new(&o.oid, o.size))
+                    .map(|o| ObjectResult::new(o.oid, o.size))
                     .collect(),
             ),
             Backend::Http { api, .. } => {
@@ -478,16 +478,21 @@ impl Transfer {
                 .cloned()
                 .collect::<std::collections::VecDeque<_>>(),
         ));
-        let mut join: JoinSet<(String, Result<(), TransferError>)> = JoinSet::new();
+        let mut join: JoinSet<(Oid, Result<(), TransferError>)> = JoinSet::new();
 
         let mut results = Vec::new();
+        let mut unknown = Vec::new();
         // An object the server leaves out has neither succeeded nor
         // failed, so a caller that only looks at failures would take it
         // for done. Count it as failed.
-        let answered: HashSet<&str> = resp.objects.iter().map(|o| o.oid.as_str()).collect();
-        for (oid, size) in &req_sizes {
-            if !answered.contains(oid.as_str()) {
-                let spec = ObjectSpec::new(oid.clone(), *size);
+        let answered: HashSet<Oid> = resp
+            .objects
+            .iter()
+            .filter_map(|o| o.oid.as_ref().ok().copied())
+            .collect();
+        for (&oid, &size) in &req_sizes {
+            if !answered.contains(&oid) {
+                let spec = ObjectSpec::new(oid, size);
                 results.push((spec, Err(TransferError::NotInResponse)));
             }
         }
@@ -495,21 +500,23 @@ impl Transfer {
         for mut obj in resp.objects {
             // An object listed twice is transferred once. Two transfers at
             // once would write the same partial file.
-            if !seen.insert(obj.oid.clone()) {
+            if !seen.insert(obj.oid_text().into_owned()) {
                 continue;
             }
             // Only act on objects this batch asked for, as upstream does.
             // An upload of any other OID would send whatever the store has
             // under it.
-            if !req_sizes.contains_key(&obj.oid) {
-                let spec = ObjectSpec::new(obj.oid, obj.size);
-                results.push((spec, Err(TransferError::UnknownOid)));
+            let requested = obj
+                .oid
+                .as_ref()
+                .ok()
+                .and_then(|oid| req_sizes.get_key_value(oid));
+            let Some((&oid, &size)) = requested else {
+                unknown.push(obj.oid_text().into_owned());
                 continue;
-            }
-            if obj.size == 0
-                && let Some(s) = req_sizes.get(&obj.oid)
-            {
-                obj.size = *s;
+            };
+            if obj.size == 0 {
+                obj.size = size;
             }
             if let Some(actions) = obj.actions.as_mut() {
                 if let Some(rewriter) = &self.config.url_rewriter
@@ -549,7 +556,7 @@ impl Transfer {
             // The adapter started in the first round keeps running for
             // the retries.
             let custom_workers = custom.and(session.workers.clone());
-            let announce = session.started.insert(obj.oid.clone());
+            let announce = session.started.insert(oid);
             let permit_src = limit.clone();
             let free_slots = free_slots.clone();
             let backend = self.backend.clone();
@@ -561,7 +568,6 @@ impl Transfer {
                 let _permit = permit_src.acquire_owned().await.expect("semaphore live");
                 // There's a slot for each permit.
                 let slot = free_slots.lock().unwrap().pop_front();
-                let oid = obj.oid.clone();
                 let round = Round {
                     dir,
                     backend: &backend,
@@ -572,7 +578,7 @@ impl Transfer {
                     events: events.as_ref(),
                     cancel: &cancel,
                 };
-                let result = round.process(obj, slot.as_ref(), announce).await;
+                let result = round.process(oid, obj, slot.as_ref(), announce).await;
                 if let Some(slot) = slot {
                     free_slots.lock().unwrap().push_back(slot);
                 }
@@ -585,7 +591,7 @@ impl Transfer {
             let size = req_sizes.get(&oid).copied().unwrap_or(0);
             results.push((ObjectSpec::new(oid, size), result));
         }
-        Ok(results)
+        Ok((results, unknown))
     }
 
     /// Send a batch request, retrying like an object transfer.
@@ -620,7 +626,7 @@ impl Transfer {
                         && wait > self.config.max_retry_time
                     {
                         for obj in &req.objects {
-                            trace_retry_refused(&obj.oid, wait, self.config.max_retry_time);
+                            trace_retry_refused(obj.oid, wait, self.config.max_retry_time);
                         }
                         return Err(TransferError::BatchResponse(Box::new(e)));
                     }
@@ -661,7 +667,7 @@ struct Session {
     /// so concurrent downloads get different slots.
     zstd_slots: Vec<basic::ZstdSlot>,
     /// OIDs that have had their `Started` event.
-    started: HashSet<String>,
+    started: HashSet<Oid>,
 }
 
 impl Session {
@@ -718,6 +724,7 @@ impl Round<'_> {
     /// or `Failed`, or retries the object in a new batch.
     async fn process(
         &self,
+        oid: Oid,
         obj: ObjectResult,
         zstd_slot: Option<&basic::ZstdSlot>,
         announce: bool,
@@ -738,7 +745,7 @@ impl Round<'_> {
 
         if announce && let Some(s) = events {
             let _ = s.send(Event::Started {
-                oid: obj.oid.clone(),
+                oid,
                 size: obj.size,
             });
         }
@@ -747,10 +754,10 @@ impl Round<'_> {
 
         // The adapter stops by itself, with `terminate`.
         if let Some(workers) = custom {
-            return self.process_custom(workers, &transport, &obj).await;
+            return self.process_custom(workers, &transport, oid, &obj).await;
         }
 
-        let job = |http| http_job(http, store, config, &obj, events, cancel);
+        let job = |http| http_job(http, store, config, oid, &obj, events, cancel);
         match (dir, &obj.actions) {
             (Dir::Download, Some(actions)) => {
                 let action = actions
@@ -768,7 +775,7 @@ impl Round<'_> {
                         let download = ssh::download(
                             pool.clone(),
                             store.clone(),
-                            &obj.oid,
+                            oid,
                             obj.size,
                             action,
                             events.cloned(),
@@ -794,7 +801,7 @@ impl Round<'_> {
                             ssh::upload(
                                 pool.clone(),
                                 store.clone(),
-                                &obj.oid,
+                                oid,
                                 obj.size,
                                 actions,
                                 events.cloned(),
@@ -819,6 +826,7 @@ impl Round<'_> {
         &self,
         workers: &Workers,
         transport: &Transport,
+        oid: Oid,
         obj: &ObjectResult,
     ) -> Result<(), TransferError> {
         let Self {
@@ -841,7 +849,7 @@ impl Round<'_> {
                     check_not_expired("download", action)?;
                 }
                 workers
-                    .download(store.clone(), &obj.oid, obj.size, action, events)
+                    .download(store.clone(), oid, obj.size, action, events)
                     .await
             }
             Dir::Upload => {
@@ -857,12 +865,10 @@ impl Round<'_> {
                 if let Some(v) = verify {
                     check_not_expired("verify", v)?;
                 }
-                workers
-                    .upload(store, &obj.oid, obj.size, action, events)
-                    .await?;
+                workers.upload(store, oid, obj.size, action, events).await?;
                 match (verify, transport) {
                     (Some(v), Transport::Http(http)) => {
-                        let job = http_job(http, store, config, obj, events, self.cancel);
+                        let job = http_job(http, store, config, oid, obj, events, self.cancel);
                         until_cancelled(self.cancel, basic::verify(&job, v)).await
                     }
                     _ => Ok(()),
@@ -877,6 +883,7 @@ fn http_job<'a>(
     http: &'a HttpTransport,
     store: &'a Arc<Store>,
     config: &'a TransferConfig,
+    oid: Oid,
     obj: &'a ObjectResult,
     events: Option<&'a UnboundedSender<Event>>,
     cancel: &'a CancellationToken,
@@ -884,7 +891,7 @@ fn http_job<'a>(
     basic::HttpJob {
         clients: &http.http,
         store,
-        oid: &obj.oid,
+        oid,
         size: obj.size,
         config,
         auth: action_auth(config, obj),
@@ -935,9 +942,9 @@ fn check_not_expired(rel: &str, action: &git_lfs_api::Action) -> Result<(), Tran
 
 /// Log under `GIT_TRACE` that a `Retry-After` delay was too long, in
 /// upstream's format.
-fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
+fn trace_retry_refused(oid: Oid, wait: Duration, max: Duration) {
     log::trace!(
-        "tq: refusing to retry {oid:?}, retry after {:.0}s exceeds maximum {}s",
+        "tq: refusing to retry \"{oid}\", retry after {:.0}s exceeds maximum {}s",
         wait.as_secs_f64(),
         max.as_secs()
     );
@@ -948,7 +955,7 @@ fn trace_retry_refused(oid: &str, wait: Duration, max: Duration) {
 /// Upstream logs `tq: retrying object` and `tq: enqueue retry` from
 /// separate steps of its queue, and its tests match both, so each retry
 /// prints both lines.
-fn emit_retry_trace(oid: &str, size: u64, count: u32, delay: Duration, err: &TransferError) {
+fn emit_retry_trace(oid: Oid, size: u64, count: u32, delay: Duration, err: &TransferError) {
     let secs = delay.as_secs_f64();
     if err.retry_after().is_some() {
         log::trace!("tq: retrying object {oid} after {secs:.2}s");
@@ -956,7 +963,7 @@ fn emit_retry_trace(oid: &str, size: u64, count: u32, delay: Duration, err: &Tra
         log::trace!("tq: retrying object {oid}: {err}");
     }
     // For a hex OID, {:?} quotes like Go's %q.
-    log::trace!("tq: enqueue retry #{count} after {secs:.2}s for {oid:?} (size: {size}): {err}");
+    log::trace!("tq: enqueue retry #{count} after {secs:.2}s for \"{oid}\" (size: {size}): {err}");
 }
 
 #[cfg(test)]

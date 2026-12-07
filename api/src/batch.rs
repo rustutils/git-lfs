@@ -11,7 +11,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::client::Client;
 use crate::error::ApiError;
+use crate::lenient::Unparsed;
 use crate::models::Ref;
+use git_lfs_pointer::Oid;
 
 /// Deserialize an object size, rejecting negative values.
 ///
@@ -28,19 +30,16 @@ pub use git_lfs_creds::Operation;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ObjectSpec {
-    /// Object ID, the SHA-256 of the content as lowercase hex.
-    pub oid: String,
+    /// Object ID, the SHA-256 of the content.
+    pub oid: Oid,
     /// Size of the object in bytes.
     pub size: u64,
 }
 
 impl ObjectSpec {
     /// An object to request, by OID and size.
-    pub fn new(oid: impl Into<String>, size: u64) -> Self {
-        Self {
-            oid: oid.into(),
-            size,
-        }
+    pub fn new(oid: Oid, size: u64) -> Self {
+        Self { oid, size }
     }
 }
 
@@ -119,7 +118,11 @@ pub struct BatchResponse {
 #[non_exhaustive]
 pub struct ObjectResult {
     /// OID of the matching [`ObjectSpec`].
-    pub oid: String,
+    ///
+    /// An `Err` holds what the server sent when that isn't an OID, so one
+    /// bad object doesn't fail the whole response.
+    #[serde(with = "crate::lenient")]
+    pub oid: Result<Oid, Unparsed<Oid>>,
     /// Size in bytes.
     ///
     /// The spec requires it, but some servers (including upstream's test
@@ -157,13 +160,30 @@ impl BatchResponse {
 
 impl ObjectResult {
     /// A result for an object, with no actions and no error.
-    pub fn new(oid: impl Into<String>, size: u64) -> Self {
+    pub fn new(oid: Oid, size: u64) -> Self {
         Self {
-            oid: oid.into(),
+            oid: Ok(oid),
             size,
             authenticated: None,
             actions: None,
             error: None,
+        }
+    }
+
+    /// Like [`new`](Self::new), for an OID as a server sent it, which
+    /// needn't be valid.
+    pub fn with_oid_text(oid: impl Into<String>, size: u64) -> Self {
+        Self {
+            oid: Unparsed::parse(oid.into()),
+            ..Self::new(Oid::EMPTY, size)
+        }
+    }
+
+    /// The OID as the server sent it, valid or not.
+    pub fn oid_text(&self) -> std::borrow::Cow<'_, str> {
+        match &self.oid {
+            Ok(oid) => oid.to_string().into(),
+            Err(unparsed) => unparsed.raw.as_str().into(),
         }
     }
 }
@@ -305,7 +325,7 @@ mod tests {
 
     #[test]
     fn request_skips_empty_optional_fields() {
-        let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+        let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new(Oid::EMPTY, 10)]);
         let v = serde_json::to_value(&req).unwrap();
         assert!(v.get("transfers").is_none());
         assert!(v.get("ref").is_none());
@@ -390,6 +410,23 @@ mod tests {
             ..Default::default()
         };
         assert!(!action.is_expired_within(SystemTime::now(), Duration::from_secs(5)));
+    }
+
+    /// A malformed OID is kept as the server sent it, and written back
+    /// the same.
+    #[test]
+    fn keeps_an_oid_that_does_not_parse() {
+        let body = format!(
+            r#"{{"objects":[{{"oid":"1111111","size":1}},{{"oid":"{}","size":2}}]}}"#,
+            Oid::EMPTY
+        );
+        let resp: BatchResponse = serde_json::from_str(&body).unwrap();
+        let unparsed = resp.objects[0].oid.as_ref().unwrap_err();
+        assert_eq!(unparsed.raw, "1111111");
+        assert!(std::error::Error::source(unparsed).is_some());
+        assert_eq!(resp.objects[1].oid, Ok(Oid::EMPTY));
+        assert_eq!(serde_json::to_string(&resp).unwrap(), body);
+        assert_eq!(resp.objects[0], ObjectResult::with_oid_text("1111111", 1));
     }
 
     #[test]

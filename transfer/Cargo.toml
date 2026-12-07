@@ -18,7 +18,7 @@ git-lfs-api     = { workspace = true }
 git-lfs-creds   = { workspace = true }
 git-lfs-git     = { workspace = true }
 git-lfs-store   = { workspace = true }
-git-lfs-pointer = { workspace = true }
+git-lfs-pointer = { workspace = true, features = ["serde"] }
 
 fastrand   = "2"
 flate2     = { workspace = true }

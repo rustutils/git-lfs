@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 /// A SHA-256 object identifier.
 ///
 /// Displayed as 64 lowercase hex characters, the only form [`Oid::from_hex`]
-/// accepts.
+/// accepts. With the `serde` feature, it serializes as that string.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Oid([u8; 32]);
 
@@ -85,6 +85,21 @@ impl FromStr for Oid {
     type Err = OidParseError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Oid::from_hex(s)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for Oid {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for Oid {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let hex = String::deserialize(deserializer)?;
+        Oid::from_hex(&hex).map_err(serde::de::Error::custom)
     }
 }
 
@@ -271,6 +286,18 @@ mod tests {
             Oid::from_hex("é"),
             Err(OidParseError::InvalidCharacter('é'))
         );
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn serializes_as_its_hex_string() {
+        let hex = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
+        let json = format!("\"{hex}\"");
+        let oid: Oid = serde_json::from_str(&json).unwrap();
+        assert_eq!(oid.to_string(), hex);
+        assert_eq!(serde_json::to_string(&oid).unwrap(), json);
+        let err = serde_json::from_str::<Oid>("\"abc\"").unwrap_err();
+        assert!(err.to_string().contains("64 hex characters"), "{err}");
     }
 
     #[test]

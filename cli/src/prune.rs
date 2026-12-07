@@ -251,14 +251,11 @@ fn verify_prunable(
     )?;
     let specs: Vec<ObjectSpec> = prunable
         .iter()
-        .map(|(oid, size)| ObjectSpec::new(oid.to_string(), *size))
+        .map(|(oid, size)| ObjectSpec::new(*oid, *size))
         .collect();
     let verified: HashSet<Oid> = fetcher
         .check_server_can_download(specs)
-        .map_err(PruneError::Verify)?
-        .iter()
-        .filter_map(|s| s.parse().ok())
-        .collect();
+        .map_err(PruneError::Verify)?;
     let verify_count = verified.len();
 
     // With `verify_unreachable`, every missing object counts, so there's

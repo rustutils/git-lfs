@@ -8,6 +8,8 @@ of extensions. This crate parses and encodes that format, and computes the OID
 of a buffer or a stream. It never touches the filesystem or Git. The
 [spec](../docs/spec.md) has the full grammar.
 
+With the `serde` feature, an OID serializes as its hex string.
+
 Parsing is lenient: CRLF line endings, whitespace at the start or end,
 unsorted extensions, and older version URLs are accepted. Encoding always
 produces the canonical form. Each parsed pointer records whether its input was

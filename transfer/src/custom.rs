@@ -126,7 +126,7 @@ impl Workers {
     pub(crate) async fn download(
         &self,
         store: Arc<Store>,
-        oid: &str,
+        oid: Oid,
         size: u64,
         action: Option<&Action>,
         events: Option<&UnboundedSender<Event>>,
@@ -141,9 +141,9 @@ impl Workers {
         let path = self.transfer(&request, events).await?;
         let path = path.ok_or_else(|| CustomError::NoPath {
             name: self.adapter.name.clone(),
-            oid: oid.to_owned(),
+            oid,
         })?;
-        let expected = Oid::from_hex(oid)?;
+        let expected = oid;
         // The store hashes the file, so a bad download isn't kept.
         let result = tokio::task::spawn_blocking(move || {
             let inserted = match std::fs::File::open(&path) {
@@ -170,12 +170,12 @@ impl Workers {
     pub(crate) async fn upload(
         &self,
         store: &Store,
-        oid: &str,
+        oid: Oid,
         size: u64,
         action: Option<&Action>,
         events: Option<&UnboundedSender<Event>>,
     ) -> Result<(), TransferError> {
-        let path = store.object_path(Oid::from_hex(oid)?);
+        let path = store.object_path(oid);
         let request = TransferRequest {
             event: "upload",
             oid,
@@ -383,10 +383,12 @@ impl Worker {
         self.send(request).await?;
         loop {
             let reply = self.receive().await?;
-            if reply.oid != request.oid && matches!(reply.event.as_str(), "progress" | "complete") {
+            if reply.oid != request.oid.to_string()
+                && matches!(reply.event.as_str(), "progress" | "complete")
+            {
                 return Err(CustomError::UnexpectedOid {
                     got: reply.oid,
-                    expected: request.oid.to_owned(),
+                    expected: request.oid,
                 }
                 .into());
             }
@@ -394,7 +396,7 @@ impl Worker {
                 "progress" => {
                     if let Some(s) = events {
                         let _ = s.send(Event::Progress {
-                            oid: request.oid.to_owned(),
+                            oid: request.oid,
                             bytes_done: reply.bytes_so_far,
                         });
                     }
@@ -402,7 +404,7 @@ impl Worker {
                 "complete" => {
                     return Ok(match reply.error {
                         Some(error) => Err(CustomError::Transfer {
-                            oid: request.oid.to_owned(),
+                            oid: request.oid,
                             error,
                         }
                         .into()),
@@ -468,7 +470,7 @@ struct InitRequest<'a> {
 #[derive(Serialize)]
 struct TransferRequest<'a> {
     event: &'static str,
-    oid: &'a str,
+    oid: Oid,
     size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<&'a Path>,
@@ -533,17 +535,17 @@ pub enum CustomError {
         error: AdapterError,
     },
     /// The adapter reported an error for an object.
-    #[error("error transferring {oid:?}: {error}")]
-    Transfer { oid: String, error: AdapterError },
+    #[error("error transferring \"{oid}\": {error}")]
+    Transfer { oid: Oid, error: AdapterError },
     /// The adapter answered about another object.
-    #[error("unexpected OID {got:?} in response, expecting {expected:?}")]
-    UnexpectedOid { got: String, expected: String },
+    #[error("unexpected OID {got:?} in response, expecting \"{expected}\"")]
+    UnexpectedOid { got: String, expected: Oid },
     /// The adapter sent an event that isn't part of the protocol.
     #[error("invalid message {event:?} from custom adapter {name:?}")]
     InvalidMessage { event: String, name: String },
     /// The adapter finished a download without saying where the file is.
     #[error("custom adapter {name:?} sent no path for {oid}")]
-    NoPath { name: String, oid: String },
+    NoPath { name: String, oid: Oid },
     /// The file the adapter downloaded can't be stored.
     #[error("downloaded file failed checks")]
     FailedChecks {

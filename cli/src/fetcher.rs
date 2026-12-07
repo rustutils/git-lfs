@@ -28,7 +28,7 @@ use git_lfs_creds::{
 use git_lfs_filter::FetchError;
 use git_lfs_git::endpoint::SshInfo;
 use git_lfs_git::{Config, ConfigScope};
-use git_lfs_pointer::Pointer;
+use git_lfs_pointer::{Oid, Pointer};
 use git_lfs_store::Store;
 use git_lfs_transfer::backend::{HttpTransport, SshBackend};
 use git_lfs_transfer::sshtransfer::connection::{ConnectionError, Metadata as PoolMetadata};
@@ -73,14 +73,14 @@ pub struct LfsFetcher {
     /// no LFS server to check locks with.
     standalone: bool,
     /// File names for objects, by OID, for the `GIT_LFS_PROGRESS` log.
-    progress_names: Mutex<HashMap<String, String>>,
+    progress_names: Mutex<HashMap<Oid, String>>,
 }
 
 /// An object [`LfsFetcher::fetch`] couldn't download.
 #[derive(Debug, thiserror::Error)]
 #[error("download failed for {oid}")]
 pub struct DownloadFailed {
-    oid: String,
+    oid: Oid,
     #[source]
     source: git_lfs_transfer::TransferError,
 }
@@ -213,10 +213,10 @@ impl LfsFetcher {
 
     /// Name the objects in the `GIT_LFS_PROGRESS` log by these paths,
     /// keyed by OID. Objects without one are named by their OID.
-    pub fn set_progress_names<P: AsRef<Path>>(&self, names: &HashMap<String, P>) {
+    pub fn set_progress_names<P: AsRef<Path>>(&self, names: &HashMap<Oid, P>) {
         let mut map = self.progress_names.lock().unwrap();
         for (oid, path) in names {
-            map.insert(oid.clone(), path.as_ref().to_string_lossy().into_owned());
+            map.insert(*oid, path.as_ref().to_string_lossy().into_owned());
         }
     }
 
@@ -244,9 +244,9 @@ impl LfsFetcher {
         let consume = async move {
             use git_lfs_transfer::Event;
             // Each object's number, size, and the bytes last logged.
-            let mut started: HashMap<String, (usize, u64, u64)> = HashMap::new();
+            let mut started: HashMap<Oid, (usize, u64, u64)> = HashMap::new();
             while let Some(e) = rx.recv().await {
-                let name = |oid: &str| names.get(oid).cloned().unwrap_or_else(|| oid.to_owned());
+                let name = |oid: Oid| names.get(&oid).cloned().unwrap_or_else(|| oid.to_string());
                 match e {
                     Event::Started { oid, size } => {
                         let n = started.len() + 1;
@@ -257,7 +257,7 @@ impl LfsFetcher {
                             // A compressed body counts its compressed
                             // bytes, which can pass the size.
                             let done = bytes_done.min(*size);
-                            log.line(event, *n, count, done, Some(*size), &name(&oid));
+                            log.line(event, *n, count, done, Some(*size), &name(oid));
                             *logged = done;
                         }
                     }
@@ -265,7 +265,7 @@ impl LfsFetcher {
                         if let Some((n, size, logged)) = started.get(&oid)
                             && logged != size
                         {
-                            log.line(event, *n, count, *size, Some(*size), &name(&oid));
+                            log.line(event, *n, count, *size, Some(*size), &name(oid));
                         }
                     }
                     // A failure, or a kind of event this log doesn't show.
@@ -315,8 +315,7 @@ impl LfsFetcher {
     /// The smudge filter, checkout, and the merge driver call this for
     /// objects missing from the store.
     pub fn fetch(&self, pointer: &Pointer) -> Result<(), FetchError> {
-        let report =
-            self.download_many(vec![ObjectSpec::new(pointer.oid.to_string(), pointer.size)])?;
+        let report = self.download_many(vec![ObjectSpec::new(pointer.oid, pointer.size)])?;
         if let Some((oid, source)) = report.failed.into_iter().next() {
             return Err(Box::new(DownloadFailed { oid, source }));
         }
@@ -402,7 +401,7 @@ impl LfsFetcher {
     /// The server says it has an object by returning it with neither
     /// actions nor an error. push uses this to tell objects missing only
     /// locally from objects missing on both sides.
-    pub fn check_server_has(&self, specs: Vec<ObjectSpec>) -> Result<HashSet<String>, FetchError> {
+    pub fn check_server_has(&self, specs: Vec<ObjectSpec>) -> Result<HashSet<Oid>, FetchError> {
         // A standalone agent has no server to ask, so nothing counts.
         if specs.is_empty() || self.standalone {
             return Ok(HashSet::new());
@@ -412,7 +411,7 @@ impl LfsFetcher {
             .objects
             .into_iter()
             .filter(|o| o.actions.is_none() && o.error.is_none())
-            .map(|o| o.oid)
+            .flat_map(|o| o.oid)
             .collect())
     }
 
@@ -424,7 +423,7 @@ impl LfsFetcher {
     pub fn check_server_can_download(
         &self,
         specs: Vec<ObjectSpec>,
-    ) -> Result<HashSet<String>, FetchError> {
+    ) -> Result<HashSet<Oid>, FetchError> {
         // A standalone agent has no server to ask, so nothing counts.
         if specs.is_empty() || self.standalone {
             return Ok(HashSet::new());
@@ -434,7 +433,7 @@ impl LfsFetcher {
             .objects
             .into_iter()
             .filter(|o| o.actions.is_some() && o.error.is_none())
-            .map(|o| o.oid)
+            .flat_map(|o| o.oid)
             .collect())
     }
 

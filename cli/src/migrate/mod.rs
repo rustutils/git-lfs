@@ -91,7 +91,7 @@ pub enum MigrateError {
     /// An object to export failed to download.
     #[error("can't download object {oid}")]
     DownloadObject {
-        oid: String,
+        oid: git_lfs_pointer::Oid,
         #[source]
         source: Box<git_lfs_transfer::TransferError>,
     },

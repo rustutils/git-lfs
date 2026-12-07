@@ -9,6 +9,7 @@
 //! The access mode belongs to the action URL up to the object's OID, such
 //! as `https://host/storage/` for `https://host/storage/<oid>?token=x`.
 
+use git_lfs_pointer::Oid;
 use std::sync::Arc;
 
 /// Supplies and records credentials for action URLs.
@@ -47,10 +48,10 @@ impl RequestAuth {
     pub(crate) async fn start(
         auth: Option<&Arc<dyn ActionAuth>>,
         request_url: &str,
-        oid: &str,
+        oid: Oid,
     ) -> Self {
         let access_url = request_url
-            .split_once(oid)
+            .split_once(oid.to_string().as_str())
             .map_or(request_url, |(prefix, _)| prefix)
             .to_owned();
         let mut state = Self {
@@ -138,13 +139,14 @@ mod tests {
         }
     }
 
-    const URL: &str = "https://host/storage/abc123?token=1";
+    /// The action URL of the object [`Oid::EMPTY`].
+    const URL: &str = "https://host/storage/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855?token=1";
 
     #[tokio::test]
     async fn a_401_without_credentials_retries_once_with_them() {
         let fake = Arc::new(Fake::default());
         let auth: Arc<dyn ActionAuth> = fake.clone();
-        let mut state = RequestAuth::start(Some(&auth), URL, "abc123").await;
+        let mut state = RequestAuth::start(Some(&auth), URL, Oid::EMPTY).await;
         assert_eq!(state.header(), None);
         assert!(state.retry_after(401).await);
         assert_eq!(state.header(), Some("Basic x"));
@@ -164,7 +166,7 @@ mod tests {
         let fake = Arc::new(Fake::default());
         *fake.basic.lock().unwrap() = true;
         let auth: Arc<dyn ActionAuth> = fake.clone();
-        let mut state = RequestAuth::start(Some(&auth), URL, "abc123").await;
+        let mut state = RequestAuth::start(Some(&auth), URL, Oid::EMPTY).await;
         assert_eq!(state.header(), Some("Basic x"));
         assert!(!state.retry_after(401).await);
         assert_eq!(fake.calls.lock().unwrap().last().unwrap(), "outcome false");
@@ -172,7 +174,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_auth_nothing_happens() {
-        let mut state = RequestAuth::start(None, URL, "abc123").await;
+        let mut state = RequestAuth::start(None, URL, Oid::EMPTY).await;
         assert_eq!(state.header(), None);
         assert!(!state.retry_after(401).await);
     }

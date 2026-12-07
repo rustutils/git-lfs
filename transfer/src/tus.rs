@@ -45,11 +45,10 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
         ..
     } = *job;
     let extra_headers = job.config.extra_headers.as_ref();
-    let action = actions.upload.as_ref().ok_or_else(|| {
-        TransferError::from(InvalidResponse::NoUploadAction {
-            oid: oid.to_owned(),
-        })
-    })?;
+    let action = actions
+        .upload
+        .as_ref()
+        .ok_or_else(|| TransferError::from(InvalidResponse::NoUploadAction { oid }))?;
     let href = &action.href;
     let http = &clients.for_url(href)?;
     let extra = extra_for(extra_headers, href);
@@ -68,7 +67,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
 
     // 1. Ask the server how much it has.
     trace(format_args!(
-        "xfer: sending tus.io HEAD request for {oid:?}"
+        "xfer: sending tus.io HEAD request for \"{oid}\""
     ));
     dump_request("HEAD", href, &[("Tus-Resumable", TUS_VERSION.to_owned())]);
     let target = Target {
@@ -95,25 +94,25 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
     })?;
     if offset >= size {
         trace(format_args!(
-            "xfer: tus.io HEAD offset {offset} indicates {oid:?} is already fully uploaded, skipping"
+            "xfer: tus.io HEAD offset {offset} indicates \"{oid}\" is already fully uploaded, skipping"
         ));
         progress(events, oid, size);
         return Ok(());
     }
     if offset == 0 {
-        trace(format_args!("xfer: tus.io uploading {oid:?} from start"));
+        trace(format_args!("xfer: tus.io uploading \"{oid}\" from start"));
     } else {
         trace(format_args!(
-            "xfer: tus.io resuming upload {oid:?} from {offset}"
+            "xfer: tus.io resuming upload \"{oid}\" from {offset}"
         ));
         progress(events, oid, offset);
     }
 
     // 2. Send the rest, from that offset.
-    let path = store.object_path(Oid::from_hex(oid)?);
+    let path = store.object_path(oid);
     let remaining = size - offset;
     trace(format_args!(
-        "xfer: sending tus.io PATCH request for {oid:?}"
+        "xfer: sending tus.io PATCH request for \"{oid}\""
     ));
     dump_request(
         "PATCH",
@@ -145,7 +144,7 @@ pub(crate) async fn upload(job: &HttpJob<'_>, actions: &Actions) -> Result<(), T
 struct Target<'a> {
     http: &'a reqwest::Client,
     href: &'a str,
-    oid: &'a str,
+    oid: Oid,
     auth: Option<&'a Arc<dyn ActionAuth>>,
 }
 
@@ -174,12 +173,12 @@ async fn send_patch(
         file.seek(std::io::SeekFrom::Start(offset))
             .await
             .map_err(|e| read(FileAction::Read, e))?;
-        let (oid_owned, events_owned) = (oid.to_owned(), events.cloned());
+        let events_owned = events.cloned();
         let mut done = offset;
         let stream = ReaderStream::new(file).map(move |chunk| {
             if let Ok(c) = &chunk {
                 done += c.len() as u64;
-                progress(events_owned.as_ref(), &oid_owned, done);
+                progress(events_owned.as_ref(), oid, done);
             }
             chunk
         });
@@ -226,12 +225,9 @@ async fn send(target: Target<'_>, req: RequestBuilder) -> Result<Response, Trans
     }
 }
 
-fn progress(events: Option<&UnboundedSender<Event>>, oid: &str, bytes_done: u64) {
+fn progress(events: Option<&UnboundedSender<Event>>, oid: Oid, bytes_done: u64) {
     if let Some(s) = events {
-        let _ = s.send(Event::Progress {
-            oid: oid.to_owned(),
-            bytes_done,
-        });
+        let _ = s.send(Event::Progress { oid, bytes_done });
     }
 }
 

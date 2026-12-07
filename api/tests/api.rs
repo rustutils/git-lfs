@@ -17,6 +17,14 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 
+/// The OID of the content `abc`.
+const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+/// The object every batch request here asks for.
+fn abc() -> ObjectSpec {
+    ObjectSpec::new(ABC.parse().unwrap(), 10)
+}
+
 fn client(server: &MockServer, auth: Auth) -> Client {
     let endpoint = Url::parse(&server.uri()).unwrap();
     Client::new(endpoint, auth)
@@ -28,12 +36,12 @@ async fn batch_download_happy_path() {
 
     let req_body = json!({
         "operation": "download",
-        "objects": [{ "oid": "abc", "size": 10 }],
+        "objects": [{ "oid": ABC, "size": 10 }],
     });
     let resp_body = json!({
         "transfer": "basic",
         "objects": [{
-            "oid": "abc", "size": 10, "authenticated": true,
+            "oid": ABC, "size": 10, "authenticated": true,
             "actions": {
                 "download": {
                     "href": "https://cdn.example/abc",
@@ -54,13 +62,13 @@ async fn batch_download_happy_path() {
         .await;
 
     let client = client(&server, Auth::None);
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let resp = client.batch(&req).await.unwrap();
 
     assert_eq!(resp.transfer.as_deref(), Some("basic"));
     assert_eq!(resp.objects.len(), 1);
     let obj = &resp.objects[0];
-    assert_eq!(obj.oid, "abc");
+    assert_eq!(obj.oid, Ok(ABC.parse().unwrap()));
     assert_eq!(obj.authenticated, Some(true));
     let dl = obj.actions.as_ref().unwrap().download.as_ref().unwrap();
     assert_eq!(dl.href, "https://cdn.example/abc");
@@ -75,7 +83,7 @@ async fn batch_sends_optional_fields_when_set() {
         "operation": "upload",
         "transfers": ["basic"],
         "ref": { "name": "refs/heads/main" },
-        "objects": [{ "oid": "abc", "size": 10 }],
+        "objects": [{ "oid": ABC, "size": 10 }],
     });
 
     Mock::given(method("POST"))
@@ -83,16 +91,42 @@ async fn batch_sends_optional_fields_when_set() {
         .and(body_json(&req_body))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "transfer": "basic",
-            "objects": [{ "oid": "abc", "size": 10 }]
+            "objects": [{ "oid": ABC, "size": 10 }]
         })))
         .mount(&server)
         .await;
 
     let client = client(&server, Auth::None);
-    let req = BatchRequest::new(Operation::Upload, vec![ObjectSpec::new("abc", 10)])
+    let req = BatchRequest::new(Operation::Upload, vec![abc()])
         .with_transfers(["basic".to_string()])
         .with_ref(Ref::new("refs/heads/main"));
     client.batch(&req).await.unwrap();
+}
+
+/// An OID that isn't one comes back as what the server sent, next to the
+/// objects that are fine.
+#[tokio::test]
+async fn batch_keeps_a_malformed_oid() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/objects/batch"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "objects": [
+                { "oid": "unknown-oid", "size": 3 },
+                { "oid": ABC, "size": 10 },
+            ]
+        })))
+        .mount(&server)
+        .await;
+
+    let client = client(&server, Auth::None);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
+    let resp = client.batch(&req).await.unwrap();
+    let unparsed = resp.objects[0].oid.as_ref().unwrap_err();
+    assert_eq!(unparsed.raw, "unknown-oid");
+    assert_eq!(unparsed.to_string(), "invalid value \"unknown-oid\"");
+    assert_eq!(resp.objects[0].oid_text(), "unknown-oid");
+    assert_eq!(resp.objects[1].oid, Ok(abc().oid));
 }
 
 #[tokio::test]
@@ -102,7 +136,7 @@ async fn batch_per_object_error_is_decoded_not_an_apierror() {
         .and(path("/objects/batch"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "objects": [{
-                "oid": "abc", "size": 10,
+                "oid": ABC, "size": 10,
                 "error": { "code": 404, "message": "Object does not exist" }
             }]
         })))
@@ -111,10 +145,7 @@ async fn batch_per_object_error_is_decoded_not_an_apierror() {
 
     let client = client(&server, Auth::None);
     let resp = client
-        .batch(&BatchRequest::new(
-            Operation::Download,
-            vec![ObjectSpec::new("abc", 10)],
-        ))
+        .batch(&BatchRequest::new(Operation::Download, vec![abc()]))
         .await
         .unwrap();
 
@@ -673,7 +704,7 @@ async fn batch_unauthorized_triggers_helper_fill_and_retry() {
             expected_basic: basic.clone(),
             body_when_authed: json!({
                 "transfer": "basic",
-                "objects": [{ "oid": "abc", "size": 10 }]
+                "objects": [{ "oid": ABC, "size": 10 }]
             }),
         })
         .mount(&server)
@@ -683,7 +714,7 @@ async fn batch_unauthorized_triggers_helper_fill_and_retry() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let resp = client.batch(&req).await.expect("retry should succeed");
     assert_eq!(resp.objects.len(), 1);
 
@@ -711,7 +742,7 @@ async fn batch_unauthorized_with_its_own_authorization_is_not_retried() {
             vec![("Authorization".to_owned(), "Bearer mine".to_owned())]
         }));
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let err = client.batch(&req).await.unwrap_err();
     assert!(
         matches!(err, ApiError::Status { status: 401, .. }),
@@ -733,7 +764,7 @@ async fn batch_unauthorized_with_no_creds_returns_credentials_not_found() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let err = client.batch(&req).await.unwrap_err();
     // With nothing from the helper, the error is upstream's "Git
     // credentials for X not found", so callers can tell it from a plain
@@ -759,7 +790,7 @@ async fn batch_via_redirect(first: &MockServer, target: &str) -> BatchResponse {
         username: "u".into(),
         password: "p".into(),
     };
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     Client::new(endpoint, auth).batch(&req).await.unwrap()
 }
 
@@ -815,7 +846,7 @@ async fn credentials_not_found_hides_the_url_password() {
         .with_credential_helper(StubHelper::empty())
         .with_cred_url(cred_url);
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let message = client.batch(&req).await.unwrap_err().to_string();
     assert!(message.contains("alice@"), "{message}");
     assert!(!message.contains("s3cret"), "{message}");
@@ -843,7 +874,7 @@ async fn batch_persistent_unauthorized_rejects_filled_creds() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     let err = client.batch(&req).await.unwrap_err();
     let err_str = err.to_string();
     assert!(
@@ -873,7 +904,7 @@ async fn second_request_reuses_filled_credentials_no_extra_fill() {
             expected_basic: basic.clone(),
             body_when_authed: json!({
                 "transfer": "basic",
-                "objects": [{ "oid": "abc", "size": 10 }]
+                "objects": [{ "oid": ABC, "size": 10 }]
             }),
         })
         .mount(&server)
@@ -883,7 +914,7 @@ async fn second_request_reuses_filled_credentials_no_extra_fill() {
     let endpoint = Url::parse(&server.uri()).unwrap();
     let client = Client::new(endpoint, Auth::None).with_credential_helper(helper.clone());
 
-    let req = BatchRequest::new(Operation::Download, vec![ObjectSpec::new("abc", 10)]);
+    let req = BatchRequest::new(Operation::Download, vec![abc()]);
     client.batch(&req).await.unwrap();
     client.batch(&req).await.unwrap();
 

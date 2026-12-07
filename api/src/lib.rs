@@ -8,6 +8,10 @@
 //! [`ObjectError`], or neither when the server already has an uploaded
 //! object. Moving the bytes is the job of [`git-lfs-transfer`][transfer].
 //!
+//! An OID in a response that isn't one doesn't fail the response. The
+//! result's [`oid`](ObjectResult::oid) is then an [`Unparsed`] with what
+//! the server sent.
+//!
 //! The locking calls are [`Client::create_lock`], [`Client::list_locks`],
 //! [`Client::verify_locks`], and [`Client::delete_lock`]. They exchange
 //! [`Lock`] records. The [batch spec][batch] and [locking spec][locking]
@@ -35,16 +39,14 @@
 //! let endpoint = url::Url::parse("https://git-server.com/foo/bar.git/info/lfs")?;
 //! let client = Client::new(endpoint, Auth::None);
 //!
-//! let object = ObjectSpec::new(
-//!     "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393",
-//!     12345,
-//! );
+//! let oid = "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393";
+//! let object = ObjectSpec::new(oid.parse().unwrap(), 12345);
 //! let request = BatchRequest::new(Operation::Download, vec![object])
 //!     .with_transfers(["basic".to_owned()]);
 //!
 //! for result in client.batch(&request).await?.objects {
-//!     if let Some(download) = result.actions.and_then(|a| a.download) {
-//!         println!("{} at {}", result.oid, download.href);
+//!     if let Some(download) = result.actions.as_ref().and_then(|a| a.download.as_ref()) {
+//!         println!("{} at {}", result.oid_text(), download.href);
 //!     }
 //! }
 //! # Ok(())
@@ -72,6 +74,7 @@ mod auth;
 mod batch;
 mod client;
 mod error;
+mod lenient;
 mod locks;
 mod models;
 mod redirect;
@@ -88,6 +91,8 @@ pub use client::{Client, HeaderSource};
 #[doc(hidden)]
 pub use error::parse_retry_after;
 pub use error::{ApiError, RedirectError, ResponseError, ServerError, TransportError};
+pub use git_lfs_pointer::Oid;
+pub use lenient::Unparsed;
 pub use locks::{
     CreateLockError, CreateLockRequest, DeleteLockRequest, ListLocksFilter, LockList,
     VerifyLocksRequest, VerifyLocksResponse,

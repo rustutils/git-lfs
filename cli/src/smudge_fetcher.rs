@@ -93,12 +93,12 @@ impl SmudgeFetcher {
                 return;
             }
         };
-        let mut names: HashMap<String, &std::path::Path> = HashMap::new();
+        let mut names: HashMap<git_lfs_pointer::Oid, &std::path::Path> = HashMap::new();
         let mut specs = Vec::new();
         for object in objects {
-            let oid = object.pointer.oid.to_string();
-            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(oid) {
-                specs.push(ObjectSpec::new(entry.key().clone(), object.pointer.size));
+            let pointer = &object.pointer;
+            if let std::collections::hash_map::Entry::Vacant(entry) = names.entry(pointer.oid) {
+                specs.push(ObjectSpec::new(pointer.oid, pointer.size));
                 entry.insert(object.pathname.as_path());
             }
         }

@@ -21,6 +21,7 @@ use std::process::Command;
 use git_lfs_api::ObjectSpec;
 use git_lfs_git::attr::PathPatterns;
 use git_lfs_git::scanner::{PointerEntry, scan_pointers};
+use git_lfs_pointer::Oid;
 use git_lfs_store::Store;
 use git_lfs_transfer::Report;
 use serde::Serialize;
@@ -222,7 +223,7 @@ pub fn fetch(
         // were first found in so the output is the same on every run.
         use std::collections::HashMap;
         let mut entries: Vec<PointerEntry> = Vec::new();
-        let mut index: HashMap<git_lfs_pointer::Oid, usize> = HashMap::new();
+        let mut index: HashMap<Oid, usize> = HashMap::new();
         for r in &walk_refs {
             for e in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
                 match index.get(&e.oid) {
@@ -279,17 +280,16 @@ pub fn fetch(
         .collect();
 
     let mut to_fetch: Vec<ObjectSpec> = Vec::new();
-    let mut paths: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
+    let mut paths: std::collections::HashMap<Oid, PathBuf> = std::collections::HashMap::new();
     for p in &filtered {
-        let oid_str = p.oid.to_string();
         if let Some(path) = p.path.clone() {
-            paths.entry(oid_str.clone()).or_insert(path);
+            paths.entry(p.oid).or_insert(path);
         }
         // Empty files have no object to download, refetch or not.
         if p.size == 0 || (!opts.refetch && store.contains_with_size(p.oid, p.size)) {
             continue;
         }
-        to_fetch.push(ObjectSpec::new(oid_str, p.size));
+        to_fetch.push(ObjectSpec::new(p.oid, p.size));
     }
 
     if to_fetch.is_empty() {
@@ -318,10 +318,8 @@ pub fn fetch(
     // Create an object directory before contacting the server, so a
     // read-only `.git/lfs/objects` gives this message, which t-fetch.sh
     // checks, instead of a later transfer error.
-    if let Some(spec) = to_fetch.first()
-        && let Ok(oid) = spec.oid.parse::<git_lfs_pointer::Oid>()
-    {
-        let dir = store.object_path(oid);
+    if let Some(spec) = to_fetch.first() {
+        let dir = store.object_path(spec.oid);
         if let Some(parent) = dir.parent()
             && let Err(e) = std::fs::create_dir_all(parent)
         {
@@ -390,9 +388,7 @@ pub fn fetch(
             crate::humanize::format_bytes(succeeded_bytes),
         );
     }
-    for (oid, err) in &report.failed {
-        eprint!("[{oid}] {}", crate::error::trace(err));
-    }
+    print_failed(&report);
 
     prune_after_fetch(repo, opts)?;
 
@@ -439,7 +435,7 @@ fn run_dry_run_with_json(
     repo: &git_lfs_git::Repo,
     remote: Option<&str>,
     to_fetch: Vec<ObjectSpec>,
-    paths: std::collections::HashMap<String, PathBuf>,
+    paths: std::collections::HashMap<Oid, PathBuf>,
     store: &Store,
 ) -> Result<FetchOutcome, FetchCommandError> {
     let fetcher = LfsFetcher::from_repo_with_remote(
@@ -463,13 +459,13 @@ fn run_dry_run_with_json(
 fn print_json_transfers(
     store: &Store,
     specs: &[ObjectSpec],
-    paths: &std::collections::HashMap<String, PathBuf>,
+    paths: &std::collections::HashMap<Oid, PathBuf>,
     batch_resp: Option<&git_lfs_api::BatchResponse>,
 ) -> Result<(), FetchCommandError> {
     #[derive(Serialize)]
     struct Transfer<'a> {
         name: String,
-        oid: &'a str,
+        oid: String,
         size: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
         actions: Option<&'a git_lfs_api::Actions>,
@@ -480,32 +476,26 @@ fn print_json_transfers(
         transfers: Vec<Transfer<'a>>,
     }
 
-    let actions_by_oid: std::collections::HashMap<&str, &git_lfs_api::Actions> = batch_resp
+    let actions_by_oid: std::collections::HashMap<Oid, &git_lfs_api::Actions> = batch_resp
         .map(|r| {
             r.objects
                 .iter()
-                .filter_map(|o| o.actions.as_ref().map(|a| (o.oid.as_str(), a)))
+                .filter_map(|o| Some((*o.oid.as_ref().ok()?, o.actions.as_ref()?)))
                 .collect()
         })
         .unwrap_or_default();
 
     let transfers: Vec<Transfer> = specs
         .iter()
-        .map(|s| {
-            let oid = s
-                .oid
-                .parse::<git_lfs_pointer::Oid>()
-                .expect("oid valid post-batch");
-            Transfer {
-                name: paths
-                    .get(&s.oid)
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                oid: &s.oid,
-                size: s.size,
-                actions: actions_by_oid.get(s.oid.as_str()).copied(),
-                path: store.object_path(oid).display().to_string(),
-            }
+        .map(|s| Transfer {
+            name: paths
+                .get(&s.oid)
+                .map(|p| p.display().to_string())
+                .unwrap_or_default(),
+            oid: s.oid.to_string(),
+            size: s.size,
+            actions: actions_by_oid.get(&s.oid).copied(),
+            path: store.object_path(s.oid).display().to_string(),
         })
         .collect();
     let doc = Doc { transfers };
@@ -687,6 +677,17 @@ fn force_progress(config: &git_lfs_git::Config) -> bool {
         || config.bool("lfs.forceprogress", false)
 }
 
+/// Print each object of `report` that wasn't transferred, as
+/// `[<oid>] <error>` on stderr, like upstream.
+pub(crate) fn print_failed(report: &Report) {
+    for (oid, err) in &report.failed {
+        eprint!("[{oid}] {}", crate::error::trace(err));
+    }
+    for oid in &report.unknown {
+        eprintln!("[{oid}] The server returned an unknown OID.");
+    }
+}
+
 /// Print a progress meter's first line, `<verb> LFS objects:   0% (0/N), 0
 /// B`, when `GIT_LFS_FORCE_PROGRESS` or `lfs.forceprogress` asks for every
 /// update. Only the final line is printed otherwise.
@@ -823,7 +824,7 @@ fn recent_walk(
         }
     }
 
-    let mut have_oids: HashSet<git_lfs_pointer::Oid> = pointers.iter().map(|p| p.oid).collect();
+    let mut have_oids: HashSet<Oid> = pointers.iter().map(|p| p.oid).collect();
 
     // Scan the named refs' trees too: when the caller read the index
     // instead, it finds nothing without a `.gitattributes`, as in the

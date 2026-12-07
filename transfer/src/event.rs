@@ -1,3 +1,5 @@
+use git_lfs_pointer::Oid;
+
 /// Progress of one object in a
 /// [`Transfer::download`](crate::Transfer::download) or
 /// [`Transfer::upload`](crate::Transfer::upload).
@@ -13,20 +15,20 @@ pub enum Event {
     ///
     /// `size` comes from the batch response, or from the request when the
     /// server sent 0.
-    Started { oid: String, size: u64 },
+    Started { oid: Oid, size: u64 },
 
     /// `bytes_done` bytes of the object have moved so far.
     ///
     /// A retried attempt starts counting again from zero, or from the
     /// resume offset of a resumed download, so the value can go down.
-    Progress { oid: String, bytes_done: u64 },
+    Progress { oid: Oid, bytes_done: u64 },
 
     /// The transfer succeeded.
     ///
     /// A download is verified and in the store. An upload was accepted and
     /// verified if the server asked for it, or the server already had it.
-    Completed { oid: String },
+    Completed { oid: Oid },
 
     /// The transfer failed, with the error's message.
-    Failed { oid: String, error: String },
+    Failed { oid: Oid, error: String },
 }

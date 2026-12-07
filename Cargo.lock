@@ -684,6 +684,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "git-lfs-creds",
+ "git-lfs-pointer",
  "log",
  "percent-encoding",
  "reqwest",
@@ -741,6 +742,8 @@ dependencies = [
 name = "git-lfs-pointer"
 version = "0.17.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror",
 ]

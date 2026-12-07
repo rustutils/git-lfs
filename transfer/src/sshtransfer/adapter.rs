@@ -121,9 +121,9 @@ fn parse_oid_lines(
             .ok_or_else(|| TransferError::from(InvalidResponse::BatchLine(line.clone())))?;
         let rest = parts.next().unwrap_or("");
 
-        let needs_new = out.last().is_none_or(|o| o.oid != oid);
+        let needs_new = out.last().is_none_or(|o| o.oid_text() != oid);
         if needs_new {
-            out.push(ObjectResult::new(oid, size));
+            out.push(ObjectResult::with_oid_text(oid, size));
         }
         let target = out.last_mut().expect("just pushed");
 
@@ -175,19 +175,18 @@ fn parse_action_kv(rest: &str) -> Action {
 pub async fn download(
     pool: Arc<Pool>,
     store: Arc<Store>,
-    oid: &str,
+    oid: Oid,
     size: u64,
     action: &Action,
     events: Option<UnboundedSender<Event>>,
 ) -> Result<(), TransferError> {
-    let oid_owned = oid.to_owned();
     let args = ssh_args(size, action);
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), TransferError> {
         let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
         let conn = guard.connection();
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let cmd = format!("get-object {oid_owned}");
+        let cmd = format!("get-object {oid}");
         conn.stream()
             .send_command(&cmd, &arg_refs)
             .map_err(|e| TransferError::Ssh(e.into()))?;
@@ -212,7 +211,7 @@ pub async fn download(
             return Err(TransferError::SshStatus {
                 command: SshCommand::GetObject,
                 status,
-                message: format!("got status {status} when fetching OID {oid_owned}: {detail}"),
+                message: format!("got status {status} when fetching OID {oid}: {detail}"),
             });
         }
 
@@ -222,7 +221,7 @@ pub async fn download(
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(size);
 
-        let received = receive_object(conn.stream(), &store, &oid_owned, advertised_size);
+        let received = receive_object(conn.stream(), &store, oid, advertised_size);
         if received.is_ok() {
             guard.release();
         }
@@ -234,7 +233,7 @@ pub async fn download(
     match (result, events) {
         (Ok(()), Some(s)) => {
             let _ = s.send(Event::Progress {
-                oid: oid.to_owned(),
+                oid,
                 bytes_done: size,
             });
             Ok(())
@@ -252,10 +251,10 @@ pub async fn download(
 fn receive_object<R: Read, W: Write>(
     stream: &mut ProtoStream<R, W>,
     store: &Store,
-    oid: &str,
+    oid: Oid,
     advertised_size: u64,
 ) -> Result<(), TransferError> {
-    let expected_oid = Oid::from_hex(oid)?;
+    let expected_oid = oid;
     store.prepare_incomplete_dir()?;
     let save = TransferError::SaveDownload;
     let mut file = tempfile::NamedTempFile::new_in(store.incomplete_dir()).map_err(|e| {
@@ -270,7 +269,7 @@ fn receive_object<R: Read, W: Write>(
         .map_err(TransferError::Ssh)?;
     if written != advertised_size {
         return Err(InvalidResponse::SizeMismatch {
-            oid: oid.to_owned(),
+            oid,
             expected: advertised_size,
             got: written,
         }
@@ -302,7 +301,7 @@ fn receive_object<R: Read, W: Write>(
 pub async fn upload(
     pool: Arc<Pool>,
     store: Arc<Store>,
-    oid: &str,
+    oid: Oid,
     size: u64,
     actions: &Actions,
     events: Option<UnboundedSender<Event>>,
@@ -310,9 +309,7 @@ pub async fn upload(
     let upload_action = actions
         .upload
         .as_ref()
-        .ok_or_else(|| InvalidResponse::NoUploadAction {
-            oid: oid.to_owned(),
-        })?;
+        .ok_or(InvalidResponse::NoUploadAction { oid })?;
     // Like upstream, always send `verify-object`, even without a verify
     // action. Upstream always uses the upload action's `id` and `token`.
     let verify_action_owned = actions
@@ -320,12 +317,10 @@ pub async fn upload(
         .clone()
         .unwrap_or_else(|| upload_action.clone());
 
-    let oid_owned = oid.to_owned();
     let put_args = ssh_args(size, upload_action);
     let verify_args = ssh_args(size, &verify_action_owned);
 
-    let oid_parsed = Oid::from_hex(oid)?;
-    let object_path = store.object_path(oid_parsed);
+    let object_path = store.object_path(oid);
 
     let result = tokio::task::spawn_blocking(move || -> Result<(), TransferError> {
         let mut guard = pool.acquire().map_err(TransferError::Ssh)?;
@@ -335,7 +330,7 @@ pub async fn upload(
             TransferError::ReadUpload(FileError::new(FileAction::Open, &object_path, e))
         })?;
         let put_arg_refs: Vec<&str> = put_args.iter().map(String::as_str).collect();
-        let cmd = format!("put-object {oid_owned}");
+        let cmd = format!("put-object {oid}");
         conn.stream()
             .send_command_with_data(&cmd, &put_arg_refs, &mut file)
             .map_err(|e| TransferError::Ssh(e.into()))?;
@@ -347,10 +342,10 @@ pub async fn upload(
             let message = match (status, lines.first()) {
                 (403, _) => format!("Received status {status}"),
                 (429, _) | (_, None) => {
-                    format!("got status {status} when uploading OID {oid_owned}")
+                    format!("got status {status} when uploading OID {oid}")
                 }
                 (_, Some(line)) => {
-                    format!("got status {status} when uploading OID {oid_owned}: {line}")
+                    format!("got status {status} when uploading OID {oid}: {line}")
                 }
             };
             guard.release();
@@ -362,7 +357,7 @@ pub async fn upload(
         }
 
         let verify_arg_refs: Vec<&str> = verify_args.iter().map(String::as_str).collect();
-        let verify_cmd = format!("verify-object {oid_owned}");
+        let verify_cmd = format!("verify-object {oid}");
         conn.stream()
             .send_command(&verify_cmd, &verify_arg_refs)
             .map_err(|e| TransferError::Ssh(e.into()))?;
@@ -371,7 +366,7 @@ pub async fn upload(
             .read_status_with_lines()
             .map_err(TransferError::Ssh)?;
         if !(200..300).contains(&vstatus) {
-            let mut message = format!("got status {vstatus} when verifying upload OID {oid_owned}");
+            let mut message = format!("got status {vstatus} when verifying upload OID {oid}");
             if let Some(line) = vlines.first() {
                 message = format!("{message}: {line}");
             }
@@ -391,7 +386,7 @@ pub async fn upload(
     match (result, events) {
         (Ok(()), Some(s)) => {
             let _ = s.send(Event::Progress {
-                oid: oid.to_owned(),
+                oid,
                 bytes_done: size,
             });
             Ok(())
@@ -437,7 +432,7 @@ mod tests {
     #[test]
     fn receive_object_stores_verified_data() {
         let (_tmp, store) = store();
-        receive_object(&mut reply(b"abc"), &store, ABC_OID, 3).unwrap();
+        receive_object(&mut reply(b"abc"), &store, ABC_OID.parse().unwrap(), 3).unwrap();
         assert!(store.contains_with_size(ABC_OID.parse().unwrap(), 3));
     }
 
@@ -446,7 +441,7 @@ mod tests {
         // Allocating this much up front would abort the process.
         let (_tmp, store) = store();
         let huge = 1 << 50;
-        let err = receive_object(&mut reply(b"abc"), &store, ABC_OID, huge);
+        let err = receive_object(&mut reply(b"abc"), &store, ABC_OID.parse().unwrap(), huge);
         assert!(err.is_err());
         assert!(!store.contains(ABC_OID.parse().unwrap()));
     }
@@ -454,7 +449,7 @@ mod tests {
     #[test]
     fn receive_object_rejects_data_with_the_wrong_hash() {
         let (_tmp, store) = store();
-        let err = receive_object(&mut reply(b"abd"), &store, ABC_OID, 3);
+        let err = receive_object(&mut reply(b"abd"), &store, ABC_OID.parse().unwrap(), 3);
         assert!(
             matches!(err, Err(TransferError::Corrupt { written: 3, .. })),
             "{err:?}"
@@ -474,7 +469,7 @@ mod tests {
         let out = parse_oid_lines(Operation::Upload, lines).unwrap();
         assert_eq!(out.len(), 2);
 
-        let abc = out.iter().find(|o| o.oid == "abc").unwrap();
+        let abc = out.iter().find(|o| o.oid_text() == "abc").unwrap();
         assert_eq!(abc.size, 100);
         let actions = abc.actions.as_ref().unwrap();
         assert_eq!(actions.upload.as_ref().unwrap().id.as_deref(), Some("u1"));
@@ -484,7 +479,7 @@ mod tests {
         );
         assert_eq!(actions.verify.as_ref().unwrap().id.as_deref(), Some("v1"));
 
-        let def = out.iter().find(|o| o.oid == "def").unwrap();
+        let def = out.iter().find(|o| o.oid_text() == "def").unwrap();
         // noop ⇒ no actions populated, mirroring HTTP batch convention
         // for "server already has it".
         assert!(def.actions.is_none());

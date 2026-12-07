@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use git_lfs_api::{ApiError, ObjectError, RedirectError, TransportError};
-use git_lfs_pointer::{Oid, OidParseError};
+use git_lfs_pointer::Oid;
 use git_lfs_store::StoreError;
 
 use crate::sshtransfer::connection::ConnectionError;
@@ -102,17 +102,6 @@ pub enum TransferError {
         /// Size of the downloaded content.
         written: u64,
     },
-
-    /// An OID is not valid hex.
-    #[error("invalid oid from server")]
-    InvalidOid(#[from] OidParseError),
-
-    /// The batch response has an object that wasn't requested.
-    ///
-    /// It's skipped, so a server can't make us upload an object from the
-    /// store that it didn't ask for in this batch.
-    #[error("The server returned an unknown OID.")]
-    UnknownOid,
 
     /// The batch response left out an object that was requested.
     #[error("The server did not answer for this object.")]
@@ -220,7 +209,7 @@ fn format_action_status(status: u16, url: &str) -> String {
 pub enum InvalidResponse {
     /// An upload has no upload action.
     #[error("No upload action for object: {oid}")]
-    NoUploadAction { oid: String },
+    NoUploadAction { oid: Oid },
     /// A tus.io server didn't say how much it has. Upstream's wording.
     #[error(
         "missing Upload-Offset header from tus.io HEAD response at {href:?}, contact server admin"
@@ -236,11 +225,7 @@ pub enum InvalidResponse {
     BatchLine(String),
     /// A pure SSH `get-object` sent another size than it announced.
     #[error("get-object {oid}: expected {expected} bytes, got {got}")]
-    SizeMismatch {
-        oid: String,
-        expected: u64,
-        got: u64,
-    },
+    SizeMismatch { oid: Oid, expected: u64, got: u64 },
 }
 
 impl From<reqwest::Error> for TransferError {
@@ -343,7 +328,7 @@ impl TransferError {
     /// `error`, as [`Partial`](Self::Partial) with `report` if any object
     /// was done before it.
     pub(crate) fn partial(error: TransferError, report: Report) -> Self {
-        if report.succeeded.is_empty() && report.failed.is_empty() {
+        if report.succeeded.is_empty() && report.failed.is_empty() && report.unknown.is_empty() {
             error
         } else {
             TransferError::Partial {
@@ -388,8 +373,6 @@ impl TransferError {
             | TransferError::NoDownloadAction
             | TransferError::Store(_)
             | TransferError::Corrupt { .. }
-            | TransferError::InvalidOid(_)
-            | TransferError::UnknownOid
             | TransferError::NotInResponse
             | TransferError::UnsupportedHashAlgo(_)
             | TransferError::InsecureRedirect
@@ -453,14 +436,20 @@ fn is_permanent(kind: std::io::ErrorKind) -> bool {
 
 /// Outcome of a download or upload, by OID.
 ///
-/// Together the two lists cover every object in the batch response.
+/// `succeeded` and `failed` together cover every object requested.
 #[derive(Debug, Default)]
 #[non_exhaustive]
 pub struct Report {
     /// OIDs of objects that completed successfully.
-    pub succeeded: Vec<String>,
+    pub succeeded: Vec<Oid>,
     /// OIDs of objects that failed, with the reason.
-    pub failed: Vec<(String, TransferError)>,
+    pub failed: Vec<(Oid, TransferError)>,
+    /// OIDs the server answered for that weren't requested, as it sent
+    /// them.
+    ///
+    /// They needn't be valid. Nothing is transferred for them, so a server
+    /// can't have an object uploaded that it didn't ask for in this batch.
+    pub unknown: Vec<String>,
 }
 
 impl Report {
@@ -468,11 +457,12 @@ impl Report {
     pub fn extend(&mut self, other: Report) {
         self.succeeded.extend(other.succeeded);
         self.failed.extend(other.failed);
+        self.unknown.extend(other.unknown);
     }
 
-    /// Whether no object failed.
+    /// Whether no object failed and the server sent no unknown OID.
     pub fn is_complete_success(&self) -> bool {
-        self.failed.is_empty()
+        self.failed.is_empty() && self.unknown.is_empty()
     }
 }
 
@@ -517,7 +507,7 @@ mod tests {
     fn errors_that_would_happen_again_are_not_retried() {
         for err in [
             TransferError::Ssh(ConnectionError::PoolFull),
-            TransferError::InvalidResponse(InvalidResponse::NoUploadAction { oid: "a".into() }),
+            TransferError::InvalidResponse(InvalidResponse::NoUploadAction { oid: Oid::EMPTY }),
         ] {
             assert!(!err.is_retryable(), "{err:?}");
         }

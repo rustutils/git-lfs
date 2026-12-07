@@ -56,7 +56,7 @@ pub fn pull_with_filter(
     // Like upstream, the objects that did download are checked out before
     // the failures are reported.
     checkout(repo, include, exclude)?;
-    if !outcome.report.failed.is_empty() {
+    if !outcome.report.is_complete_success() {
         return Err(PullCommandError::FetchFailures(outcome.endpoint));
     }
     Ok(())
