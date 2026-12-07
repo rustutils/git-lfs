@@ -10,10 +10,9 @@
 //! `pre-push`. Objects the server already has come back from the batch
 //! without actions and aren't sent again.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_api::ObjectSpec;
 use git_lfs_pointer::Oid;
@@ -53,9 +52,9 @@ pub enum PushCommandError {
     /// An `--object-id` object isn't in the local store.
     #[error("object {0} not found in local LFS store")]
     ObjectNotFound(Oid),
-    /// `git log` failed while listing the files of the pushed commits.
-    #[error("git log failed: {stderr}")]
-    GitLog { stderr: String },
+    /// The files the pushed commits changed couldn't be listed.
+    #[error("can't list the files the pushed commits changed")]
+    ChangedPaths(#[source] git_lfs_git::CommandError),
     /// No refs or object IDs were given. Printed on stdout, with exit
     /// code 1, like upstream.
     #[error("{0}")]
@@ -663,41 +662,8 @@ fn changed_paths_in_range(
     excludes: &[&str],
     extra_rev_list_args: &[&str],
 ) -> Result<Vec<String>, PushCommandError> {
-    if includes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut args: Vec<&str> = vec!["log", "-z", "--pretty=format:", "--name-only"];
-    args.extend(includes.iter().copied());
-    if !excludes.is_empty() {
-        args.push("--not");
-        args.extend(excludes.iter().copied());
-    }
-    args.extend(extra_rev_list_args.iter().copied());
-    // So a file named like a ref isn't taken as a path.
-    args.push("--");
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(&args)
-        .output()
-        .map_err(PushCommandError::Io)?;
-    if !out.status.success() {
-        return Err(PushCommandError::GitLog {
-            stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        });
-    }
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    for raw in out.stdout.split(|&b| b == 0) {
-        if raw.is_empty() {
-            continue;
-        }
-        let s = String::from_utf8_lossy(raw);
-        let trimmed = s.trim();
-        if !trimmed.is_empty() {
-            seen.insert(trimmed.to_owned());
-        }
-    }
-    Ok(seen.into_iter().collect())
+    git_lfs_git::rev_list::changed_paths(cwd, includes, excludes, extra_rev_list_args)
+        .map_err(PushCommandError::ChangedPaths)
 }
 
 /// Whether `lfs.allowincompletepush` is true.

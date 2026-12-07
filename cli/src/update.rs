@@ -92,22 +92,12 @@ pub fn migrate_access(cwd: &Path) {
 
 /// Every `lfs.<url>.access` key with its effective value, in config order.
 fn access_settings(cwd: &Path) -> Vec<(String, String)> {
-    let Ok(out) = std::process::Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "-z", "--get-regexp", r"^lfs\..*\.access$"])
-        .output()
-    else {
-        return Vec::new();
-    };
     let mut settings: Vec<(String, String)> = Vec::new();
-    for entry in out.stdout.split(|&b| b == 0).filter(|e| !e.is_empty()) {
-        let entry = String::from_utf8_lossy(entry);
-        let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
+    for (key, value) in config::get_regexp(cwd, r"^lfs\..*\.access$") {
         // A later value overrides an earlier one.
-        match settings.iter_mut().find(|(k, _)| k == key) {
-            Some(existing) => existing.1 = value.to_owned(),
-            None => settings.push((key.to_owned(), value.to_owned())),
+        match settings.iter_mut().find(|(k, _)| *k == key) {
+            Some(existing) => existing.1 = value,
+            None => settings.push((key, value)),
         }
     }
     settings

@@ -176,6 +176,19 @@ pub fn exists(cwd: &Path, name: &OsStr) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Point the ref `name` at `new`, if it points at `old` now.
+pub fn update(cwd: &Path, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .arg("update-ref")
+        .arg(name)
+        .args([new, old]);
+    crate::error::checked_output(&mut command)?;
+    Ok(())
+}
+
 /// The remote-tracking branches that contain `treeish`, such as
 /// `origin/main`, in Git's order. `None` if Git fails.
 pub fn remote_branches_containing(cwd: &Path, treeish: &str) -> Option<Vec<String>> {

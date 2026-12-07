@@ -6,7 +6,6 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::Serialize;
 
@@ -66,7 +65,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     if let Some(code) = crate::verify_repository_version(args.repo) {
         return Ok(code);
     }
-    let attrs_dir = if git_bool(args.repo.cwd(), "--is-inside-work-tree") == Some(true) {
+    let attrs_dir = if git_lfs_git::repo::is_inside_work_tree(args.repo.cwd()) == Some(true) {
         args.repo.cwd().to_path_buf()
     } else {
         work_tree.clone()
@@ -93,7 +92,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     // has it for the same path, so `git lfs track x` run in `a` finds
     // `a/x` in the root file. With `--lockable` or `--not-lockable`, the
     // entry must also have the requested state.
-    let cwd_prefix = git_rev_parse_show_prefix(args.repo.cwd()).unwrap_or_default();
+    let cwd_prefix = git_lfs_git::repo::prefix(args.repo.cwd()).unwrap_or_default();
     // The work tree's root isn't always next to the Git directory: not in
     // a linked worktree or a submodule.
     let known_full: Vec<(Vec<u8>, bool)> = match args
@@ -356,33 +355,13 @@ pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<PathBuf, u8
         return Err(128);
     }
     match repo.work_tree() {
-        Ok(work_tree) if git_bool(cwd, "--is-inside-git-dir") != Some(true) => {
+        Ok(work_tree) if git_lfs_git::repo::is_inside_git_dir(cwd) != Some(true) => {
             Ok(work_tree.to_path_buf())
         }
         _ => {
             println!("This operation must be run in a work tree.");
             Err(128)
         }
-    }
-}
-
-/// The `true` or `false` that `git rev-parse <flag>` prints.
-///
-/// `None` if Git fails or prints something else.
-fn git_bool(cwd: &Path, flag: &str) -> Option<bool> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", flag])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    match String::from_utf8_lossy(&out.stdout).trim() {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
     }
 }
 
@@ -401,7 +380,7 @@ fn full_pattern_path(entry: &git_lfs_git::attr::PatternEntry) -> Vec<u8> {
 }
 
 /// Join a pattern argument, minus any leading `./`, to the current
-/// directory's prefix from [`git_rev_parse_show_prefix`].
+/// directory's prefix from [`git_lfs_git::repo::prefix`].
 fn join_repo_relative(cwd_prefix: &str, pattern: &[u8]) -> Vec<u8> {
     let trimmed = pattern.strip_prefix(b"./").unwrap_or(pattern);
     let prefix = cwd_prefix.trim_end_matches('/');
@@ -410,22 +389,6 @@ fn join_repo_relative(cwd_prefix: &str, pattern: &[u8]) -> Vec<u8> {
     } else {
         [prefix.as_bytes(), b"/", trimmed].concat()
     }
-}
-
-/// The current directory relative to the root, with a trailing `/`.
-///
-/// Empty at the root, and `None` if `git rev-parse --show-prefix` fails.
-fn git_rev_parse_show_prefix(cwd: &Path) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-prefix"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 /// Set the mtime of `cwd/path` to now.

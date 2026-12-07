@@ -3,6 +3,7 @@
 //! To read many objects, use [`cat_file`](crate::cat_file), which keeps
 //! one `git cat-file` running.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::Path;
 use std::process::{ChildStdout, Command, Stdio};
@@ -101,4 +102,21 @@ pub fn uses_sha256() -> bool {
         .stderr(Stdio::null())
         .output()
         .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"sha256")
+}
+
+/// The line `git ls-tree` prints for `path` in the tree of `treeish`: its
+/// mode, type, ID and name. Empty if the tree has no such entry.
+///
+/// `None` if Git fails.
+pub fn tree_entry(cwd: &Path, treeish: &OsStr, path: &str) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .arg("ls-tree")
+        .arg(treeish)
+        .args(["--", path])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }

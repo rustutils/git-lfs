@@ -10,7 +10,6 @@
 //! fetched without a checkout, as in upstream.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::fetch;
 use crate::install;
@@ -73,21 +72,13 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
     eprintln!("`git clone` has been updated in upstream Git to have comparable");
     eprintln!("speeds to `git lfs clone`.");
 
-    let mut cmd = Command::new("git");
-    cmd.current_dir(cwd);
-    for kv in [
+    let no_filters = [
         "filter.lfs.smudge=",
         "filter.lfs.clean=",
         "filter.lfs.process=",
         "filter.lfs.required=false",
-    ] {
-        cmd.args(["-c", kv]);
-    }
-    cmd.arg("clone");
-    for a in &decoded.forward {
-        cmd.arg(a);
-    }
-    let status = cmd.status()?;
+    ];
+    let status = git_lfs_git::remote::clone(cwd, &no_filters, &decoded.forward)?;
     if !status.success() {
         return Err(CloneError::CloneFailed(status.code().unwrap_or(1)));
     }
@@ -130,10 +121,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
             if decoded.recurse_submodules {
                 // Git passes the `-c` options on to submodules, so they
                 // have pointer files too.
-                let status = Command::new("git")
-                    .current_dir(&clonedir)
-                    .args(["submodule", "foreach", "--recursive", "git lfs pull"])
-                    .status()?;
+                let status = git_lfs_git::remote::submodule_foreach(&clonedir, "git lfs pull")?;
                 if !status.success() {
                     return Err(CloneError::Submodules(status.code().unwrap_or(1)));
                 }

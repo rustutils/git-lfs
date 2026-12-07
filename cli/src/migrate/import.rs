@@ -15,7 +15,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_pointer::{Oid, Pointer};
 
@@ -283,49 +282,23 @@ fn import_no_rewrite(
         }
     };
 
-    let mut add = Command::new("git");
-    add.arg("-C").arg(repo.cwd()).arg("add").args(&opts.paths);
-    let status = add
-        .status()
-        .map_err(|e| MigrateError::spawn(Step::Stage, &add, e))?;
-    if !status.success() {
-        // Git's message went to stderr already.
-        return Err(MigrateError::Step {
-            step: Step::Stage,
-            source: git_lfs_git::CommandError::exited(&add, status.code(), ""),
-        });
-    }
+    let cwd = repo.cwd();
+    // Git's message went to stderr already.
+    git_lfs_git::index::add(cwd, &opts.paths).map_err(MigrateError::step(Step::Stage))?;
 
     // HEAD may already have the pointers, if the working tree files
     // were committed through the clean filter.
-    let diff_status = Command::new("git")
-        .arg("-C")
-        .arg(repo.cwd())
-        .args(["diff", "--cached", "--quiet", "--"])
-        .args(&opts.paths)
-        .status()
-        .map_err(MigrateError::Io)?;
-    if diff_status.success() {
+    let staged = git_lfs_git::index::has_staged_changes(cwd, &opts.paths)
+        .map_err(MigrateError::step(Step::Commit))?;
+    if !staged {
         return Ok(stats);
     }
 
     // Only the converted files, so that anything else that's staged
     // stays staged. Upstream commits only these too, but then drops the
     // other changes.
-    let mut commit = Command::new("git");
-    commit
-        .arg("-C")
-        .arg(repo.cwd())
-        .args(["commit", "-q", "--allow-empty-message", "-m"])
-        .arg(&message)
-        .args(["--only", "--"])
-        .args(&opts.paths);
-    let commit_out = commit
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::Commit, &commit, e))?;
-    if !commit_out.status.success() {
-        return Err(MigrateError::output(Step::Commit, &commit, &commit_out));
-    }
+    git_lfs_git::index::commit_only(cwd, &message, &opts.paths)
+        .map_err(MigrateError::step(Step::Commit))?;
 
     Ok(stats)
 }

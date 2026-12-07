@@ -4,6 +4,8 @@
 //! tree, and blob it prints. [`scanner`](crate::scanner) uses it to find
 //! the blobs that might be LFS pointers.
 
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -115,6 +117,65 @@ fn parse_line(line: &[u8]) -> RevListEntry {
         oid: String::from_utf8_lossy(oid).into_owned(),
         name: name.map(crate::path_from_bytes),
     }
+}
+
+/// The commits that `include` reaches and `exclude` doesn't, newest
+/// first.
+pub fn commits(
+    cwd: &Path,
+    include: &[OsString],
+    exclude: &[OsString],
+) -> Result<Vec<String>, CommandError> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).arg("rev-list");
+    command.args(include);
+    command.args(exclude.iter().map(|r| {
+        let mut not = OsString::from("^");
+        not.push(r);
+        not
+    }));
+    command.arg("--");
+    let out = crate::error::checked_output(&mut command)?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Every path changed by a commit that `include` reaches, and that
+/// `exclude` and the revisions `extra` selects don't. Sorted, with each
+/// path once.
+///
+/// `extra` goes after `--not`, like `exclude`, and may hold options such
+/// as `--remotes=origin`. Bytes that aren't UTF-8 are replaced.
+pub fn changed_paths(
+    cwd: &Path,
+    include: &[&str],
+    exclude: &[&str],
+    extra: &[&str],
+) -> Result<Vec<String>, CommandError> {
+    if include.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(["log", "-z", "--pretty=format:", "--name-only"])
+        .args(include);
+    if !exclude.is_empty() {
+        command.arg("--not").args(exclude);
+    }
+    // So a file named like a ref isn't taken as a path.
+    command.args(extra).arg("--");
+    let out = crate::error::checked_output(&mut command)?;
+    let paths: BTreeSet<String> = out
+        .stdout
+        .split(|&b| b == 0)
+        .map(|raw| String::from_utf8_lossy(raw).trim().to_owned())
+        .filter(|path| !path.is_empty())
+        .collect();
+    Ok(paths.into_iter().collect())
 }
 
 #[cfg(test)]

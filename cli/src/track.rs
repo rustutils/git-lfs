@@ -5,7 +5,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::process::Command;
 
 use tempfile::NamedTempFile;
 
@@ -416,28 +415,14 @@ pub fn forbidden_matches(cwd: &Path, pattern: &OsStr) -> Vec<String> {
     // `git ls-files -x` doesn't handle a leading `/`.
     let bytes = pattern.as_encoded_bytes();
     let safe = crate::ref_args::from_bytes(bytes.strip_prefix(b"/").unwrap_or(bytes));
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["ls-files", "--ignored", "--cached", "-z", "-x"])
-        .arg(safe)
-        .output();
-    let Ok(out) = out else {
-        return Vec::new();
-    };
-    if !out.status.success() {
-        return Vec::new();
-    }
-    let is_forbidden = |path: &&str| {
+    let is_forbidden = |path: &String| {
         let base = Path::new(path).file_name().unwrap_or_default();
         let base = base.to_string_lossy();
         FORBIDDEN_PREFIXES.iter().any(|p| base.starts_with(p))
     };
-    String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|path| !path.is_empty())
+    git_lfs_git::index::ls_files_excluded(cwd, &safe)
+        .into_iter()
         .filter(is_forbidden)
-        .map(str::to_owned)
         .collect()
 }
 

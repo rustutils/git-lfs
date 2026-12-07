@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::process::Command;
 
 use super::{MigrateError, Step};
 use crate::error::{FileAction, FileError};
@@ -132,22 +131,13 @@ fn update_local_refs(cwd: &Path, oid_map: &HashMap<String, String>) -> Result<()
                 }
             },
         };
-        let mut update = Command::new("git");
-        update
-            .arg("-C")
-            .arg(cwd)
-            .arg("update-ref")
-            .arg(&name)
-            .args([&new_sha, sha]);
-        let step = || Step::MoveRef(refname.clone().into_owned());
-        let moved = update
-            .output()
-            .map_err(|e| MigrateError::spawn(step(), &update, e))?;
-        if !moved.status.success() {
-            failed.push((
-                refname.clone().into_owned(),
-                MigrateError::output(step(), &update, &moved),
-            ));
+        if let Err(source) = git_lfs_git::refs::update(cwd, &name, &new_sha, sha) {
+            let no_git = matches!(source.failure(), git_lfs_git::CommandFailure::Spawn(_));
+            let e = MigrateError::step(Step::MoveRef(refname.clone().into_owned()))(source);
+            if no_git {
+                return Err(e);
+            }
+            failed.push((refname.into_owned(), e));
         }
     }
     let mut failed = failed.into_iter();

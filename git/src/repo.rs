@@ -260,6 +260,70 @@ fn read_remotes_command(cwd: &Path) -> Result<Vec<String>, CommandError> {
         .collect())
 }
 
+/// What `git version` prints, such as `git version 2.39.5`, or `None` if
+/// Git can't be run.
+pub fn git_version() -> Option<String> {
+    let out = Command::new("git").arg("version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The Git directory of the repository that `path` is in, as an absolute
+/// path.
+///
+/// `GIT_*` variables are cleared, so they can't point Git elsewhere.
+pub fn git_dir_at(path: &Path) -> Result<PathBuf, CommandError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--absolute-git-dir"]);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let out = crate::error::checked_output(&mut command)?;
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&out.stdout).trim_end_matches('\n'),
+    ))
+}
+
+/// Whether `cwd` is inside a working tree. `None` if Git can't tell, as
+/// outside a repository.
+pub fn is_inside_work_tree(cwd: &Path) -> Option<bool> {
+    rev_parse_bool(cwd, "--is-inside-work-tree")
+}
+
+/// Whether `cwd` is inside a Git directory. `None` if Git can't tell, as
+/// outside a repository.
+pub fn is_inside_git_dir(cwd: &Path) -> Option<bool> {
+    rev_parse_bool(cwd, "--is-inside-git-dir")
+}
+
+fn rev_parse_bool(cwd: &Path, flag: &str) -> Option<bool> {
+    match crate::run_git(cwd, &["rev-parse", flag]).ok()?.as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// `cwd` relative to the root of the working tree, with a trailing `/`.
+///
+/// Empty at the root, and `None` if Git fails.
+pub fn prefix(cwd: &Path) -> Option<String> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--show-prefix"]);
+    let out = crate::error::checked_output(&mut command).ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -67,14 +67,14 @@ fn fix_write_flags(repo: &git_lfs_git::Repo, hook: &str) {
 }
 
 /// Set the mode of the lockable files that changed between `from` and
-/// `to`, as [`lockable::changed_files`] finds them, for the hook named
+/// `to`, as [`git_lfs_git::index::changed_files`] finds them, for the hook named
 /// `hook`. If that fails, every lockable file is checked, as upstream's
 /// post-checkout does.
 fn fix_changed(repo: &git_lfs_git::Repo, hook: &str, from: &str, to: Option<&str>) {
     if !lockable::lockable_readonly_enabled(repo.config()) {
         return;
     }
-    let files = match lockable::changed_files(repo.cwd(), from, to) {
+    let files = match git_lfs_git::index::changed_files(repo.cwd(), from, to) {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Warning: {hook} rev diff failed: {e}\nFalling back on full scan.");

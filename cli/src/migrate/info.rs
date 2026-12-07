@@ -9,7 +9,6 @@ use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_git::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
 use git_lfs_git::rev_list::rev_list;
@@ -239,25 +238,8 @@ fn commits_in_range(
     include: &[OsString],
     exclude: &[OsString],
 ) -> Result<Vec<String>, MigrateError> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).arg("rev-list");
-    cmd.args(include);
-    cmd.args(exclude.iter().map(|r| {
-        let mut not = OsString::from("^");
-        not.push(r);
-        not
-    }));
-    cmd.arg("--");
-    let out = cmd
-        .output()
-        .map_err(|e| MigrateError::spawn(super::Step::ListCommits, &cmd, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(super::Step::ListCommits, &cmd, &out));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect())
+    git_lfs_git::rev_list::commits(cwd, include, exclude)
+        .map_err(MigrateError::step(super::Step::ListCommits))
 }
 
 fn accumulate(entry: &mut Entry, size: u64, above: u64) {

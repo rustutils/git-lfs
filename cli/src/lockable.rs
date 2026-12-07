@@ -10,7 +10,6 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_git::AttrSet;
 
@@ -131,7 +130,8 @@ pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> io::Result<()> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    enforce_paths(repo, ls_files(repo.cwd())?)
+    let files = git_lfs_git::index::ls_files(repo.cwd(), None).map_err(io::Error::other)?;
+    enforce_paths(repo, files)
 }
 
 /// Set the mode of the lockable files among `files`, paths relative to
@@ -165,43 +165,6 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
     config.bool("lfs.setlockablereadonly", true)
 }
 
-/// The paths that differ between the commits `from` and `to`, or that
-/// `from` changed from its parent without `to`, like upstream's
-/// `GetFilesChanged`.
-///
-/// Unlike upstream, a root commit lists all of its files.
-pub fn changed_files(cwd: &Path, from: &str, to: Option<&str>) -> io::Result<Vec<PathBuf>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).args([
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "-r",
-        "-z",
-        "--root",
-        from,
-    ]);
-    cmd.args(to);
-    cmd.arg("--");
-    let out = cmd
-        .output()
-        .map_err(|e| io::Error::other(git_lfs_git::CommandError::spawn(&cmd, e)))?;
-    if !out.status.success() {
-        return Err(io::Error::other(git_lfs_git::CommandError::from_output(
-            &cmd, &out,
-        )));
-    }
-    Ok(split_paths(&out.stdout))
-}
-
-/// List the paths in the index.
-///
-/// A submodule is listed as its own path, without its contents. A failed
-/// `git ls-files` gives an empty list.
-pub fn ls_files(cwd: &Path) -> io::Result<Vec<PathBuf>> {
-    ls_files_inner(cwd, &[])
-}
-
 /// List the paths in the index that match the `.gitattributes` pattern
 /// `pattern`, as a pathspec.
 ///
@@ -215,37 +178,10 @@ pub fn ls_files_matching(cwd: &Path, pattern: &OsStr) -> io::Result<Vec<PathBuf>
         .strip_prefix(b"/")
         .filter(|s| !s.is_empty())
         .unwrap_or(bytes);
-    ls_files_inner(
-        cwd,
-        &["--".as_ref(), &crate::ref_args::from_bytes(stripped)],
-    )
+    let pathspec = crate::ref_args::from_bytes(stripped);
+    git_lfs_git::index::ls_files(cwd, Some(&pathspec)).map_err(io::Error::other)
 }
 
-fn ls_files_inner(cwd: &Path, extra: &[&OsStr]) -> io::Result<Vec<PathBuf>> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).args(["ls-files", "-z"]);
-    for a in extra {
-        cmd.arg(a);
-    }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-    Ok(split_paths(&out.stdout))
-}
-
-/// The paths in NUL-separated Git output, with their bytes kept on Unix.
-fn split_paths(output: &[u8]) -> Vec<PathBuf> {
-    output
-        .split(|&b| b == 0)
-        .filter(|c| !c.is_empty())
-        .map(|b| crate::ref_args::from_bytes(b).into())
-        .collect()
-}
-
-/// Make the file at `path`, relative to `cwd`, writable or read-only.
-///
-/// A missing path, or one that isn't a file, is left alone.
 fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> io::Result<()> {
     let full = cwd.join(path);
     let meta = match fs::metadata(&full) {

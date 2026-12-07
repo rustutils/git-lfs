@@ -1,9 +1,7 @@
 //! Writes one file's content into the working tree, for `git lfs
 //! checkout` and `git lfs pull`.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_object_to};
 use git_lfs_git::CommandError;
@@ -240,42 +238,9 @@ pub struct IndexUpdateFailed(#[source] pub CommandError);
 /// A failure, such as with the index locked, is printed and logged, as
 /// upstream does, but doesn't fail the command: the files are written.
 pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) {
-    if let Err(e) = try_refresh_index(repo_root, paths) {
+    if let Err(e) = git_lfs_git::index::refresh(repo_root, paths) {
         let e = IndexUpdateFailed(e);
         eprint!("{}", crate::error::render(&e));
         crate::logs::crash(&crate::error::trace(&e));
     }
-}
-
-fn try_refresh_index(repo_root: &Path, paths: &[PathBuf]) -> Result<(), CommandError> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo_root)
-        // With `-q`, a path that is still modified isn't an error.
-        .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|e| CommandError::spawn(&command, e))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        for path in paths {
-            stdin
-                .write_all(path.as_os_str().as_encoded_bytes())
-                .and_then(|()| stdin.write_all(b"\0"))
-                .map_err(|e| CommandError::io(&command, e))?;
-        }
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| CommandError::io(&command, e))?;
-    if !out.status.success() {
-        return Err(CommandError::from_output(&command, &out));
-    }
-    Ok(())
 }

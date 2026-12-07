@@ -10,12 +10,11 @@
 use std::ffi::OsString;
 use std::io::{BufReader, Read};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::thread;
 
 use git_lfs_store::Store;
 
-use git_lfs_git::CommandError;
+use git_lfs_git::{CommandError, CommandFailure, GitCommand};
 
 use super::transform::{Mode, Options as TransformOptions, Stats, Transform};
 use super::{MigrateError, Step};
@@ -36,8 +35,10 @@ pub fn run_pipeline(
     marks_path: Option<&Path>,
 ) -> Result<Stats, MigrateError> {
     transform_opts.cwd = cwd.to_path_buf();
-    let (mut export, export_cmd) = spawn_fast_export(cwd, include_refs, exclude_refs)?;
-    let (mut import, import_cmd) = spawn_fast_import(cwd, marks_path)?;
+    let (mut export, export_cmd) = git_lfs_git::fast::export(cwd, include_refs, exclude_refs)
+        .map_err(MigrateError::step(Step::ReadHistory))?;
+    let (mut import, import_cmd) = git_lfs_git::fast::import(cwd, marks_path)
+        .map_err(MigrateError::step(Step::WriteHistory))?;
 
     let export_stdout = export.stdout.take().expect("piped");
     let mut import_stdin = import.stdin.take().expect("piped");
@@ -65,20 +66,26 @@ pub fn run_pipeline(
 
     let export_status = export.wait().map_err(|e| MigrateError::Step {
         step: Step::ReadHistory,
-        source: CommandError::io(&export_cmd, e),
+        source: CommandError::of(export_cmd.clone(), CommandFailure::Io(e)),
     })?;
     let import_status = import.wait().map_err(|e| MigrateError::Step {
         step: Step::WriteHistory,
-        source: CommandError::io(&import_cmd, e),
+        source: CommandError::of(import_cmd.clone(), CommandFailure::Io(e)),
     })?;
 
     let export_err = export_err_thread.join().expect("stderr thread");
     let import_err = import_err_thread.join().expect("stderr thread");
 
     let stats = result.map_err(MigrateError::Rewrite)?;
-    let failed = |step, command: &Command, code, stderr: &str| MigrateError::Step {
+    let failed = |step, command: &GitCommand, code, stderr: &str| MigrateError::Step {
         step,
-        source: CommandError::exited(command, code, stderr),
+        source: CommandError::of(
+            command.clone(),
+            CommandFailure::Exited {
+                code,
+                stderr: stderr.trim().to_owned(),
+            },
+        ),
     };
     if !complete {
         // We killed it, so its own status says nothing.
@@ -97,95 +104,6 @@ pub fn run_pipeline(
     }
     super::commits_done("Rewriting commits", stats.commits_seen as usize);
     Ok(stats)
-}
-
-/// Whether `git fast-export` has `--signed-commits`, going by its usage
-/// text.
-fn fast_export_has_signed_commits() -> bool {
-    Command::new("git")
-        .args(["fast-export", "-h"])
-        .output()
-        .is_ok_and(|out| {
-            [out.stdout, out.stderr]
-                .iter()
-                .any(|text| String::from_utf8_lossy(text).contains("signed-commits"))
-        })
-}
-
-fn spawn_fast_export(
-    cwd: &Path,
-    include: &[OsString],
-    exclude: &[OsString],
-) -> Result<(Child, Command), MigrateError> {
-    // `--full-tree` lists every file in every commit, so the transform
-    // never has to look at a parent. `--reference-excluded-parents`
-    // refers to excluded parents by SHA so their commits aren't
-    // rewritten.
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).args([
-        "fast-export",
-        "--full-tree",
-        // The stream ends with `done`, and fast-import updates no ref
-        // without it. A stream that's cut short would otherwise leave
-        // the branches at the last commit that made it through.
-        "--use-done-feature",
-        // A signed tag is kept as it is. The default is to stop.
-        "--signed-tags=verbatim",
-        // Messages keep their bytes and their `encoding` header, so a
-        // commit with nothing to convert comes out the same.
-        "--reencode=no",
-        "--reference-excluded-parents",
-        // The transform pairs these with fast-import's marks to map
-        // old commits to new ones.
-        "--show-original-ids",
-        // Without a mark, a tag of a tag can't refer to the tag it
-        // points at, and fast-export refuses it.
-        "--mark-tags",
-    ]);
-    // A signed commit keeps its signature, as in upstream, so a commit
-    // with nothing to convert comes out the same. The signature of a
-    // commit that does change no longer verifies. The default is to
-    // drop them all. Older versions of Git don't have the option.
-    if fast_export_has_signed_commits() {
-        cmd.arg("--signed-commits=verbatim");
-    }
-    cmd.args(include);
-    for r in exclude {
-        let mut not = OsString::from("^");
-        not.push(r);
-        cmd.arg(not);
-    }
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd
-        .spawn()
-        .map_err(|e| MigrateError::spawn(Step::ReadHistory, &cmd, e))?;
-    Ok((child, cmd))
-}
-
-fn spawn_fast_import(
-    cwd: &Path,
-    marks_path: Option<&Path>,
-) -> Result<(Child, Command), MigrateError> {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(cwd)
-        .args(["fast-import", "--force", "--quiet"]);
-    if let Some(p) = marks_path {
-        let mut marks = OsString::from("--export-marks=");
-        marks.push(p);
-        cmd.arg(marks);
-    }
-    // Nothing reads its stdout, so a pipe there could fill up and
-    // block it.
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let child = cmd
-        .spawn()
-        .map_err(|e| MigrateError::spawn(Step::WriteHistory, &cmd, e))?;
-    Ok((child, cmd))
 }
 
 fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::JoinHandle<String> {
@@ -209,17 +127,7 @@ pub fn refresh_working_tree(repo: &git_lfs_git::Repo) -> Result<(), MigrateError
     if repo.is_bare() || !git_lfs_git::refs::head_exists(cwd)? {
         return Ok(());
     }
-    let mut checkout = Command::new("git");
-    checkout
-        .arg("-C")
-        .arg(cwd)
-        .args(["checkout", "-f", "HEAD", "--"]);
-    let out = checkout
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::CheckOut, &checkout, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(Step::CheckOut, &checkout, &out));
-    }
+    git_lfs_git::index::checkout_head(cwd).map_err(MigrateError::step(Step::CheckOut))?;
     super::step_done("Checkout");
     Ok(())
 }
@@ -278,20 +186,10 @@ pub fn working_tree_dirty(repo: &git_lfs_git::Repo) -> Result<bool, MigrateError
     if repo.is_bare() {
         return Ok(false);
     }
-    let mut status = Command::new("git");
-    status
-        .arg("-C")
-        .arg(repo.cwd())
-        // Untracked files don't count, as upstream. The shell tests
-        // often write a log file into the working tree first.
-        .args(["status", "--porcelain", "--untracked-files=no"]);
-    let out = status
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::CheckWorkTree, &status, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(Step::CheckWorkTree, &status, &out));
-    }
-    Ok(!out.stdout.trim_ascii().is_empty())
+    // Untracked files don't count, as upstream. The shell tests often
+    // write a log file into the working tree first.
+    git_lfs_git::index::has_tracked_changes(repo.cwd())
+        .map_err(MigrateError::step(Step::CheckWorkTree))
 }
 
 /// Read the repository's `info/attributes`, or `None` if it's missing

@@ -10,7 +10,6 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use git_lfs_api::{ApiError, ListLocksFilter, Lock, Ref, VerifyLocksRequest};
@@ -579,16 +578,7 @@ pub enum LockPathError {
 /// upstream's `IsFileModified`. If `git status` fails, the file counts as
 /// unchanged.
 fn has_uncommitted_changes(root: &Path, path: &Path) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["status", "--porcelain", "--"])
-        .arg(path)
-        .output();
-    match out {
-        Ok(o) if o.status.success() => !o.stdout.is_empty(),
-        _ => false,
-    }
+    git_lfs_git::index::has_changes(root, path)
 }
 
 /// Turn `file` into a path relative to the repository root, with `/`

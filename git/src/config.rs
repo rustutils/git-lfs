@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::OnceLock;
 
 use crate::{CommandError, Error};
@@ -513,6 +513,60 @@ fn parse_list_entries(bytes: &[u8]) -> ConfigList {
         .map(|entry| match entry.split_once('\n') {
             Some((k, v)) => (k.to_owned(), v.to_owned()),
             None => (entry.to_owned(), String::new()),
+        })
+        .collect()
+}
+
+/// Read `key` from the config file that `file` names, an option of
+/// `git config` such as `--worktree` or `--file=<path>`.
+///
+/// Returns `Ok(None)` if the key isn't set or is invalid, or the file
+/// can't be read.
+pub fn get_in(cwd: &Path, file: &str, key: &str) -> Result<Option<String>, Error> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(["config", "--includes", file, "--get", key]);
+    let failed = |source| Error::GetConfig {
+        key: key.to_owned(),
+        source,
+    };
+    let out = crate::error::output(&mut command).map_err(failed)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
+        // 1 is an unset or invalid key, 2 a key without a section, and
+        // 128 or 129 an unreadable file.
+        Some(1 | 2 | 128 | 129) => Ok(None),
+        _ => Err(failed(CommandError::from_output(&command, &out))),
+    }
+}
+
+/// Run `git config <args>` and return its output, whatever its exit code.
+///
+/// For a caller that needs an option [`get`], [`set`] and [`unset`] don't
+/// have, such as `--file`. Errors only if Git can't be run.
+pub fn run<S: AsRef<std::ffi::OsStr>>(cwd: &Path, args: &[S]) -> Result<Output, CommandError> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).arg("config").args(args);
+    crate::error::output(&mut command)
+}
+
+/// Each key that matches the regular expression `pattern`, with its
+/// value, in the order Git lists them. A key set twice is listed twice.
+///
+/// Empty if Git fails.
+pub fn get_regexp(cwd: &Path, pattern: &str) -> Vec<(String, String)> {
+    let Ok(out) = run(cwd, &["-z", "--get-regexp", pattern]) else {
+        return Vec::new();
+    };
+    out.stdout
+        .split(|&b| b == 0)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| {
+            let entry = String::from_utf8_lossy(entry);
+            let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
+            (key.to_owned(), value.to_owned())
         })
         .collect()
 }

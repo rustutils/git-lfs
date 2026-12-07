@@ -9,7 +9,6 @@
 
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_git::endpoint::Operation;
 use git_lfs_pointer::Oid;
@@ -291,26 +290,7 @@ fn git_dir_at(path: &Path) -> Result<PathBuf, HandlerError> {
     } else {
         path
     };
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(path)
-        .args(["rev-parse", "--absolute-git-dir"]);
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| HandlerError::GitDir(git_lfs_git::CommandError::spawn(&cmd, e)))?;
-    if !out.status.success() {
-        return Err(HandlerError::GitDir(
-            git_lfs_git::CommandError::from_output(&cmd, &out),
-        ));
-    }
-    Ok(PathBuf::from(
-        String::from_utf8_lossy(&out.stdout).trim_end_matches('\n'),
-    ))
+    git_lfs_git::repo::git_dir_at(path).map_err(HandlerError::GitDir)
 }
 
 /// Hard-link `src` to `dest`, or copy it if that fails, creating the

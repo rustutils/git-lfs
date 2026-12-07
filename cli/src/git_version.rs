@@ -1,7 +1,6 @@
 //! The installed Git's version, and the oldest we support.
 
 use std::fmt;
-use std::process::Command;
 
 /// The oldest Git we support: the one in Ubuntu 22.04.
 pub const MINIMUM: Version = Version(2, 34, 0);
@@ -19,11 +18,7 @@ impl fmt::Display for Version {
 /// The output of `git version`, such as `git version 2.39.5`, or `None` if
 /// Git can't be run.
 pub fn output() -> Option<String> {
-    let out = Command::new("git").arg("version").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    git_lfs_git::repo::git_version()
 }
 
 /// The version in `git version`'s output.

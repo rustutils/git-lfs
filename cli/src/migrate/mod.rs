@@ -22,7 +22,6 @@ pub(crate) use pipeline::working_tree_dirty;
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
-use std::process::Command;
 
 use git_lfs_git::attr::PathPatterns;
 
@@ -206,21 +205,9 @@ pub enum Step {
 }
 
 impl MigrateError {
-    /// The error for a Git command run for `step` that couldn't start.
-    pub(crate) fn spawn(step: Step, command: &Command, e: std::io::Error) -> Self {
-        Self::Step {
-            step,
-            source: git_lfs_git::CommandError::spawn(command, e),
-        }
-    }
-
-    /// The error for a Git command run for `step` that failed, from its
-    /// output.
-    pub(crate) fn output(step: Step, command: &Command, out: &std::process::Output) -> Self {
-        Self::Step {
-            step,
-            source: git_lfs_git::CommandError::from_output(command, out),
-        }
+    /// The error for a failed Git command that was run for `step`.
+    pub(crate) fn step(step: Step) -> impl FnOnce(git_lfs_git::CommandError) -> Self {
+        |source| Self::Step { step, source }
     }
 }
 
@@ -422,19 +409,9 @@ fn remote_tag_commits(repo: &git_lfs_git::Repo) -> Result<Vec<String>, MigrateEr
     // the tag object.
     let mut tags: std::collections::BTreeMap<String, String> = Default::default();
     for remote in repo.remotes()? {
-        let mut ls_remote = Command::new("git");
-        ls_remote
-            .arg("-C")
-            .arg(repo.cwd())
-            .args(["ls-remote", "--tags", "-q", remote.as_str()]);
-        let step = || Step::ListRemoteTags(remote.clone());
-        let out = ls_remote
-            .output()
-            .map_err(|e| MigrateError::spawn(step(), &ls_remote, e))?;
-        if !out.status.success() {
-            return Err(MigrateError::output(step(), &ls_remote, &out));
-        }
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let listing = git_lfs_git::remote::ls_tags(repo.cwd(), remote)
+            .map_err(MigrateError::step(Step::ListRemoteTags(remote.clone())))?;
+        for line in listing.lines() {
             let Some((oid, name)) = line.split_once('\t') else {
                 continue;
             };
@@ -464,19 +441,7 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
     if remotes.is_empty() {
         return Ok(());
     }
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(cwd).arg("fetch");
-    if remotes.len() > 1 {
-        cmd.args(["--multiple", "--"]);
-    }
-    cmd.args(remotes);
-    let out = cmd
-        .output()
-        .map_err(|e| MigrateError::spawn(Step::Fetch, &cmd, e))?;
-    if !out.status.success() {
-        return Err(MigrateError::output(Step::Fetch, &cmd, &out));
-    }
-    Ok(())
+    git_lfs_git::remote::fetch(cwd, remotes).map_err(MigrateError::step(Step::Fetch))
 }
 
 /// Every ref under `refs/remotes/`, or none if `git` fails.
@@ -587,19 +552,8 @@ pub(super) fn ext_group(path: &str) -> String {
 /// counts as no symlink.
 pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[OsString]) -> bool {
     for r in refs {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(cwd)
-            .arg("ls-tree")
-            .arg(r)
-            .args(["--", ".gitattributes"])
-            .output();
-        let Ok(out) = out else { continue };
-        if !out.status.success() {
-            continue;
-        }
-        let line = String::from_utf8_lossy(&out.stdout);
-        if line.starts_with("120000") {
+        let entry = git_lfs_git::object::tree_entry(cwd, r, ".gitattributes");
+        if entry.is_some_and(|line| line.starts_with("120000")) {
             return true;
         }
     }

@@ -12,7 +12,6 @@
 use git_lfs_git::attr::PathPatterns;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use git_lfs_store::Store;
 
@@ -131,12 +130,7 @@ fn prune_unreferenced(repo: &git_lfs_git::Repo, store: &Store) -> Result<(), Mig
 
 /// Whether `remote` is a configured remote.
 pub(super) fn remote_exists(cwd: &Path, remote: &str) -> bool {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["remote", "get-url", remote])
-        .output();
-    matches!(out, Ok(o) if o.status.success())
+    git_lfs_git::remote::exists(cwd, remote)
 }
 
 /// The `.gitattributes` lines to add and to remove for export.

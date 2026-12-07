@@ -4,7 +4,6 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The config file install and uninstall write to, passed to `git config`
 /// as `--global`, `--system`, `--local`, `--worktree`, or `--file`.
@@ -146,6 +145,9 @@ pub enum InstallError {
     /// [`print_hook_conflict`] prints it.
     #[error("hook {hook:?} already exists with different contents")]
     HookConflict { hook: String, existing: String },
+    /// `git config` couldn't be run.
+    #[error("can't write the Git config")]
+    Config(#[source] git_lfs_git::CommandError),
     /// A `git config` write failed.
     ///
     /// For example, `--worktree` without `extensions.worktreeConfig`, or
@@ -205,33 +207,7 @@ fn scoped_get(
     scope: &InstallScope,
     key: &str,
 ) -> Result<Option<String>, git_lfs_git::Error> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes"])
-        .arg(scope.config_arg())
-        .args(["--get", key]);
-    let out = command
-        .output()
-        .map_err(|e| get_config(key, git_lfs_git::CommandError::spawn(&command, e)))?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        // 1 is an unset or invalid key, 2 a key without a section, and
-        // 128 or 129 an unreadable scope.
-        Some(1 | 2 | 128 | 129) => Ok(None),
-        _ => Err(get_config(
-            key,
-            git_lfs_git::CommandError::from_output(&command, &out),
-        )),
-    }
-}
-
-fn get_config(key: &str, source: git_lfs_git::CommandError) -> git_lfs_git::Error {
-    git_lfs_git::Error::GetConfig {
-        key: key.to_owned(),
-        source,
-    }
+    git_lfs_git::config::get_in(cwd, &scope.config_arg(), key)
 }
 
 /// Set `key` in the config file `scope` names.
@@ -259,16 +235,13 @@ fn scoped_write(
     rest: &[&str],
     ok: &[i32],
 ) -> Result<(), InstallError> {
-    let mut args = vec!["config".to_owned(), scope.config_arg()];
+    let mut args = vec![scope.config_arg()];
     args.extend(rest.iter().map(|arg| (*arg).to_owned()));
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(&args)
-        .output()?;
+    let out = git_lfs_git::config::run(cwd, &args).map_err(InstallError::Config)?;
     if out.status.code().is_some_and(|code| ok.contains(&code)) {
         Ok(())
     } else {
+        args.insert(0, "config".to_owned());
         Err(InstallError::ConfigCommandFailed {
             args,
             stderr: String::from_utf8_lossy(&out.stderr).trim().to_owned(),
