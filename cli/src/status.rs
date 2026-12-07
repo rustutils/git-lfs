@@ -16,7 +16,7 @@ use git_lfs_git::scanner::{PointerEntry, scan_pointers};
 use git_lfs_pointer::{Oid, Pointer};
 use serde::Serialize;
 
-use crate::env::git_quote;
+use crate::quote::git_quote;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StatusError {

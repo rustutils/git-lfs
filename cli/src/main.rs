@@ -45,6 +45,7 @@ mod pre_push;
 mod prune;
 mod pull;
 mod push;
+mod quote;
 mod ref_args;
 mod smudge_fetcher;
 mod standalone_file;
@@ -1351,13 +1352,13 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
             for p in &outcome.removed {
                 println!(
                     "Untracking {}",
-                    crate::env::go_quote_bytes(p.as_encoded_bytes())
+                    crate::quote::go_quote_bytes(p.as_encoded_bytes())
                 );
             }
             for p in &outcome.missing {
                 println!(
                     "{} was not tracked",
-                    crate::env::go_quote_bytes(p.as_encoded_bytes())
+                    crate::quote::go_quote_bytes(p.as_encoded_bytes())
                 );
             }
         }

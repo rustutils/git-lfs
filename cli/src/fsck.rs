@@ -23,9 +23,9 @@ use git_lfs_git::scanner::{
 use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer, copy_and_hash};
 use git_lfs_store::Store;
 
-use crate::env::go_quote_bytes;
 use crate::error::{FileAction, FileError};
 use crate::fetch::fetch_filter_set;
+use crate::quote::go_quote_bytes;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FsckError {

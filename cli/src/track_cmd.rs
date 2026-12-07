@@ -10,9 +10,9 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use crate::env::go_quote_bytes;
 use crate::install;
 use crate::lockable::{self, HeldLocks};
+use crate::quote::go_quote_bytes;
 use crate::track::{
     self, LockableMode, TrackError, TrackOptions, TrackResult, unescape_attr_pattern,
 };
