@@ -73,6 +73,25 @@ fn honors_umask() {
     assert_eq!(object_mode(&repo, RANDOM), 0o660);
 }
 
+/// A directory that already exists keeps its mode, as in upstream. Only
+/// the directories a command creates get theirs from
+/// `core.sharedRepository`.
+#[test]
+fn leaves_the_mode_of_existing_directories() {
+    let t = Test::new();
+    let repo = t.init("existing-directories");
+    repo.git(["config", "core.sharedRepository", "group"]).ok();
+    let lfs = repo.path().join(".git/lfs");
+    std::fs::create_dir_all(&lfs).unwrap();
+    std::fs::set_permissions(&lfs, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    clean(&repo, "022", "whatever\n");
+
+    let mode = std::fs::metadata(&lfs).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700, "{mode:o}");
+    assert_eq!(object_mode(&repo, WHATEVER), 0o660);
+}
+
 /// Clone the remote repository `name` into `dir` under `mask`, and clean
 /// a file in it.
 fn clone_and_clean<'a>(t: &'a Test, name: &str, dir: &str, mask: &str) -> Repo<'a> {

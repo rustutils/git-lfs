@@ -29,10 +29,10 @@
 //!
 //! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
 
-use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use git_lfs_pointer::{CopyError, Oid};
 use tempfile::NamedTempFile;
@@ -51,9 +51,11 @@ pub struct Store {
     mode_policy: ModePolicy,
 }
 
-/// Permissions for new files and directories, following
-/// `core.sharedRepository` like upstream's `getMask` in `config/config.go`.
-/// Windows has no permission bits, so there it's parsed but not applied.
+/// Permissions for new files and directories.
+///
+/// They follow `core.sharedRepository`, like upstream's `getMask` in
+/// `config/config.go`. Windows has no permission bits, so there it's parsed
+/// but not applied.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(not(unix), allow(dead_code))]
 struct ModePolicy {
@@ -96,14 +98,16 @@ impl ModePolicy {
 
     /// Mode for object files.
     fn file_mode(self) -> u32 {
-        0o666 & !self.mask & 0o777
+        0o666 & !self.mask
     }
 
-    /// Mode for directories: the file mode, with each read bit also granting
-    /// execute, like upstream's `tools.ExecutablePermissions`.
+    /// Mode for directories.
+    ///
+    /// This is the file mode, with each read bit also granting execute, like
+    /// upstream's `tools.ExecutablePermissions`.
     fn dir_mode(self) -> u32 {
-        let f = self.file_mode();
-        (f | ((f & 0o444) >> 2)) & 0o777
+        let file = self.file_mode();
+        file | ((file & 0o444) >> 2)
     }
 }
 
@@ -141,15 +145,18 @@ fn process_umask() -> u32 {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
-    /// An object couldn't be opened. [`StoreError::is_not_found`] says
-    /// whether it's missing.
+    /// An object couldn't be opened.
+    ///
+    /// [`StoreError::is_not_found`] says whether it's missing.
     #[error("can't open object {oid}")]
     Open {
         oid: Oid,
         #[source]
         source: FileError,
     },
-    /// New content couldn't be stored. Its OID isn't known yet.
+    /// New content couldn't be stored.
+    ///
+    /// Its OID isn't known yet.
     #[error("can't store the object")]
     Insert {
         #[source]
@@ -181,7 +188,9 @@ pub enum StoreError {
         source: io::Error,
     },
     /// The content given to [`Store::insert_verified`] doesn't match the
-    /// expected OID. Nothing is stored.
+    /// expected OID.
+    ///
+    /// Nothing is stored.
     #[error("expected OID {expected}, got {actual}")]
     HashMismatch { expected: Oid, actual: Oid },
 }
@@ -206,7 +215,9 @@ impl StoreError {
     }
 }
 
-/// A filesystem operation that failed: what it was, on which path, and the
+/// A filesystem operation that failed.
+///
+/// It holds what the operation was and on which path, with the
 /// [`io::Error`] as its source.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", self.describe())]
@@ -252,7 +263,9 @@ impl FileError {
         &self.action
     }
 
-    /// The path it was done on. For a rename, the file being moved.
+    /// The path it was done on.
+    ///
+    /// For a rename, this is the file being moved.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -298,10 +311,11 @@ impl Store {
         self
     }
 
-    /// Add other stores' `objects` directories to fall back on.
+    /// Set the other stores' `objects` directories to fall back on.
     ///
     /// When an object is missing locally but one of these has it, it's
-    /// hardlinked into this store, or copied if that fails. The CLI passes
+    /// hardlinked into this store, or copied if that fails. A hardlinked
+    /// object keeps the permissions it has in the other store. The CLI passes
     /// the LFS directories of the repository's Git alternates, from
     /// `git_lfs_git::lfs_alternate_dirs`.
     #[must_use]
@@ -326,7 +340,9 @@ impl Store {
         self.root.join("incomplete")
     }
 
-    /// Where the partial download of `oid` goes. The file may not exist.
+    /// Where the partial download of `oid` goes.
+    ///
+    /// The file may not exist.
     pub fn incomplete_path(&self, oid: Oid) -> PathBuf {
         self.incomplete_dir().join(format!("{oid}.part"))
     }
@@ -339,23 +355,26 @@ impl Store {
         if oid == Oid::EMPTY {
             return Ok(());
         }
-        let dest = self.object_path(oid);
-        (|| {
-            if let Some(parent) = dest.parent() {
-                self.create_dir_all_with_mode(parent)?;
-            }
-            std::fs::rename(partial, &dest).map_err(|source| {
-                FileError::new(FileAction::Rename { to: dest.clone() }, partial, source)
-            })?;
-            self.set_file_mode(&dest)
-        })()
-        .map_err(|source| StoreError::InsertObject { oid, source })
+        self.place_partial(partial, &self.object_path(oid))
+            .map_err(|source| StoreError::InsertObject { oid, source })
+    }
+
+    fn place_partial(&self, partial: &Path, dest: &Path) -> Result<(), FileError> {
+        if let Some(parent) = dest.parent() {
+            self.create_dir_all_with_mode(parent)?;
+        }
+        std::fs::rename(partial, dest).map_err(|source| {
+            let to = dest.to_owned();
+            FileError::new(FileAction::Rename { to }, partial, source)
+        })?;
+        self.set_file_mode(dest)
     }
 
     /// Delete temporary files left behind by interrupted runs.
     ///
     /// Meant to run when a command starts, like upstream's cleanup in
-    /// `fs/cleanup.go`. Errors are ignored. A file is deleted if:
+    /// `fs/cleanup.go`. Errors are ignored, and each deletion is traced. A
+    /// file is deleted if:
     ///
     /// - its name is an OID followed by `-`, and that object is already in
     ///   the store, or
@@ -363,75 +382,66 @@ impl Store {
     ///   may still be using old files in a recently changed subdirectory.
     ///   Files directly in the temporary directory don't need this check.
     pub fn cleanup_tmp_objects(&self) {
-        let tmp = self.root.join("tmp");
-        if !tmp.exists() {
+        let Some(cutoff) = SystemTime::now().checked_sub(Duration::from_secs(3600)) else {
             return;
-        }
-        let cutoff =
-            match std::time::SystemTime::now().checked_sub(std::time::Duration::from_secs(3600)) {
-                Some(t) => t,
-                None => return,
-            };
-        // Directory modification times, so each is read only once.
-        let mut dir_mtimes: HashMap<PathBuf, std::time::SystemTime> = HashMap::new();
-        self.walk_tmp(&tmp, &tmp, cutoff, &mut dir_mtimes);
+        };
+        self.cleanup_tmp_dir(&self.tmp_dir(), cutoff, true);
     }
 
-    fn walk_tmp(
-        &self,
-        root: &Path,
-        dir: &Path,
-        cutoff: std::time::SystemTime,
-        dir_mtimes: &mut HashMap<PathBuf, std::time::SystemTime>,
-    ) {
+    /// Clean up `dir` and the directories below it. `top_level` says
+    /// whether `dir` is the temporary directory itself.
+    fn cleanup_tmp_dir(&self, dir: &Path, cutoff: SystemTime, top_level: bool) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
+        // Whether `dir` changed after the cutoff, read when a file first
+        // needs it.
+        let mut dir_is_recent = None;
         for entry in entries.flatten() {
             let path = entry.path();
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
             if file_type.is_dir() {
-                self.walk_tmp(root, &path, cutoff, dir_mtimes);
+                self.cleanup_tmp_dir(&path, cutoff, false);
                 continue;
             }
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
             // An object that's already stored. The prefix isn't checked for
             // hex, because upstream's tests use names like `good...`.
-            if name_str.len() > 64 && name_str.as_bytes()[64] == b'-' && name_str[..64].is_ascii() {
-                let oid_str = &name_str[..64];
-                let object_path = self
-                    .root
-                    .join("objects")
-                    .join(&oid_str[0..2])
-                    .join(&oid_str[2..4])
-                    .join(oid_str);
-                if object_path.is_file() {
-                    let _ = std::fs::remove_file(&path);
-                    continue;
-                }
+            let name = entry.file_name();
+            if let Some((oid, _)) = name.to_string_lossy().split_once('-')
+                && oid.len() == 64
+                && oid.is_ascii()
+                && sharded(&self.objects_dir(), oid).is_file()
+            {
+                log::trace!("Removing existing tmp object file: {}", path.display());
+                let _ = std::fs::remove_file(&path);
+                continue;
             }
             // Skip files in recently changed subdirectories. The top-level
             // directory changes too often for this check to be useful.
-            if dir != root {
-                let dir_mtime = *dir_mtimes.entry(dir.to_path_buf()).or_insert_with(|| {
+            if !top_level
+                && *dir_is_recent.get_or_insert_with(|| {
                     std::fs::metadata(dir)
                         .and_then(|m| m.modified())
-                        .unwrap_or(std::time::UNIX_EPOCH)
-                });
-                if dir_mtime > cutoff {
-                    continue;
-                }
+                        .is_ok_and(|mtime| mtime > cutoff)
+                })
+            {
+                continue;
             }
             // Delete files older than the cutoff.
             let Ok(meta) = entry.metadata() else { continue };
             let Ok(mtime) = meta.modified() else { continue };
             if mtime < cutoff {
+                log::trace!("Removing old tmp object file: {}", path.display());
                 let _ = std::fs::remove_file(&path);
             }
         }
+    }
+
+    /// The directory the objects are stored in.
+    fn objects_dir(&self) -> PathBuf {
+        self.root.join("objects")
     }
 
     /// Where the object for `oid` is stored.
@@ -442,12 +452,7 @@ impl Store {
         if oid == Oid::EMPTY {
             return PathBuf::from(NULL_DEVICE);
         }
-        let hex = oid.to_string();
-        self.root
-            .join("objects")
-            .join(&hex[0..2])
-            .join(&hex[2..4])
-            .join(&hex)
+        sharded(&self.objects_dir(), &oid.to_string())
     }
 
     /// Whether the object is in the store.
@@ -458,10 +463,7 @@ impl Store {
         if oid == Oid::EMPTY {
             return true;
         }
-        if self.object_path(oid).is_file() {
-            return true;
-        }
-        self.materialize_from_reference(oid, None)
+        self.object_path(oid).is_file() || self.materialize_from_reference(oid, None)
     }
 
     /// Whether the object is in the store with the expected size.
@@ -472,42 +474,31 @@ impl Store {
         if oid == Oid::EMPTY {
             return size == 0;
         }
-        let local = std::fs::metadata(self.object_path(oid))
-            .map(|m| m.is_file() && m.len() == size)
-            .unwrap_or(false);
-        if local {
-            return true;
-        }
-        self.materialize_from_reference(oid, Some(size))
+        std::fs::metadata(self.object_path(oid)).is_ok_and(|m| m.is_file() && m.len() == size)
+            || self.materialize_from_reference(oid, Some(size))
     }
 
-    /// Link or copy an object from the first fallback store that has it, with
-    /// the given size if there is one. Returns whether it worked.
+    /// Link or copy an object from the first fallback store that has it.
+    ///
+    /// With a `size`, only a copy of that size counts. Returns whether it
+    /// worked.
     fn materialize_from_reference(&self, oid: Oid, size: Option<u64>) -> bool {
-        if self.references.is_empty() {
-            return false;
-        }
         let hex = oid.to_string();
-        for refdir in &self.references {
-            let src = refdir.join(&hex[0..2]).join(&hex[2..4]).join(&hex);
-            let Ok(meta) = std::fs::metadata(&src) else {
-                continue;
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            if let Some(want) = size
-                && meta.len() != want
-            {
+        let dest = self.object_path(oid);
+        for objects_dir in &self.references {
+            let src = sharded(objects_dir, &hex);
+            let found = std::fs::metadata(&src)
+                .is_ok_and(|m| m.is_file() && size.is_none_or(|want| m.len() == want));
+            if !found {
                 continue;
             }
-            let dest = self.object_path(oid);
             if let Some(parent) = dest.parent() {
                 let _ = self.create_dir_all_with_mode(parent);
             }
-            // A hardlink fails across filesystems, so fall back to copying.
+            // A hardlink is the other store's file, so its permissions are
+            // left alone, as upstream does. It fails across filesystems, so
+            // fall back to copying.
             if std::fs::hard_link(&src, &dest).is_ok() || self.copy_object(&src, &dest).is_ok() {
-                let _ = self.set_file_mode(&dest);
                 return true;
             }
         }
@@ -522,7 +513,8 @@ impl Store {
             File::open(src).map_err(|source| FileError::new(FileAction::Open, src, source))?;
         io::copy(&mut file, tmp.as_file_mut())
             .map_err(|source| FileError::new(FileAction::Write, tmp.path(), source))?;
-        persist(tmp, dest)
+        persist(tmp, dest)?;
+        self.set_file_mode(dest)
     }
 
     /// A new temporary file in the store's temporary directory.
@@ -538,7 +530,7 @@ impl Store {
     /// Files that aren't named like an OID are skipped. A store that doesn't
     /// exist yet is empty.
     pub fn each_object(&self) -> Result<Vec<(Oid, u64)>, StoreError> {
-        let objects_dir = self.root.join("objects");
+        let objects_dir = self.objects_dir();
         if !objects_dir.exists() {
             return Ok(Vec::new());
         }
@@ -628,23 +620,24 @@ impl Store {
         Ok(size)
     }
 
-    /// Copy `src` to a temporary file. A filesystem error goes through
-    /// `file_error`, which says what failed.
+    /// Copy `src` to a temporary file.
+    ///
+    /// A filesystem error goes through `file_error`, which says what failed.
     fn stream_to_tmp(
         &self,
         src: &mut impl Read,
         file_error: impl Fn(FileError) -> StoreError,
     ) -> Result<(Oid, u64, NamedTempFile), StoreError> {
         let mut tmp = self.temp_file().map_err(&file_error)?;
-        let copied = git_lfs_pointer::copy_and_hash(src, tmp.as_file_mut());
-        let written = match copied {
-            Ok(r) => tmp.as_file_mut().flush().map(|()| r),
-            Err(CopyError::Read(source)) => return Err(StoreError::Read { source }),
-            Err(e) => Err(e.into_io_error()),
-        };
-        let (oid, total) = written
-            .map_err(|source| file_error(FileError::new(FileAction::Write, tmp.path(), source)))?;
-        Ok((oid, total, tmp))
+        match git_lfs_pointer::copy_and_hash(src, tmp.as_file_mut()) {
+            Ok((oid, size)) => Ok((oid, size, tmp)),
+            Err(CopyError::Read(source)) => Err(StoreError::Read { source }),
+            Err(CopyError::Write(source)) => Err(file_error(FileError::new(
+                FileAction::Write,
+                tmp.path(),
+                source,
+            ))),
+        }
     }
 
     fn commit(&self, oid: Oid, tmp: NamedTempFile) -> Result<(), FileError> {
@@ -659,36 +652,30 @@ impl Store {
         // Replace any existing file. It either has the same content or is
         // corrupt.
         persist(tmp, &dest)?;
-        self.set_file_mode(&dest)?;
-        Ok(())
+        self.set_file_mode(&dest)
     }
 
-    /// Create a directory and its parents, setting the permissions of those
-    /// inside the LFS directory.
+    /// Create a directory and its parents, setting the permissions of the
+    /// ones it creates.
+    ///
+    /// Directories that already exist keep their permissions, as in
+    /// upstream's `tools.MkdirAll`.
     fn create_dir_all_with_mode(&self, target: &Path) -> Result<(), FileError> {
+        #[cfg(unix)]
+        let missing: Vec<&Path> = target
+            .ancestors()
+            .take_while(|dir| !dir.as_os_str().is_empty() && !dir.exists())
+            .collect();
         std::fs::create_dir_all(target)
             .map_err(|source| FileError::new(FileAction::CreateDir, target, source))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = self.mode_policy.dir_mode();
-            // Chmod the LFS directory and each directory below it on the
-            // way to `target`. A `target` outside the LFS directory is left
-            // alone.
-            let mut cursor = self.root.clone();
-            if cursor.is_dir() {
-                let _ = std::fs::set_permissions(&cursor, std::fs::Permissions::from_mode(mode));
-            }
-            if let Ok(rel) = target.strip_prefix(&self.root) {
-                for component in rel.components() {
-                    cursor.push(component);
-                    if cursor.is_dir() {
-                        let _ = std::fs::set_permissions(
-                            &cursor,
-                            std::fs::Permissions::from_mode(mode),
-                        );
-                    }
-                }
+            // Chmod them, since the mode may grant more than the umask
+            // allows.
+            let permissions = std::fs::Permissions::from_mode(self.mode_policy.dir_mode());
+            for dir in missing {
+                let _ = std::fs::set_permissions(dir, permissions.clone());
             }
         }
         Ok(())
@@ -701,7 +688,9 @@ impl Store {
             .map_err(|source| StoreError::PrepareIncomplete { source })
     }
 
-    /// Set an object file's permissions. Does nothing on Windows.
+    /// Set an object file's permissions.
+    ///
+    /// Does nothing on Windows.
     fn set_file_mode(&self, path: &Path) -> Result<(), FileError> {
         #[cfg(unix)]
         {
@@ -726,6 +715,11 @@ fn persist(tmp: NamedTempFile, dest: &Path) -> Result<(), FileError> {
         FileError::new(FileAction::Rename { to }, from, e.error)
     })?;
     Ok(())
+}
+
+/// Where the object named `hex` is under `objects_dir`.
+fn sharded(objects_dir: &Path, hex: &str) -> PathBuf {
+    objects_dir.join(&hex[0..2]).join(&hex[2..4]).join(hex)
 }
 
 /// The entries of `dir`, each with its path and metadata.
@@ -1010,7 +1004,7 @@ mod tests {
     #[test]
     fn contains_with_size_rejects_size_mismatch_in_reference() {
         let (_tmp, _source, shared, oid) = shared_fixture();
-        // Real size is 3; ask for 4 → reference hit gets rejected.
+        // The object is 3 bytes, so a reference to it doesn't count for 4.
         assert!(!shared.contains_with_size(oid, 4));
         assert!(!shared.object_path(oid).is_file());
     }
@@ -1028,6 +1022,48 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), b"abc");
         let left: Vec<_> = std::fs::read_dir(shared.tmp_dir()).unwrap().collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// An object hardlinked from a reference is that store's file, so it
+    /// keeps the permissions it has there.
+    #[cfg(unix)]
+    #[test]
+    fn linking_from_a_reference_leaves_its_permissions_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_tmp, source, shared, oid) = shared_fixture();
+        let shared = shared.with_shared_repository("group");
+        let src = source.object_path(oid);
+        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o400)).unwrap();
+
+        assert!(shared.contains(oid));
+
+        let mode = std::fs::metadata(&src).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o400);
+    }
+
+    /// A directory that already exists keeps its permissions, and a new
+    /// one gets them from `core.sharedRepository`.
+    #[cfg(unix)]
+    #[test]
+    fn insert_sets_permissions_only_on_directories_it_creates() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let (_tmp, store) = fixture();
+        let store = store.with_shared_repository("group");
+        std::fs::create_dir_all(store.root()).unwrap();
+        std::fs::set_permissions(store.root(), std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let (oid, _) = store.insert(&mut b"abc".as_slice()).unwrap();
+
+        assert_eq!(mode(store.root()), 0o700);
+        let object = store.object_path(oid);
+        assert_eq!(mode(&object), 0o660);
+        for dir in object.ancestors().skip(1).take(3) {
+            assert_eq!(mode(dir), 0o770, "{}", dir.display());
+        }
+        assert_eq!(mode(&store.tmp_dir()), 0o770);
     }
 
     #[test]

@@ -8,6 +8,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- `GIT_TRACE` shows each leftover temporary file a command removes, as
+  upstream does.
+
 ### Fixed
 
 - A pointer with an extension whose name has characters such as `-` or `.`
@@ -15,6 +20,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   for an extension like `my-ext`, and no command could read it back.
 - `git lfs clean` fails for an extension whose name has a space, instead of
   writing a pointer that can't be read.
+- An object linked from a Git alternate keeps its permissions, as upstream
+  does. Before, they were set from `core.sharedRepository` or the umask,
+  which also changed the file in the other repository.
+- Directories under `.git/lfs` that already exist keep their permissions, as
+  upstream does. Only the ones a command creates get theirs from
+  `core.sharedRepository` or the umask.
 
 ## [0.17.0] - 2026-12-06
 

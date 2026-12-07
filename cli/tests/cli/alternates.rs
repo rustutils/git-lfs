@@ -73,6 +73,33 @@ fn alternates_multiple() {
     assert_eq!(fetch(&repo, &[]).count(BATCH), 0);
 }
 
+/// An object linked from an alternate is the alternate's file, so it keeps
+/// its mode there, as in upstream, whatever `core.sharedRepository` says.
+#[cfg(unix)]
+#[test]
+fn alternates_object_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let t = Test::new();
+    let (repo, alternates) = with_alternates(&t, "alternates-object-mode", false);
+    write_alternates(&repo, &[display(&alternates[0])]);
+    repo.git(["config", "core.sharedRepository", "group"]).ok();
+    let hex = crate::harness::oid("a.txt\n");
+    let object = alternates[0]
+        .with_file_name("lfs")
+        .join("objects")
+        .join(&hex[0..2])
+        .join(&hex[2..4])
+        .join(&hex);
+    std::fs::set_permissions(&object, std::fs::Permissions::from_mode(0o400)).unwrap();
+
+    assert_eq!(fetch(&repo, &[]).count(BATCH), 0);
+
+    assert!(repo.local_object_path(&hex).is_file());
+    let mode = std::fs::metadata(&object).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o400, "{mode:o}");
+}
+
 /// A commented-out alternate isn't used, so the object is downloaded.
 #[test]
 fn alternates_commented() {
