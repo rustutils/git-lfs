@@ -9,8 +9,7 @@ use std::time::Duration;
 /// The most of a child's stderr that's kept, for an error message.
 const KEPT: usize = 64 * 1024;
 
-/// How long [`Drain::finish`] waits for stderr to close. A child's own
-/// child can hold it open after the child exits.
+/// How long [`Drain::finish`] waits for stderr to close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A thread reading a child's piped stderr.
@@ -18,15 +17,17 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// A pipe only holds so much. A child whose stderr nobody reads blocks
 /// once it has written that much, and never gets to its next line of
 /// stdout, which its parent is waiting for.
-pub(crate) struct Drain {
+pub struct Drain {
     kept: Arc<Mutex<Vec<u8>>>,
     closed: Option<Receiver<()>>,
 }
 
 impl Drain {
     /// Take the piped stderr of `child` and read it until it closes,
-    /// keeping its start.
-    pub(crate) fn start(child: &mut Child) -> Self {
+    /// keeping its first 64 KiB.
+    ///
+    /// Without a piped stderr, nothing is read.
+    pub fn start(child: &mut Child) -> Self {
         let kept = Arc::new(Mutex::new(Vec::new()));
         let Some(mut stderr) = child.stderr.take() else {
             return Self { kept, closed: None };
@@ -51,9 +52,11 @@ impl Drain {
         }
     }
 
-    /// What the child wrote to stderr, trimmed. Call this once the child
-    /// has exited.
-    pub(crate) fn finish(&mut self) -> String {
+    /// What the child wrote to stderr, trimmed.
+    ///
+    /// Call this once the child has exited. It waits up to a second for
+    /// stderr to close, since a child's own child can hold it open.
+    pub fn finish(&mut self) -> String {
         if let Some(closed) = self.closed.take() {
             let _ = closed.recv_timeout(CLOSE_TIMEOUT);
         }

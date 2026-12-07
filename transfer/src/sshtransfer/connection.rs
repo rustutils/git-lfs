@@ -20,12 +20,12 @@
 
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use git_lfs_creds::{SshProgram, SshVariant, exec_trace, shell_quote};
+use git_lfs_git::child_stderr::Drain;
 use git_lfs_git::pktline::{Packet, Reader, TextPacket, Writer};
 
 /// The most object data sent in one packet.
@@ -436,49 +436,7 @@ pub struct Connection {
     id: u32,
     child: Child,
     stream: ProtoStream<ChildStdout, ChildStdin>,
-    stderr: StderrDrain,
-}
-
-/// Reads a subprocess's stderr into memory on a thread.
-struct StderrDrain {
-    text: Arc<Mutex<Vec<u8>>>,
-    /// Gets a message, or disconnects, when the stream closes.
-    closed: Receiver<()>,
-}
-
-impl StderrDrain {
-    /// The most kept. ssh rarely prints much, but a long session with a
-    /// chatty ssh shouldn't grow without bound.
-    const LIMIT: usize = 64 * 1024;
-
-    fn start(mut stderr: ChildStderr) -> Self {
-        let text = Arc::new(Mutex::new(Vec::new()));
-        let sink = text.clone();
-        let (done, closed) = channel();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            while let Ok(n) = stderr.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                let mut kept = sink.lock().unwrap_or_else(|e| e.into_inner());
-                let room = Self::LIMIT.saturating_sub(kept.len());
-                kept.extend_from_slice(&buf[..n.min(room)]);
-            }
-            let _ = done.send(());
-        });
-        Self { text, closed }
-    }
-
-    /// Wait briefly for the stream to close, then return what was read.
-    ///
-    /// The wait is bounded because a process ssh started, such as a
-    /// multiplexing master, may keep the stream open.
-    fn finish(&self) -> String {
-        let _ = self.closed.recv_timeout(Duration::from_secs(1));
-        let text = self.text.lock().unwrap_or_else(|e| e.into_inner());
-        String::from_utf8_lossy(&text).trim().to_owned()
-    }
+    stderr: Drain,
 }
 
 impl Connection {
@@ -499,7 +457,7 @@ impl Connection {
         let mut child = cmd.spawn()?;
         let stdout = child.stdout.take().expect("stdout was piped");
         let stdin = child.stdin.take().expect("stdin was piped");
-        let stderr = StderrDrain::start(child.stderr.take().expect("stderr was piped"));
+        let stderr = Drain::start(&mut child);
 
         let mut conn = Self {
             id: config.id,
