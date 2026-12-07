@@ -236,6 +236,7 @@ pub struct Sink<'a, W: Write> {
 }
 
 impl<'a, W: Write> Sink<'a, W> {
+    /// Send what's written through `writer`.
     pub fn new(writer: &'a mut Writer<W>) -> Self {
         Self {
             writer,
@@ -279,12 +280,7 @@ fn parse_length(header: &[u8; HEADER]) -> io::Result<u16> {
             format!("pkt-line length header {s:?} is not hex"),
         ));
     }
-    u16::from_str_radix(s, 16).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("pkt-line length header {s:?} is not hex"),
-        )
-    })
+    Ok(u16::from_str_radix(s, 16).expect("four hex digits"))
 }
 
 #[cfg(test)]

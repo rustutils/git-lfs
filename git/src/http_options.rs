@@ -1,10 +1,10 @@
 //! Read git's `http.<key>` and `http.<url>.<key>` settings.
 //!
 //! [`HttpOptions`] holds the TLS settings, `http.cookieFile` and
-//! `http.proxy` for one URL,
-//! and [`HttpConfig`] looks them up for many URLs. [`ExtraHeaders`] gives
-//! the `http.extraHeader` values for a URL, and [`Config::url_get`] reads
-//! other URL-scoped settings, such as `lfs.<url>.access`.
+//! `http.proxy` for one URL, and [`HttpConfig`] looks them up for many
+//! URLs. [`ExtraHeaders`] gives the `http.extraHeader` values for a URL,
+//! and [`Config::url_get`] reads other URL-scoped settings, such as
+//! `lfs.<url>.access`.
 //!
 //! A URL-scoped key applies to a request URL by upstream's rules, which
 //! follow Git's `http.<url>.*`. The scheme, host and port must match,
@@ -89,9 +89,10 @@ impl Config {
     /// best, or else of `<section>.<key>`.
     ///
     /// The module docs say which match is best. Of two entries for the
-    /// same URL, the later one wins. `section` may have a dot, as `lfs.transfer` does. The
-    /// entries `.lfsconfig` may set, such as `lfs.<url>.access`, count
-    /// too, and git's config wins for the same URL.
+    /// same URL, the later one wins. `section` may have a dot, as
+    /// `lfs.transfer` does. The entries `.lfsconfig` may set, such as
+    /// `lfs.<url>.access`, count too, and git's config wins for the same
+    /// URL.
     pub fn url_get(&self, section: &str, url: &str, key: &str) -> Option<&str> {
         self.entries()
             .enumerate()
@@ -192,9 +193,8 @@ fn expand(path: String) -> PathBuf {
 
 /// `http.extraHeader` settings, looked up per request URL.
 ///
-/// Upstream applies these to
-/// every request, including those to storage hosts in action URLs, so look
-/// them up for each request's own URL.
+/// Upstream applies these to every request, including those to storage
+/// hosts in action URLs, so look them up for each request's own URL.
 #[derive(Debug, Clone, Default)]
 pub struct ExtraHeaders {
     /// `(url, header line)` for each `http.<url>.extraHeader` value.
@@ -225,10 +225,10 @@ impl ExtraHeaders {
     /// The headers for a request to `url`, as `(name, value)` pairs.
     ///
     /// These are the values of the `http.<url>.extraHeader` key whose URL
-    /// matches best, or those of `http.extraHeader` when no
-    /// URL matches, as in upstream's `URLConfig.GetAll`. Git itself adds
-    /// up every key that matches. Values without a `:` are skipped.
-    /// Header names are returned as written.
+    /// matches best, or those of `http.extraHeader` when no URL matches,
+    /// as in upstream's `URLConfig.GetAll`. Git itself adds up every key
+    /// that matches. Values without a `:` are skipped. Header names are
+    /// returned as written.
     pub fn for_url(&self, url: &str) -> Vec<(String, String)> {
         let scored: Vec<(MatchScore, &String)> = self
             .scoped

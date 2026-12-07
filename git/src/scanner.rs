@@ -16,6 +16,7 @@
 //!   of `git log -p` instead of reading blobs.
 //! - [`scan_tree_blobs`] lists every blob in a tree, pointer or not.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -169,7 +170,7 @@ fn read_pointers(
     }
 
     let mut batch = CatFileBatch::spawn(cwd)?;
-    let mut by_oid: std::collections::HashMap<Oid, usize> = std::collections::HashMap::new();
+    let mut by_oid: HashMap<Oid, usize> = HashMap::new();
     let mut out: Vec<PointerEntry> = Vec::new();
     for (oid, path) in candidates {
         let Some(blob) = batch.read_below(&oid, MAX_POINTER_SIZE as u64)? else {
@@ -229,10 +230,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
         .arg("-C")
         .arg(scan_cwd)
         .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"]);
-    let out = crate::error::output(&mut command).map_err(intent)?;
-    if !out.status.success() {
-        return Err(intent(CommandError::from_output(&command, &out)));
-    }
+    let out = crate::error::checked_output(&mut command).map_err(intent)?;
 
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
@@ -307,6 +305,27 @@ pub fn scan_tree_blobs(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Err
 }
 
 fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Error> {
+    let entries = ls_tree_blobs(cwd, reference)?;
+    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+    let mut blobs = Vec::new();
+    for (mode, oid, path) in entries {
+        if let CatFileHeader::Found { kind, size, .. } = bcheck.check(&oid)?
+            && kind == "blob"
+        {
+            blobs.push(TreeBlob {
+                path,
+                blob_oid: oid,
+                size,
+                mode,
+            });
+        }
+    }
+    Ok(blobs)
+}
+
+/// The mode, object ID and path of every blob in the tree at `reference`,
+/// from `git ls-tree -r`.
+fn ls_tree_blobs(cwd: &Path, reference: &str) -> Result<Vec<(String, String, PathBuf)>, Error> {
     let intent = |source| Error::ReadTree {
         reference: reference.to_owned(),
         source,
@@ -316,55 +335,29 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
         .arg("-C")
         .arg(cwd)
         .args(["ls-tree", "--full-tree", "-r", "-z", reference]);
-    let out = crate::error::output(&mut command).map_err(intent)?;
-    if !out.status.success() {
-        return Err(intent(CommandError::from_output(&command, &out)));
-    }
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+    let out = crate::error::checked_output(&mut command).map_err(intent)?;
     let mut blobs = Vec::new();
     for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
         // `<mode> SP <type> SP <oid>\t<path>`, and the path needn't be
         // UTF-8.
-        let s = String::from_utf8_lossy(record);
-        let tab = record.iter().position(|b| *b == b'\t').ok_or_else(|| {
-            intent(CommandError::unexpected(
+        let fields = record.iter().position(|b| *b == b'\t').and_then(|tab| {
+            let mut header = std::str::from_utf8(&record[..tab]).ok()?.split_whitespace();
+            let (mode, kind, oid) = (header.next()?, header.next()?, header.next()?);
+            Some((mode, kind, oid, &record[tab + 1..]))
+        });
+        let Some((mode, kind, oid, path)) = fields else {
+            let record = String::from_utf8_lossy(record);
+            return Err(intent(CommandError::unexpected(
                 &command,
-                format!("malformed record {s:?}"),
-            ))
-        })?;
-        let header = std::str::from_utf8(&record[..tab]).map_err(|e| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("non-utf8 record: {e}"),
-            ))
-        })?;
-        let path = &record[tab + 1..];
-        let mut parts = header.split_whitespace();
-        let mode = parts.next().ok_or_else(|| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("missing mode in {s:?}"),
-            ))
-        })?;
-        let kind = parts.next();
-        let oid = parts.next().ok_or_else(|| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("missing oid in {s:?}"),
-            ))
-        })?;
-        if kind != Some("blob") {
-            continue;
-        }
-        if let CatFileHeader::Found { kind, size, .. } = bcheck.check(oid)?
-            && kind == "blob"
-        {
-            blobs.push(TreeBlob {
-                path: crate::path_from_bytes(path),
-                blob_oid: oid.to_owned(),
-                size,
-                mode: mode.to_owned(),
-            });
+                format!("malformed record {record:?}"),
+            )));
+        };
+        if kind == "blob" {
+            blobs.push((
+                mode.to_owned(),
+                oid.to_owned(),
+                crate::path_from_bytes(path),
+            ));
         }
     }
     Ok(blobs)
@@ -379,11 +372,8 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
     };
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd).args(["rev-list", range]);
-    let out = crate::error::output(&mut command).map_err(intent)?;
-    if !out.status.success() {
-        return Err(intent(CommandError::from_output(&command, &out)));
-    }
-    let mut seen: std::collections::HashSet<(PathBuf, String)> = std::collections::HashSet::new();
+    let out = crate::error::checked_output(&mut command).map_err(intent)?;
+    let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
     let mut all = Vec::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         let commit = line.trim();
@@ -405,52 +395,10 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
 /// stored at several paths gets an entry for each, like upstream's
 /// `ScanTree`.
 pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error> {
-    let intent = |source| Error::ReadTree {
-        reference: reference.to_owned(),
-        source,
-    };
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["ls-tree", "--full-tree", "-r", "-z", reference]);
-    let out = crate::error::output(&mut command).map_err(intent)?;
-    if !out.status.success() {
-        return Err(intent(CommandError::from_output(&command, &out)));
-    }
-
-    // Records are `<mode> <type> <oid>\t<path>`.
-    let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
-    for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        // The path needn't be UTF-8.
-        let s = String::from_utf8_lossy(record);
-        let tab = record.iter().position(|b| *b == b'\t').ok_or_else(|| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("malformed record {s:?}"),
-            ))
-        })?;
-        let header = std::str::from_utf8(&record[..tab]).map_err(|e| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("non-utf8 record: {e}"),
-            ))
-        })?;
-        let path = &record[tab + 1..];
-        let mut parts = header.split_whitespace();
-        let _mode = parts.next();
-        let kind = parts.next();
-        let oid = parts.next().ok_or_else(|| {
-            intent(CommandError::unexpected(
-                &command,
-                format!("missing oid in {s:?}"),
-            ))
-        })?;
-        if kind != Some("blob") {
-            continue;
-        }
-        candidates.push((oid.to_owned(), Some(crate::path_from_bytes(path))));
-    }
+    let candidates = ls_tree_blobs(cwd, reference)?
+        .into_iter()
+        .map(|(_, oid, path)| (oid, Some(path)))
+        .collect();
     read_pointers(cwd, candidates, Sizes::CheckFirst, false, &mut |_| {})
 }
 
@@ -480,7 +428,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
     }
 
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
-    let mut seen: std::collections::HashSet<(String, PathBuf)> = std::collections::HashSet::new();
+    let mut seen: HashSet<(String, PathBuf)> = HashSet::new();
     for cached_arg in [&[][..], &["--cached"][..]] {
         // Without the LFS filter, as upstream runs it. Otherwise Git may
         // clean a file whose timestamps look racy, which stores its object
@@ -501,10 +449,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
         args.push(reference);
         let mut command = Command::new("git");
         command.arg("-C").arg(scan_cwd).args(&args);
-        let out = crate::error::output(&mut command).map_err(intent)?;
-        if !out.status.success() {
-            return Err(intent(CommandError::from_output(&command, &out)));
-        }
+        let out = crate::error::checked_output(&mut command).map_err(intent)?;
         let entries = crate::diff_index::parse_raw(&out.stdout)
             .map_err(|what| intent(CommandError::unexpected(&command, what)))?;
         for entry in entries {
@@ -566,33 +511,30 @@ pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
     // commits.
     let mut entries: Vec<PointerEntry> = Vec::new();
     for extra in [&["-m", "--first-parent"][..], &[][..]] {
-        let mut args: Vec<String> = vec!["log".into()];
-        for a in extra {
-            args.push((*a).to_owned());
-        }
-        for a in [
-            "--no-ext-diff",
-            "--no-textconv",
-            "--color=never",
-            "-G",
-            "oid sha256:",
-            "-p",
-            "-U12",
-            "--format=lfs-commit-sha: %H %P",
-        ] {
-            args.push(a.to_owned());
-        }
-        for sha in &stash_shas {
-            args.push(format!("{sha}^..{sha}"));
-        }
         let mut command = Command::new("git");
-        command.arg("-C").arg(cwd).args(&args);
+        command.arg("-C").arg(cwd).arg("log").args(extra);
+        command.args(LOG_ARGS);
+        command.args(stash_shas.iter().map(|sha| format!("{sha}^..{sha}")));
         // Upstream's `scanStashed` ignores the exit status too.
         let log = scan_log(&mut command, LogDiffDirection::Additions).map_err(intent)?;
         entries.extend(log.entries);
     }
     Ok(entries)
 }
+
+/// The `git log` arguments that print what [`LogScanner`] reads: the
+/// diffs that touch a pointer's `oid` line, with enough context to hold
+/// the rest of the pointer.
+const LOG_ARGS: [&str; 8] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--color=never",
+    "-G",
+    "oid sha256:",
+    "-p",
+    "-U12",
+    "--format=lfs-commit-sha: %H %P",
+];
 
 /// The pointers in a `git log -p` run.
 struct ScannedLog {
@@ -656,19 +598,8 @@ pub fn scan_previous_versions(
         .unwrap_or(0);
     let since_arg = format!("--since=@{since_unix}");
     let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args([
-        "log",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--color=never",
-        "-G",
-        "oid sha256:",
-        "-p",
-        "-U12",
-        "--format=lfs-commit-sha: %H %P",
-        &since_arg,
-        reference,
-    ]);
+    command.arg("-C").arg(cwd).arg("log").args(LOG_ARGS);
+    command.args([&since_arg, reference]);
     let log = scan_log(&mut command, LogDiffDirection::Deletions).map_err(intent)?;
     if !log.status.success() {
         return Err(intent(CommandError::exited(
@@ -878,8 +809,8 @@ mod tests {
         commit_file(&repo, "second.bin", &pointer);
 
         let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
-        // Same content → same pointer text → same git blob OID, but we
-        // also want to verify dedup at the LFS-OID layer.
+        // The same content gives the same pointer text and Git blob, so
+        // this checks that an LFS object is listed once.
         assert_eq!(result.len(), 1, "{result:?}");
     }
 
@@ -905,7 +836,7 @@ mod tests {
         let first = head_oid(&repo);
         commit_file(&repo, "new.bin", &pointer_text(b"new payload"));
 
-        // Include HEAD, exclude the first commit → only new.bin's pointer.
+        // Include HEAD, exclude the first commit: only new.bin's pointer.
         let result = scan_pointers(repo.path(), &["HEAD"], &[&first]).unwrap();
         assert_eq!(result.len(), 1, "{result:?}");
         assert_eq!(result[0].size, b"new payload".len() as u64);
@@ -938,7 +869,7 @@ mod tests {
     #[test]
     fn scan_tree_emits_one_entry_per_path_not_per_oid() {
         let repo = init_repo();
-        // Same pointer at two paths in the current tree → two entries.
+        // Same pointer at two paths in the current tree gives two entries.
         // (scan_pointers would dedupe to one, scan_tree must not.)
         let pointer = pointer_text(b"shared payload");
         commit_file(&repo, "first.bin", &pointer);

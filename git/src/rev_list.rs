@@ -167,7 +167,7 @@ mod tests {
         let first = head_oid(&repo);
         commit_file(&repo, "b.txt", b"second");
 
-        // include=HEAD, exclude=first → only the second commit, its tree,
+        // include=HEAD, exclude=first: only the second commit, its tree,
         // and the new blob (a.txt is unchanged so not re-emitted).
         let entries = rev_list(repo.path(), &["HEAD"], &[&first]).unwrap();
         let blobs: Vec<_> = entries.iter().filter_map(|e| e.name.as_deref()).collect();

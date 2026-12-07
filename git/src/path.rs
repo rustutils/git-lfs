@@ -55,25 +55,18 @@ pub(crate) fn clean_curdir(p: &Path) -> PathBuf {
     use std::path::Component;
     let mut out: Vec<Component> = Vec::new();
     for c in p.components() {
-        match c {
-            Component::CurDir => continue,
-            Component::ParentDir => {
-                // Keep `..` after a root, a prefix, or another `..`.
-                let pop_ok = matches!(out.last(), Some(Component::Normal(_)));
-                if pop_ok {
-                    out.pop();
-                } else {
-                    out.push(c);
-                }
+        match (c, out.last()) {
+            (Component::CurDir, _) => {}
+            (Component::ParentDir, Some(Component::Normal(_))) => {
+                out.pop();
             }
-            other => out.push(other),
+            // The root has no parent.
+            (Component::ParentDir, Some(Component::RootDir)) => {}
+            // `..` stays at the start of a relative path.
+            _ => out.push(c),
         }
     }
-    let mut buf = PathBuf::new();
-    for c in &out {
-        buf.push(c.as_os_str());
-    }
-    buf
+    out.iter().collect()
 }
 
 /// The ID of the empty tree in the repository's hash algorithm.
@@ -92,10 +85,7 @@ fn empty_tree_command(cwd: &Path) -> Result<String, CommandError> {
         .arg(cwd)
         .args(["hash-object", "-t", "tree", "--stdin"])
         .stdin(std::process::Stdio::null());
-    let out = crate::error::output(&mut command)?;
-    if !out.status.success() {
-        return Err(CommandError::from_output(&command, &out));
-    }
+    let out = crate::error::checked_output(&mut command)?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
@@ -212,32 +202,22 @@ fn unquote_alternate(line: &str) -> Option<Cow<'_, [u8]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::commit_helper::init_repo;
     use std::process::Command;
     use tempfile::TempDir;
 
-    fn init_repo() -> TempDir {
-        // Fail loudly if the test process inherits GIT_DIR or
-        // GIT_WORK_TREE. With those set, `git init <tempdir>` ignores the
-        // path arg and operates on the inherited git-dir instead, so the
-        // tempdir never becomes a real repo and the test silently
-        // exercises the wrong state. The `Justfile` pre-commit recipe
-        // strips these. This assertion is the canary if anything slips.
-        for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-            assert!(
-                std::env::var_os(var).is_none(),
-                "{var} is set in the test process — git subprocesses will \
-                 ignore the per-test tempdir. Run via `just pre-commit` (which \
-                 strips it) or `env -u {var} cargo test`."
-            );
+    #[test]
+    fn clean_curdir_resolves_dots_like_go() {
+        for (path, want) in [
+            ("/a/./b/../c", "/a/c"),
+            ("/a/b/../../..", "/"),
+            ("/../a", "/a"),
+            ("../a/./b", "../a/b"),
+            ("a/../../b", "../b"),
+            (".git/.", ".git"),
+        ] {
+            assert_eq!(clean_curdir(Path::new(path)), Path::new(want), "{path}");
         }
-        let tmp = TempDir::new().unwrap();
-        let status = Command::new("git")
-            .args(["init", "--quiet"])
-            .arg(tmp.path())
-            .status()
-            .unwrap();
-        assert!(status.success(), "git init failed");
-        tmp
     }
 
     #[test]

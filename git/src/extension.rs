@@ -14,11 +14,12 @@ use crate::Config;
 /// One configured extension.
 ///
 /// Unset keys come back empty, and an unset, unparsable or negative
-/// priority as 0, as in upstream. Callers that run extensions must reject an empty
-/// `clean` or `smudge` themselves.
+/// priority as 0, as in upstream. Callers that run extensions must reject
+/// an empty `clean` or `smudge` themselves.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ExtensionConfig {
+    /// The `<name>` of `lfs.extension.<name>`.
     pub name: String,
     /// Command for the clean filter.
     pub clean: String,

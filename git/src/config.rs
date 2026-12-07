@@ -9,7 +9,7 @@
 //! [`get`], [`set`] and [`unset`] act on one [`ConfigScope`], and always
 //! run `git config`, for callers that change the config and read it back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -64,7 +64,7 @@ fn get_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<Strin
     match out.status.code() {
         Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
         // 1 is an unset key, 128 and 129 an unreadable scope.
-        Some(1) | Some(128) | Some(129) => Ok(None),
+        Some(1 | 128 | 129) => Ok(None),
         _ => Err(CommandError::from_output(&command, &out)),
     }
 }
@@ -108,12 +108,8 @@ fn set_command(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result
         .arg("-C")
         .arg(cwd)
         .args(["config", scope.flag(), "--replace-all", key, value]);
-    let out = crate::error::output(&mut command)?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(CommandError::from_output(&command, &out))
-    }
+    crate::error::checked_output(&mut command)?;
+    Ok(())
 }
 
 /// Unset every value of `key` in the given scope.
@@ -135,9 +131,8 @@ fn unset_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Comman
         .args(["config", scope.flag(), "--unset-all", key]);
     let out = crate::error::output(&mut command)?;
     match out.status.code() {
-        Some(0) => Ok(()),
         // `git config --unset-all` exits 5 when the key isn't set.
-        Some(5) => Ok(()),
+        Some(0 | 5) => Ok(()),
         _ => Err(CommandError::from_output(&command, &out)),
     }
 }
@@ -360,7 +355,7 @@ impl Config {
     /// each, a repeated key clashes when its value differs from the
     /// last value read for it.
     pub fn clashes(&self) -> Vec<Clash> {
-        find_clashes([self.lfsconfig.clone(), self.git.clone()])
+        find_clashes([&self.lfsconfig, &self.git])
     }
 }
 
@@ -387,23 +382,25 @@ fn all_values<'a>(entries: &'a ConfigList, key: &str) -> Vec<&'a str> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Clash {
+    /// The key, as `git config --list` prints it.
     pub key: String,
     /// The values read for `key` before this one, from `.lfsconfig` and
     /// then git's config.
     pub earlier: Vec<String>,
+    /// The value that differs from the last of them.
     pub value: String,
 }
 
-fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
-    let mut values: HashMap<String, Vec<String>> = HashMap::new();
+fn find_clashes<'a>(sources: impl IntoIterator<Item = &'a ConfigList>) -> Vec<Clash> {
+    let mut values: HashMap<&str, Vec<String>> = HashMap::new();
     let mut clashes = Vec::new();
     for source in sources {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         for (key, value) in source {
-            let earlier = values.entry(key.clone()).or_default();
-            if !seen.insert(key.clone())
+            let earlier = values.entry(key).or_default();
+            if !seen.insert(key)
                 && key.starts_with("lfs.")
-                && earlier.last().is_some_and(|last| *last != value)
+                && earlier.last().is_some_and(|last| last != value)
             {
                 clashes.push(Clash {
                     key: key.clone(),
@@ -411,7 +408,7 @@ fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
                     value: value.clone(),
                 });
             }
-            earlier.push(value);
+            earlier.push(value.clone());
         }
     }
     clashes
@@ -421,8 +418,8 @@ fn find_clashes(sources: impl IntoIterator<Item = ConfigList>) -> Vec<Clash> {
 ///
 /// Same order as upstream's `git/config.go::Sources`: working tree,
 /// index, then `HEAD`, or only `HEAD` in a bare repository. The first one
-/// found wins. t-config 2 covers the index case, staging the file with
-/// `git read-tree` without writing it to the working tree.
+/// found wins. The index has it without the working tree after a
+/// `git read-tree`, for one.
 fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigList>, CommandError> {
     if !bare && root.join(".lfsconfig").is_file() {
         return read_lfsconfig_file(root).map(Some);
@@ -443,10 +440,7 @@ fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, CommandError> {
         "--list",
         "--null",
     ]);
-    let out = crate::error::output(&mut command)?;
-    if !out.status.success() {
-        return Err(CommandError::from_output(&command, &out));
-    }
+    let out = crate::error::checked_output(&mut command)?;
     Ok(parse_list_entries(&out.stdout))
 }
 
@@ -813,7 +807,7 @@ mod tests {
             ("remote.origin.url", "y"),
         ]);
         assert_eq!(
-            find_clashes([lfsconfig, gitconfig]),
+            find_clashes([&lfsconfig, &gitconfig]),
             vec![Clash {
                 key: "lfs.url".into(),
                 earlier: vec!["a".into(), "b".into(), "b".into()],
@@ -831,8 +825,7 @@ mod tests {
 
     #[test]
     fn lfsconfig_falls_back_to_head_blob_when_no_working_tree_file() {
-        // Mirrors t-config 2's "config reads from repository" scenario:
-        // no working-tree `.lfsconfig`, but HEAD has one committed.
+        // No working-tree `.lfsconfig`, but HEAD has one committed.
         let tmp = init_repo();
         let path = tmp.path();
         // Configure a local identity so commits work without HOME.

@@ -31,13 +31,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{Config, FileAction, FileError};
 use bstr::ByteSlice;
 use gix_attributes::{
     Search, StateRef,
     search::{MetadataCollection, Outcome},
 };
 use gix_glob::pattern::Case;
+
+use crate::{Config, FileAction, FileError};
 
 /// A queryable set of `.gitattributes` patterns.
 pub struct AttrSet {
@@ -65,7 +66,7 @@ impl AttrSet {
         );
         let mut macros = HashMap::new();
         macros.insert(
-            "binary".to_string(),
+            "binary".to_owned(),
             vec!["diff".into(), "merge".into(), "text".into()],
         );
         Self {
@@ -98,7 +99,7 @@ impl AttrSet {
     /// Buffers added later win, so add shallower directories before deeper
     /// ones to get Git's precedence.
     pub fn add_buffer_at(&mut self, bytes: &[u8], dir: &str) {
-        let virtual_root = std::path::PathBuf::from("/__lfs_virt");
+        let virtual_root = PathBuf::from("/__lfs_virt");
         let source = if dir.is_empty() {
             virtual_root.join(".gitattributes")
         } else {
@@ -168,7 +169,7 @@ impl AttrSet {
     /// Returns a copy of `bytes` where each `!<macro>` on a pattern line is
     /// replaced with `!attr1 !attr2 ...` for the macro's attributes.
     /// `gix-attributes` does not expand macro negations itself, so without
-    /// this `b.dat !lfs` would leave `filter=lfs` in place (t-fsck test 11).
+    /// this `b.dat !lfs` would leave `filter=lfs` in place.
     /// Lines are processed in order, so a macro must be declared before it
     /// is negated, as in upstream's `MacroProcessor`.
     fn intake_buffer(&mut self, bytes: &[u8]) -> Vec<u8> {
@@ -303,6 +304,7 @@ pub struct PatternEntry {
 #[derive(Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PatternListing {
+    /// The lines, in load order.
     pub patterns: Vec<PatternEntry>,
 }
 
@@ -422,7 +424,7 @@ pub(crate) fn unquote(s: &str) -> Option<(String, usize)> {
 struct MacroState {
     /// Macros whose expansion sets the filter, directly or through another
     /// macro, and whether to `lfs`.
-    filters: std::collections::HashMap<String, bool>,
+    filters: HashMap<String, bool>,
 }
 
 impl MacroState {
@@ -484,8 +486,8 @@ enum FilterEffect {
 ///
 /// Reads the user's global attributes file, `.git/info/attributes`, and
 /// every `.gitattributes` under `repo_root`, in that order. Other lines
-/// are skipped. Macros are followed, and a
-/// macro declared in one file applies to the files read after it.
+/// are skipped. Macros are followed, and a macro declared in one file
+/// applies to the files read after it.
 ///
 /// This only tokenizes lines. It does not match patterns against paths.
 pub fn list_lfs_patterns(repo_root: &Path, config: &Config) -> Result<PatternListing, FileError> {
@@ -669,7 +671,7 @@ fn info_attributes_path(repo_root: &Path) -> PathBuf {
 /// Whether the patterns in the attributes file `path` all parse.
 ///
 /// Like upstream, a file with a pattern its matcher rejects is ignored as
-/// a whole, with a `GIT_TRACE` line saying why.
+/// a whole, with a trace line saying why.
 fn patterns_parse(bytes: &[u8], path: impl std::fmt::Display) -> bool {
     let text = String::from_utf8_lossy(bytes);
     for line in text.lines() {
@@ -892,7 +894,7 @@ mod tests {
 
     #[test]
     fn negated_macro_unsets_constituent_attrs() {
-        // Regression for t-fsck 11. `[attr]lfs ...` declares a macro,
+        // `[attr]lfs ...` declares a macro,
         // `*.dat lfs` applies it (so .dat files become filter=lfs),
         // `b.dat !lfs` unsets it. After our intake-time rewrite
         // expands `!lfs` into `!filter !diff !merge !text`, gix
@@ -938,7 +940,7 @@ mod tests {
               special.txt -filter\n",
         );
         assert!(s.is_lfs_tracked("a.txt"));
-        // `special.txt -filter` removes the filter attribute → value is None.
+        // `special.txt -filter` removes the filter attribute, so there's no value.
         assert_eq!(s.value("special.txt", "filter"), None);
         assert!(!s.is_lfs_tracked("special.txt"));
     }
@@ -1051,7 +1053,7 @@ mod tests {
             .map(|p| (p.pattern.as_str(), p.source.as_str()))
             .collect();
 
-        // info/attributes is loaded first, then root → deepest .gitattributes.
+        // info/attributes is loaded first, then each .gitattributes from the root down.
         assert_eq!(
             tracked,
             vec![
@@ -1119,7 +1121,6 @@ mod tests {
         // `[attr]lfs filter=lfs ...` registers a macro, and `*.dat lfs`
         // applies it. Upstream's `git lfs track` lists `*.dat` as a
         // tracked pattern because the macro resolves to filter=lfs.
-        // Lands t-attributes test 1.
         let tmp = TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join(".gitattributes"),
@@ -1137,7 +1138,6 @@ mod tests {
         // Macro defined in `.git/info/attributes`, referenced by a
         // pattern in `.gitattributes`. The pattern still resolves
         // because we accumulate macros across files in load order.
-        // Models t-attributes test 3 (global → local).
         let tmp = TempDir::new().unwrap();
         std::fs::create_dir_all(tmp.path().join(".git/info")).unwrap();
         std::fs::write(
@@ -1155,8 +1155,7 @@ mod tests {
     fn list_negated_macro_marks_excluded() {
         // In `*.dat !lfs`, the `!` negation clears the macro's filter
         // attribute, so the pattern is recorded as excluded rather
-        // than tracked. Models the dir-level override in t-attributes
-        // "macros with unspecified flag".
+        // than tracked.
         let tmp = TempDir::new().unwrap();
         std::fs::write(
             tmp.path().join(".gitattributes"),

@@ -34,8 +34,7 @@ use std::path::Path;
 
 use percent_encoding::percent_decode_str;
 
-use crate::Repo;
-use crate::{Config, Error, FileAction, FileError};
+use crate::{Config, Error, FileAction, FileError, Repo};
 
 const DEFAULT_REMOTE: &str = "origin";
 
@@ -219,7 +218,7 @@ pub fn resolve_endpoint_for(
 
     // Use the URL of the last `git fetch`. This lets the smudge filter
     // find objects in a repository filled by `git fetch <url> <ref>`
-    // without a remote (`t-no-remote.sh`). A named remote means the
+    // without a remote. A named remote means the
     // caller wants that remote, so this doesn't apply.
     if !caller_specified_remote && let Some(url) = read_fetch_head_url(repo)? {
         return from_clone_url(&url);
@@ -346,7 +345,7 @@ pub fn local_path_url(cwd: &Path, s: &str) -> Option<String> {
     if !absolute && (bare_ssh_split(s).is_some() || !cwd.join(s).exists()) {
         return None;
     }
-    let mut path = clean_path(&cwd.join(s));
+    let mut path = crate::path::clean_curdir(&cwd.join(s));
     let git_path = if path.file_name().is_some_and(|n| n == ".git") {
         let git_path = path.clone();
         path.pop();
@@ -363,23 +362,6 @@ pub fn local_path_url(cwd: &Path, s: &str) -> Option<String> {
     // A Windows path like `C:/x` needs a slash before it.
     let lead = if slashed.starts_with('/') { "" } else { "/" };
     Some(format!("file://{lead}{slashed}"))
-}
-
-/// Resolve `.` and `..` in `path` without touching the file system, like
-/// Go's `filepath.Clean`.
-fn clean_path(path: &Path) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut out = std::path::PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// The remote's `remote.<name>.url`.
@@ -415,20 +397,11 @@ pub fn derive_lfs_url(remote_url: &str) -> Result<String, EndpointError> {
         return Ok(format!("file://{}", rest.strip_suffix('/').unwrap_or(rest)));
     }
 
-    if let Some(rest) = trimmed.strip_prefix("https://") {
-        return Ok(append_lfs_path(&format!("https://{rest}")));
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return Ok(append_lfs_path(trimmed));
     }
-    if let Some(rest) = trimmed.strip_prefix("http://") {
-        return Ok(append_lfs_path(&format!("http://{rest}")));
-    }
-    if let Some(rest) = trimmed.strip_prefix("ssh://") {
-        return ssh_to_https(rest, "ssh://");
-    }
-    if let Some(rest) = trimmed.strip_prefix("git+ssh://") {
-        return ssh_to_https(rest, "git+ssh://");
-    }
-    if let Some(rest) = trimmed.strip_prefix("ssh+git://") {
-        return ssh_to_https(rest, "ssh+git://");
+    if let Some(rest) = strip_ssh_scheme(trimmed) {
+        return ssh_to_https(rest, trimmed);
     }
     if let Some(rest) = trimmed.strip_prefix("git://") {
         return Ok(append_lfs_path(&format!("https://{rest}")));
@@ -457,11 +430,7 @@ pub fn derive_lfs_url(remote_url: &str) -> Result<String, EndpointError> {
 /// HTTP(S), `git://`, `file://`, and local paths.
 pub fn parse_ssh_url(rawurl: &str) -> Option<SshInfo> {
     let trimmed = rawurl.trim();
-    let ssh_rest = trimmed
-        .strip_prefix("ssh://")
-        .or_else(|| trimmed.strip_prefix("git+ssh://"))
-        .or_else(|| trimmed.strip_prefix("ssh+git://"));
-    if let Some(rest) = ssh_rest {
+    if let Some(rest) = strip_ssh_scheme(trimmed) {
         let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
         if authority.is_empty() {
             return None;
@@ -613,13 +582,21 @@ fn bare_ssh_split(rawurl: &str) -> Option<(&str, &str)> {
     Some((host, path))
 }
 
-/// Convert the post-scheme portion of an `ssh://` URL into the matching
-/// HTTPS endpoint.
-fn ssh_to_https(rest: &str, scheme_for_error: &str) -> Result<String, EndpointError> {
+/// `url` without its `ssh://`, `git+ssh://` or `ssh+git://`, if it starts
+/// with one.
+fn strip_ssh_scheme(url: &str) -> Option<&str> {
+    ["ssh://", "git+ssh://", "ssh+git://"]
+        .iter()
+        .find_map(|scheme| url.strip_prefix(scheme))
+}
+
+/// Convert `rest`, the part of the SSH URL `url` after its scheme, into
+/// the matching HTTPS endpoint.
+fn ssh_to_https(rest: &str, url: &str) -> Result<String, EndpointError> {
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
     if authority.is_empty() {
         return Err(EndpointError::InvalidUrl {
-            url: format!("{scheme_for_error}{rest}"),
+            url: url.to_owned(),
             reason: "missing host".into(),
         });
     }
@@ -638,10 +615,7 @@ fn ssh_to_https(rest: &str, scheme_for_error: &str) -> Result<String, EndpointEr
 /// isn't an SSH URL.
 pub fn guessed_https_url(url: &str) -> Option<String> {
     let trimmed = url.trim();
-    let (authority, path) = match ["ssh://", "git+ssh://", "ssh+git://"]
-        .iter()
-        .find_map(|scheme| trimmed.strip_prefix(scheme))
-    {
+    let (authority, path) = match strip_ssh_scheme(trimmed) {
         Some(rest) => rest.split_once('/').unwrap_or((rest, "")),
         None if trimmed.contains("://") => return None,
         None => bare_ssh_split(trimmed)?,

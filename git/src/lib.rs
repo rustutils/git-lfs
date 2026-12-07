@@ -84,19 +84,13 @@ pub(crate) mod tests {
         /// Initialize a fresh repo with a deterministic identity and branch
         /// so tests don't depend on the developer's git config.
         pub fn init_repo() -> TempDir {
-            // Fail loudly if the test process inherits GIT_DIR or
-            // GIT_WORK_TREE. With those set, `git init <tempdir>`
-            // ignores the path and operates on the inherited git-dir
-            // instead, and every subsequent assertion would silently
-            // exercise the wrong repo. The `Justfile` pre-commit
-            // recipe strips these. This is the canary if anything
-            // else slips through.
+            // With these set, `git init <tempdir>` would act on the
+            // inherited repository instead, and so would every test.
             for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
                 assert!(
                     std::env::var_os(var).is_none(),
-                    "{var} is set in the test process — git subprocesses \
-                     will ignore the per-test tempdir. Run via \
-                     `just pre-commit` (which strips it) or \
+                    "{var} is set, so git would ignore the test's directory. \
+                     Run `just pre-commit`, which unsets it, or \
                      `env -u {var} cargo test`."
                 );
             }

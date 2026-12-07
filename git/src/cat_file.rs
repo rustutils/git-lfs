@@ -214,16 +214,7 @@ impl CatFileBatch {
                 Ok(None)
             }
             CatFileHeader::Found { oid, kind, size } => {
-                let mut content = vec![0u8; size as usize];
-                self.process.read_exact(&mut content)?;
-                let mut nl = [0u8; 1];
-                self.process.read_exact(&mut nl)?;
-                Ok(Some(BlobContent {
-                    oid,
-                    kind,
-                    size,
-                    content,
-                }))
+                self.read_content(oid, kind, size).map(Some)
             }
         }
     }
@@ -242,24 +233,35 @@ impl CatFileBatch {
         match header {
             CatFileHeader::Missing { .. } => Ok(None),
             CatFileHeader::Found { oid, kind, size } => {
-                let mut content = vec![0u8; size as usize];
-                self.process.read_exact(&mut content)?;
-                let mut nl = [0u8; 1];
-                self.process.read_exact(&mut nl)?;
-                if nl[0] != b'\n' {
-                    return Err(self.process.error(CommandFailure::UnexpectedOutput(format!(
-                        "expected a newline after the object, got byte 0x{:02x}",
-                        nl[0]
-                    ))));
-                }
-                Ok(Some(BlobContent {
-                    oid,
-                    kind,
-                    size,
-                    content,
-                }))
+                self.read_content(oid, kind, size).map(Some)
             }
         }
+    }
+
+    /// Read the `size` bytes of an object after its header, and the
+    /// newline that ends them.
+    fn read_content(
+        &mut self,
+        oid: String,
+        kind: String,
+        size: u64,
+    ) -> Result<BlobContent, CommandError> {
+        let mut content = vec![0u8; size as usize];
+        self.process.read_exact(&mut content)?;
+        let mut nl = [0u8; 1];
+        self.process.read_exact(&mut nl)?;
+        if nl[0] != b'\n' {
+            return Err(self.process.error(CommandFailure::UnexpectedOutput(format!(
+                "expected a newline after the object, got byte 0x{:02x}",
+                nl[0]
+            ))));
+        }
+        Ok(BlobContent {
+            oid,
+            kind,
+            size,
+            content,
+        })
     }
 }
 

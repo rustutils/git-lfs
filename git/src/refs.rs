@@ -4,8 +4,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::Repo;
-use crate::{CommandError, Config, Error};
+use crate::{CommandError, Config, Error, Repo};
 
 /// The ref to send with download requests: the branch that the current
 /// one merges from.
@@ -458,7 +457,7 @@ mod tests {
     fn recent_branches_skips_old_refs() {
         let tmp = commit_helper::init_repo();
         commit_helper::commit_file(&tmp, "a.txt", b"hi");
-        // Cutoff strictly in the future → no refs qualify.
+        // Cutoff strictly in the future, so no refs qualify.
         let future = SystemTime::now() + std::time::Duration::from_secs(86400);
         let refs = recent_branches(tmp.path(), future, true, None).unwrap();
         assert!(refs.is_empty());

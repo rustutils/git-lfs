@@ -6,10 +6,10 @@
 //! `lfs.url = gh:org/repo` resolves the way `git fetch` would.
 //!
 //! The longest matching alias wins. When two entries give the same alias
-//! different bases, the first one wins and a warning is printed, as in
+//! different bases, the first one wins and a warning is logged, as in
 //! upstream.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Base URL for each alias, from `url.<base>.insteadOf <alias>` entries.
 pub type Aliases = HashMap<String, String>;
@@ -74,16 +74,11 @@ pub fn apply(aliases: &Aliases, url: &str) -> String {
 
 /// Like [`apply`], but `None` when no alias matches.
 fn try_apply(aliases: &Aliases, url: &str) -> Option<String> {
-    let mut best: Option<&str> = None;
-    for alias in aliases.keys() {
-        if !url.starts_with(alias.as_str()) {
-            continue;
-        }
-        if best.is_none_or(|b| alias.len() > b.len()) {
-            best = Some(alias);
-        }
-    }
-    best.map(|alias| format!("{}{}", aliases[alias], &url[alias.len()..]))
+    let alias = aliases
+        .keys()
+        .filter(|alias| url.starts_with(alias.as_str()))
+        .max_by_key(|alias| alias.len())?;
+    Some(format!("{}{}", aliases[alias], &url[alias.len()..]))
 }
 
 /// One `url.<base>.insteadOf <alias>` or `pushInsteadOf` entry.
@@ -98,7 +93,7 @@ struct InsteadOf {
 /// kept and a warning is logged once for that alias, as in upstream.
 fn build_aliases(entries: &[InsteadOf]) -> Aliases {
     let mut map = Aliases::new();
-    let mut warned: std::collections::HashSet<String> = Default::default();
+    let mut warned = HashSet::new();
     for entry in entries {
         if let Some(existing) = map.get(&entry.alias) {
             if existing != &entry.base && warned.insert(entry.alias.clone()) {
