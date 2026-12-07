@@ -21,6 +21,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   extension that leaves the content unchanged gets no line. A file cleaned
   by an earlier version with such extensions can show as modified once.
   Pointers written before are still read.
+- An error about a file says what was being done to which path, with the
+  system's reason on the next line, in more commands: `track`, `install`,
+  `uninstall`, `clone`, `dedup`, `logs clear`, `merge-driver`, `pointer`
+  and `migrate import --no-rewrite`.
 - An extension's priority can be above 9. Such an extension used to be
   ignored.
 - Two extensions with the same priority are an error, as in upstream:
