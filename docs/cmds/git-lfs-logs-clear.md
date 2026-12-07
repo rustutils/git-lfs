@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-logs-clear` — Delete every log under `.git/lfs/logs`
+`git-lfs-logs-clear` - Delete every log under `.git/lfs/logs`
 
 ## Synopsis
 

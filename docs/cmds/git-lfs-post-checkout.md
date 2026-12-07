@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-post-checkout` — Git post-checkout hook implementation
+`git-lfs-post-checkout` - Git post-checkout hook implementation
 
 ## Synopsis
 

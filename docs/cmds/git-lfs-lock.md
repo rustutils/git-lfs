@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-lock` — Set a file as "locked" on the Git LFS server
+`git-lfs-lock` - Set a file as "locked" on the Git LFS server
 
 ## Synopsis
 

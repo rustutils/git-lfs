@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-locks` — Lists currently locked files from the Git LFS server
+`git-lfs-locks` - Lists currently locked files from the Git LFS server
 
 ## Synopsis
 

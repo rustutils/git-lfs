@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-unlock` — Remove "locked" setting for a file on the Git LFS server
+`git-lfs-unlock` - Remove "locked" setting for a file on the Git LFS server
 
 ## Synopsis
 

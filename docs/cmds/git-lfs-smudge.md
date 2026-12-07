@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-smudge` — Git smudge filter that converts pointer in blobs to the actual content
+`git-lfs-smudge` - Git smudge filter that converts pointer in blobs to the actual content
 
 ## Synopsis
 

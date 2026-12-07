@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-migrate-info` — Show information about repository size
+`git-lfs-migrate-info` - Show information about repository size
 
 ## Synopsis
 

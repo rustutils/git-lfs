@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-version` — Print the git-lfs version banner and exit
+`git-lfs-version` - Print the git-lfs version banner and exit
 
 ## Synopsis
 

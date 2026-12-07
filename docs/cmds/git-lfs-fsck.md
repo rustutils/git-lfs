@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-fsck` — Check Git LFS files for consistency
+`git-lfs-fsck` - Check Git LFS files for consistency
 
 ## Synopsis
 

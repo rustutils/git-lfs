@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-pointer` — Build, compare, and check pointers
+`git-lfs-pointer` - Build, compare, and check pointers
 
 ## Synopsis
 

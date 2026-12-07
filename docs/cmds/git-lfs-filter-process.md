@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-filter-process` — Git filter process that converts between pointer and actual content
+`git-lfs-filter-process` - Git filter process that converts between pointer and actual content
 
 ## Synopsis
 

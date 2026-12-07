@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-post-commit` — Git post-commit hook implementation
+`git-lfs-post-commit` - Git post-commit hook implementation
 
 ## Synopsis
 

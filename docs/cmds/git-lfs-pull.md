@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-pull` — Download all Git LFS files for current ref and checkout
+`git-lfs-pull` - Download all Git LFS files for current ref and checkout
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-migrate` — Migrate history to or from Git LFS
+`git-lfs-migrate` - Migrate history to or from Git LFS
 
 ## Synopsis
 
@@ -28,9 +28,9 @@ For `info` and `import`, all file types are considered by default. In `import` y
 
 ### Subcommands
 
-- `import` — Convert Git objects to Git LFS pointers
-- `export` — Convert Git LFS pointers to Git objects
-- `info` — Show information about repository size
+- `import`: Convert Git objects to Git LFS pointers
+- `export`: Convert Git LFS pointers to Git objects
+- `info`: Show information about repository size
 
 ## Include and exclude
 

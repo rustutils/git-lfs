@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-push` — Push queued large files to the Git LFS endpoint
+`git-lfs-push` - Push queued large files to the Git LFS endpoint
 
 ## Synopsis
 

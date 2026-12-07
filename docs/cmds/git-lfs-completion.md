@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-completion` — Print a shell completion script
+`git-lfs-completion` - Print a shell completion script
 
 ## Synopsis
 

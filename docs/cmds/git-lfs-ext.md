@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-ext` — List the configured LFS pointer extensions
+`git-lfs-ext` - List the configured LFS pointer extensions
 
 ## Synopsis
 
@@ -22,7 +22,7 @@ With no arguments, prints every configured extension. With `list <name>...`, pri
 
 ### Subcommands
 
-- `list` — List configured LFS pointer extensions, optionally filtered by name
+- `list`: List configured LFS pointer extensions, optionally filtered by name
 
 ## Examples
 

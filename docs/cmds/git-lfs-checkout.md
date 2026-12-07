@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-checkout` — Populate working copy with real content from Git LFS files
+`git-lfs-checkout` - Populate working copy with real content from Git LFS files
 
 ## Synopsis
 

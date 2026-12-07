@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-env` — Display the Git LFS environment
+`git-lfs-env` - Display the Git LFS environment
 
 ## Synopsis
 

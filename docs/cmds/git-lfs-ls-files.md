@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-ls-files` — Show information about Git LFS files in the index and working tree
+`git-lfs-ls-files` - Show information about Git LFS files in the index and working tree
 
 ## Synopsis
 

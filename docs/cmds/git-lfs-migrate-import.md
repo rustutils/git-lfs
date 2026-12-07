@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-migrate-import` — Convert Git objects to Git LFS pointers
+`git-lfs-migrate-import` - Convert Git objects to Git LFS pointers
 
 ## Synopsis
 

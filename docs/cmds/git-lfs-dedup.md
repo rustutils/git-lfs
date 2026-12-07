@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-dedup` — Deduplicate LFS files in the working tree
+`git-lfs-dedup` - Deduplicate LFS files in the working tree
 
 ## Synopsis
 

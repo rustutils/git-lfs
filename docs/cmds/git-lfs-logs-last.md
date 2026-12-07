@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-logs-last` — Print the most recent log to stdout
+`git-lfs-logs-last` - Print the most recent log to stdout
 
 ## Synopsis
 

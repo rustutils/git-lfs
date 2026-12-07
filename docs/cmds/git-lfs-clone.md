@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-clone` — Efficiently clone a LFS-enabled repository
+`git-lfs-clone` - Efficiently clone a LFS-enabled repository
 
 ## Synopsis
 

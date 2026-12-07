@@ -1,11 +1,5 @@
-//! Render clap's auto sections (NAME / SYNOPSIS / DESCRIPTION /
-//! OPTIONS) as markdown.
-//!
-//! Clap exposes everything we need via introspection (`get_about`,
-//! `get_arguments`, …). We don't pull in `clap-markdown` because the
-//! formatting we want is small enough to produce directly and we need
-//! the resulting markdown to interleave cleanly with hand-authored
-//! extras.
+//! Renders the name, synopsis, description and options of a command as
+//! Markdown, from its clap definition.
 
 use std::fmt::Write as _;
 
@@ -19,7 +13,7 @@ pub fn render_name(out: &mut String, page_name: &str, cmd: &clap::Command) {
     if about.is_empty() {
         let _ = writeln!(out, "`{page_name}`\n");
     } else {
-        let _ = writeln!(out, "`{page_name}` — {about}\n");
+        let _ = writeln!(out, "`{page_name}` - {about}\n");
     }
 }
 
@@ -77,16 +71,15 @@ pub fn render_options(out: &mut String, cmd: &clap::Command) {
             if about.is_empty() {
                 let _ = writeln!(out, "- `{name}`");
             } else {
-                let _ = writeln!(out, "- `{name}` — {about}");
+                let _ = writeln!(out, "- `{name}`: {about}");
             }
         }
         out.push('\n');
     }
 }
 
-/// Format one argument as a markdown definition-list-ish entry. Item
-/// header on one line (bold names + value placeholder), help text
-/// indented under it.
+/// Write one argument as a list item: its names and value placeholder,
+/// then its help text indented below.
 fn render_arg(out: &mut String, arg: &clap::Arg) {
     let id = arg.get_id().as_str();
     let header = if arg.is_positional() {
@@ -117,9 +110,8 @@ fn render_arg(out: &mut String, arg: &clap::Arg) {
 
     let _ = writeln!(out, "- {header}");
     for line in help.lines() {
-        // Indent body lines under the bullet; skip the indent on
-        // blank paragraph separators so we don't emit four-space
-        // trailing whitespace.
+        // A blank line gets no indent, which would be trailing
+        // whitespace.
         if line.is_empty() {
             out.push('\n');
         } else {
@@ -129,19 +121,14 @@ fn render_arg(out: &mut String, arg: &clap::Arg) {
     out.push('\n');
 }
 
-/// Best-effort synopsis line. Mirrors clap's own usage one-liner;
-/// shipping it as plain text inside a code block keeps it copy-pasteable.
+/// The usage line clap prints for `cmd`, with `page_name` as the
+/// program, such as `git-lfs-fetch [OPTIONS] [ARGS]`.
 fn build_synopsis(page_name: &str, cmd: &clap::Command) -> String {
-    // clap renders "Usage: <prog> [OPTIONS] [ARGS]...". Steal that and
-    // swap in `page_name` so subcommand pages read e.g.
-    // `git-lfs-fetch [OPTIONS] [ARGS]` rather than just `fetch`.
     let mut clone = cmd.clone();
     clone = clone
         .name(page_name.to_owned())
         .bin_name(page_name.to_owned());
     let usage = clone.render_usage().to_string();
-    // clap emits "Usage: <line>" — strip the leading "Usage: " for
-    // the code block.
     usage
         .strip_prefix("Usage: ")
         .unwrap_or(&usage)

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-ext-list` — List configured LFS pointer extensions, optionally filtered by name
+`git-lfs-ext-list` - List configured LFS pointer extensions, optionally filtered by name
 
 ## Synopsis
 

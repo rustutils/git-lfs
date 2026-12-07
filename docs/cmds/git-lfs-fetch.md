@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-fetch` — Download all Git LFS files for a given ref
+`git-lfs-fetch` - Download all Git LFS files for a given ref
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-post-merge` — Git post-merge hook implementation
+`git-lfs-post-merge` - Git post-merge hook implementation
 
 ## Synopsis
 

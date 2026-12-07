@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-track` — View or add Git LFS paths to Git attributes
+`git-lfs-track` - View or add Git LFS paths to Git attributes
 
 ## Synopsis
 

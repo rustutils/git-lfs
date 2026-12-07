@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-uninstall` — Remove Git LFS configuration
+`git-lfs-uninstall` - Remove Git LFS configuration
 
 ## Synopsis
 

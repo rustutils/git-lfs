@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-logs-show` — Print the named log to stdout
+`git-lfs-logs-show` - Print the named log to stdout
 
 ## Synopsis
 

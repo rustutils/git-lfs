@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-install` — Install Git LFS configuration
+`git-lfs-install` - Install Git LFS configuration
 
 ## Synopsis
 

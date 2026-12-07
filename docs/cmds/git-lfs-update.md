@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-update` — Update Git hooks
+`git-lfs-update` - Update Git hooks
 
 ## Synopsis
 

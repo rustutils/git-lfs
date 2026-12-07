@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-logs` — Show errors logged by Git LFS
+`git-lfs-logs` - Show errors logged by Git LFS
 
 ## Synopsis
 
@@ -20,10 +20,10 @@ Manages the local log directory under `.git/lfs/logs`. Run with no subcommand to
 
 ### Subcommands
 
-- `last` — Print the most recent log to stdout
-- `show` — Print the named log to stdout
-- `clear` — Delete every log under `.git/lfs/logs`
-- `boomtown` — Self-test: write a sample crash log and exit with status 2
+- `last`: Print the most recent log to stdout
+- `show`: Print the named log to stdout
+- `clear`: Delete every log under `.git/lfs/logs`
+- `boomtown`: Self-test: write a sample crash log and exit with status 2
 
 ## Reporting bugs
 

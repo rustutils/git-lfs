@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-standalone-file` — Standalone transfer adapter for file URLs
+`git-lfs-standalone-file` - Standalone transfer adapter for file URLs
 
 ## Synopsis
 

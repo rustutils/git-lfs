@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-status` — Show the status of Git LFS files in the working tree
+`git-lfs-status` - Show the status of Git LFS files in the working tree
 
 ## Synopsis
 

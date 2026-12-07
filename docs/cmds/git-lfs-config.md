@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-config` — Configuration options for git-lfs
+`git-lfs-config` - Configuration options for git-lfs
 
 ## Synopsis
 

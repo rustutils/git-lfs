@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-pre-push` — Git pre-push hook implementation
+`git-lfs-pre-push` - Git pre-push hook implementation
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-clean` — Git clean filter that converts large files to pointers
+`git-lfs-clean` - Git clean filter that converts large files to pointers
 
 ## Synopsis
 

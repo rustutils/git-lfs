@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-logs-boomtown` — Self-test: write a sample crash log and exit with status 2
+`git-lfs-logs-boomtown` - Self-test: write a sample crash log and exit with status 2
 
 ## Synopsis
 

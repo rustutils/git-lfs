@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-merge-driver` — Merge driver for LFS-tracked files
+`git-lfs-merge-driver` - Merge driver for LFS-tracked files
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-untrack` — Remove Git LFS paths from Git attributes
+`git-lfs-untrack` - Remove Git LFS paths from Git attributes
 
 ## Synopsis
 

@@ -2,7 +2,7 @@
 
 ## Name
 
-`git-lfs-prune` — Delete old LFS files from local storage
+`git-lfs-prune` - Delete old LFS files from local storage
 
 ## Synopsis
 
