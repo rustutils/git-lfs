@@ -11,7 +11,7 @@ clap           = { workspace = true }
 clap_mangen    = { workspace = true }
 pulldown-cmark = { workspace = true }
 regex          = "1"
-git-lfs        = { path = "../cli" }
+git-lfs        = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

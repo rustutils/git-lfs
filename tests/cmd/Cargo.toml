@@ -1,7 +1,6 @@
-# Rust test helpers for the upstream shell-test suite, alongside the
-# vendored Go ones in this directory. Each `src/bin/<name>.rs` becomes
-# a binary with that name. Not published — invoked only from
-# `tests/Makefile`.
+# Helper programs for the tests, next to upstream's Go ones in this
+# directory. Each `src/bin/<name>.rs` is a program of that name. Not
+# published: `tests/Makefile` and the CLI tests run them.
 [package]
 name                   = "lfstest"
 version                = "0.0.0"

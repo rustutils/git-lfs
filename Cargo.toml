@@ -56,6 +56,8 @@ git-lfs-filter   = { path = "filter",   version = "0.17.0" }
 # The test server isn't published. Without a version, publishing drops it
 # from the dev-dependencies that use it.
 lfstest-server   = { path = "tests/server" }
+# The CLI, for xtask, which reads its command definitions.
+git-lfs          = { path = "cli" }
 
 # external crates shared across multiple members.
 thiserror      = "2"
