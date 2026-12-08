@@ -39,7 +39,7 @@ source_tarball() {
     mkdir -p "$DIST"
     local version name out
     version=$(cargo pkgid --locked -p git-lfs | awk -F'@' '{print $NF}')
-    name="git-lfs-$version"
+    name="git-lfs-rs-$version"
     out="$DIST/$name.tar"
     git archive --prefix="$name/" -o "$out" HEAD
     tar -rf "$out" --transform "s|^target/man|$name/man|" target/man/git-lfs*.1
