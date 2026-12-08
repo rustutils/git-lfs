@@ -129,9 +129,7 @@ pub fn fetch(
     // A lone argument that is neither a remote nor a ref is reported as
     // an invalid remote, which t-fetch.sh checks.
     let revs = |refs: &[OsString]| -> Vec<String> {
-        refs.iter()
-            .map(|r| crate::ref_args::rev(repo.cwd(), r))
-            .collect()
+        refs.iter().map(|r| crate::ref_args::rev(repo, r)).collect()
     };
     let is_remote = |arg: &OsString| is_remote_or_url(repo.config(), &arg.to_string_lossy());
     let (remote, ref_args): (Option<String>, Vec<String>) = if opts.stdin {
@@ -146,9 +144,7 @@ pub fn fetch(
             Some((first, rest)) if is_remote(first) => {
                 (Some(first.to_string_lossy().into_owned()), revs(rest))
             }
-            Some((first, []))
-                if !is_resolvable_ref(repo.cwd(), &crate::ref_args::rev(repo.cwd(), first)) =>
-            {
+            Some((first, [])) if !is_resolvable_ref(repo, &crate::ref_args::rev(repo, first)) => {
                 return Err(FetchCommandError::InvalidRemote(
                     first.to_string_lossy().into_owned(),
                 ));
@@ -160,7 +156,7 @@ pub fn fetch(
     // Check refs first so a typo gets upstream's `Invalid ref argument`
     // message, which t-fetch.sh checks.
     for r in &ref_args {
-        if !is_resolvable_ref(repo.cwd(), r) {
+        if !is_resolvable_ref(repo, r) {
             return Err(FetchCommandError::InvalidRef(r.clone()));
         }
     }
@@ -190,7 +186,7 @@ pub fn fetch(
             &ref_args[..]
         };
         for name in names {
-            if let Some(full) = full_ref_name(repo.cwd(), name) {
+            if let Some(full) = full_ref_name(repo, name) {
                 eprintln!("Fetching reference {full}");
             }
         }
@@ -205,7 +201,7 @@ pub fn fetch(
         // Remote-tracking refs too, so objects only on a branch deleted
         // locally are fetched, as t-fetch-all.sh checks. Upstream runs
         // `git rev-list --all`.
-        crate::ref_args::revs_matching(repo.cwd(), &["refs/heads/", "refs/tags/", "refs/remotes/"])?
+        crate::ref_args::revs_matching(repo, &["refs/heads/", "refs/tags/", "refs/remotes/"])?
     } else {
         Vec::new()
     };
@@ -705,8 +701,8 @@ fn is_remote_or_url(config: &git_lfs_git::Config, name: &str) -> bool {
 /// `name` as upstream prints it: the full name of a ref, such as
 /// `refs/heads/main` for `main` or for a `HEAD` that is on it, and
 /// anything else as it was given.
-fn full_ref_name(cwd: &Path, name: &str) -> Option<String> {
-    let full = git_lfs_git::refs::symbolic_full_name(cwd, name)?;
+fn full_ref_name(repo: &git_lfs_git::Repo, name: &str) -> Option<String> {
+    let full = git_lfs_git::refs::symbolic_full_name(repo, name)?;
     Some(if full.is_empty() {
         name.to_owned()
     } else {
@@ -714,16 +710,16 @@ fn full_ref_name(cwd: &Path, name: &str) -> Option<String> {
     })
 }
 
-pub(crate) fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
+pub(crate) fn is_resolvable_ref(repo: &git_lfs_git::Repo, r: &str) -> bool {
     // `git rev-parse --verify` rejects ranges, which `git lfs fsck`
     // accepts, so check each side.
     if let Some((a, b)) = r.split_once("...") {
-        return is_resolvable_ref(cwd, a) && is_resolvable_ref(cwd, b);
+        return is_resolvable_ref(repo, a) && is_resolvable_ref(repo, b);
     }
     if let Some((a, b)) = r.split_once("..") {
-        return is_resolvable_ref(cwd, a) && is_resolvable_ref(cwd, b);
+        return is_resolvable_ref(repo, a) && is_resolvable_ref(repo, b);
     }
-    git_lfs_git::refs::resolve(cwd, format!("{r}^{{commit}}")).is_some()
+    git_lfs_git::refs::resolve(repo, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Add the objects for `--recent` to `pointers`, like upstream's
@@ -755,7 +751,7 @@ fn recent_walk(
             .fetch_recent_refs_include_remotes
             .then(|| remote.unwrap_or(&default));
         let refs = git_lfs_git::refs::recent_branches(
-            repo.cwd(),
+            repo,
             since,
             cfg.fetch_recent_refs_include_remotes,
             only_remote,
@@ -769,7 +765,7 @@ fn recent_walk(
         // already covers.
         let mut seen: HashSet<String> = named_refs
             .iter()
-            .filter_map(|r| git_lfs_git::refs::resolve(repo.cwd(), format!("{r}^{{commit}}")))
+            .filter_map(|r| git_lfs_git::refs::resolve(repo, format!("{r}^{{commit}}")))
             .collect();
         for r in refs {
             if !seen.insert(r.oid.clone()) {
@@ -812,13 +808,13 @@ fn recent_walk(
     // The window ends at each ref's tip commit, not at now.
     if cfg.fetch_recent_commits_days > 0 {
         for (r, name) in &all_anchors {
-            let Some(tip) = git_lfs_git::refs::committer_time(repo.cwd(), r) else {
+            let Some(tip) = git_lfs_git::refs::committer_time(repo, r) else {
                 continue;
             };
             if announce {
                 let days = cfg.fetch_recent_commits_days;
                 let unit = if days == 1 { "day" } else { "days" };
-                let name = git_lfs_git::refs::abbrev_ref(repo.cwd(), name)
+                let name = git_lfs_git::refs::abbrev_ref(repo, name)
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| (*name).to_owned());
                 eprintln!("Fetching changes within {days} {unit} of {name}");

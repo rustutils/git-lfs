@@ -90,7 +90,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     let Ok(repo_root) = repo.work_tree() else {
         return Err(StatusError::NotInWorkTree);
     };
-    let head = git_lfs_git::refs::resolve(cwd, "HEAD");
+    let head = git_lfs_git::refs::resolve(repo, "HEAD");
     // Before the first commit, every staged file is an addition.
     let has_head = head.is_some();
     // Git's empty tree stands in for HEAD then.
@@ -109,7 +109,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     // Without an upstream branch the section is left out, as upstream
     // does. A failed scan also leaves it out, where upstream fails.
     let push = if has_head && format == Format::Default {
-        upstream_tracking_ref(cwd).and_then(|upstream| {
+        upstream_tracking_ref(repo).and_then(|upstream| {
             scan_pointers(repo_root, &["HEAD"], &[upstream.full_ref.as_str()])
                 .ok()
                 .map(|pointers| (upstream.display, pointers))
@@ -146,8 +146,8 @@ struct UpstreamRef {
 /// The short name is the full one without `refs/remotes/`, `refs/heads/`
 /// or `refs/tags/`, as upstream names it. Git's own short name would be
 /// `remotes/origin/main` if a local branch were named `origin/main`.
-fn upstream_tracking_ref(cwd: &Path) -> Option<UpstreamRef> {
-    let full = git_lfs_git::refs::symbolic_full_name(cwd, "@{u}").filter(|s| !s.is_empty())?;
+fn upstream_tracking_ref(repo: &git_lfs_git::Repo) -> Option<UpstreamRef> {
+    let full = git_lfs_git::refs::symbolic_full_name(repo, "@{u}").filter(|s| !s.is_empty())?;
     let display = ["refs/remotes/", "refs/heads/", "refs/tags/"]
         .iter()
         .find_map(|prefix| full.strip_prefix(prefix))

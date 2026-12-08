@@ -260,7 +260,7 @@ impl RefSelection {
                 exclude_refs.push(r.clone());
             }
         }
-        validate_refs(repo.cwd(), &include_refs, &exclude_refs)?;
+        validate_refs(repo, &include_refs, &exclude_refs)?;
         exclude_remote_refs(repo, self, &mut exclude_refs)?;
         Ok((include_refs, exclude_refs))
     }
@@ -272,7 +272,7 @@ impl RefSelection {
     pub(super) fn require_branch(&self, repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
         if self.everything
             || !self.branches.is_empty()
-            || !git_lfs_git::refs::head_exists(repo.cwd())?
+            || !git_lfs_git::refs::head_exists(repo)?
             || repo.current_branch()?.is_some()
         {
             return Ok(());
@@ -294,13 +294,13 @@ fn resolve_refs(
         if !sel.branches.is_empty() {
             return Err(MigrateError::EverythingWithRefs);
         }
-        return Ok((all_local_refs(repo.cwd())?, Vec::new()));
+        return Ok((all_local_refs(repo)?, Vec::new()));
     }
 
     if sel.branches.is_empty() {
         // An unborn HEAD still has a branch name, which rev-list would
         // reject.
-        if !git_lfs_git::refs::head_exists(repo.cwd())? {
+        if !git_lfs_git::refs::head_exists(repo)? {
             return Ok((Vec::new(), Vec::new()));
         }
         let Some(head) = repo.current_branch()? else {
@@ -315,9 +315,9 @@ fn resolve_refs(
         match arg.as_encoded_bytes().strip_prefix(b"^") {
             Some(rest) => {
                 let rest = crate::ref_args::from_bytes(rest);
-                exclude.push(full_ref_name(repo.cwd(), &rest));
+                exclude.push(full_ref_name(repo, &rest));
             }
-            None => include.push(full_ref_name(repo.cwd(), arg)),
+            None => include.push(full_ref_name(repo, arg)),
         }
     }
     Ok((include, exclude))
@@ -330,8 +330,8 @@ fn resolve_refs(
 /// and the rewritten ref is written under the name given. Git picks the
 /// ref, so a tag wins over a branch of the same name. Anything that isn't
 /// a ref, such as a commit ID, is returned as it is.
-fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
-    if let Ok(full) = git_lfs_git::refs::full_name(cwd, name)
+fn full_ref_name(repo: &git_lfs_git::Repo, name: &OsStr) -> OsString {
+    if let Ok(full) = git_lfs_git::refs::full_name(repo, name)
         && full.starts_with(b"refs/")
     {
         return crate::ref_args::from_bytes(&full);
@@ -345,7 +345,7 @@ fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
             candidate.push(name);
             candidate
         })
-        .find(|candidate| git_lfs_git::refs::exists(cwd, candidate))
+        .find(|candidate| git_lfs_git::refs::exists(repo, candidate))
         .unwrap_or_else(|| name.to_owned())
 }
 
@@ -353,14 +353,14 @@ fn full_ref_name(cwd: &Path, name: &OsStr) -> OsString {
 ///
 /// The message is upstream's, which the shell tests grep.
 fn validate_refs(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     include: &[OsString],
     exclude: &[OsString],
 ) -> Result<(), MigrateError> {
     for r in include.iter().chain(exclude.iter()) {
         let mut commit = r.clone();
         commit.push("^{commit}");
-        if git_lfs_git::refs::resolve(cwd, commit).is_none() {
+        if git_lfs_git::refs::resolve(repo, commit).is_none() {
             return Err(MigrateError::UnresolvedRef(r.clone()));
         }
     }
@@ -394,7 +394,7 @@ fn exclude_remote_refs(
         step_done("Fetching remote refs");
         fetched?;
     }
-    let mut excluded = list_remote_tracking_refs(repo.cwd());
+    let mut excluded = list_remote_tracking_refs(repo);
     if !sel.skip_fetch {
         excluded.extend(remote_tag_commits(repo)?.into_iter().map(OsString::from));
     }
@@ -455,10 +455,8 @@ fn fetch_remotes(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
 }
 
 /// Every ref under `refs/remotes/`, or none if `git` fails.
-pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
-    git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/remotes/"])
-        .map(|out| crate::ref_args::lines(&out))
-        .unwrap_or_default()
+pub(super) fn list_remote_tracking_refs(repo: &git_lfs_git::Repo) -> Vec<OsString> {
+    crate::ref_args::names(repo, &["refs/remotes/"]).unwrap_or_default()
 }
 
 /// The refs `--everything` rewrites.
@@ -466,34 +464,32 @@ pub(super) fn list_remote_tracking_refs(cwd: &Path) -> Vec<OsString> {
 /// Every ref except remote-tracking ones and the special refs upstream's
 /// `isSpecialGitRef` skips: the stash, notes, bisect, and replace refs.
 /// Upstream also rewrites remote-tracking branches.
-pub(super) fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, MigrateError> {
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(objecttype) %(refname)", &[])?;
-    Ok(crate::ref_args::lines(&out)
+pub(super) fn all_local_refs(repo: &git_lfs_git::Repo) -> Result<Vec<OsString>, MigrateError> {
+    Ok(git_lfs_git::refs::list(repo, &[])?
         .into_iter()
-        .filter_map(|line| {
-            let lossy = line.to_string_lossy();
-            let (kind, name) = lossy.split_once(' ')?;
-            if name.starts_with("refs/remotes/") || is_special_ref(name) {
+        .filter_map(|r| {
+            let lossy = String::from_utf8_lossy(&r.name);
+            if lossy.starts_with("refs/remotes/") || is_special_ref(&lossy) {
                 return None;
             }
             // The name keeps its bytes, which `lossy` may not have.
-            let name = crate::ref_args::from_bytes(&line.as_encoded_bytes()[kind.len() + 1..]);
+            let name = crate::ref_args::from_bytes(&r.name);
             // A tag of a tree or a blob has no history to rewrite.
-            (kind == "commit" || peels_to_commit(cwd, &name)).then_some(name)
+            (r.kind == "commit" || peels_to_commit(repo, &name)).then_some(name)
         })
         .collect())
 }
 
 /// The revisions `refs` name, as the scanners take them.
-pub(super) fn revs(cwd: &Path, refs: &[OsString]) -> Vec<String> {
-    refs.iter().map(|r| crate::ref_args::rev(cwd, r)).collect()
+pub(super) fn revs(repo: &git_lfs_git::Repo, refs: &[OsString]) -> Vec<String> {
+    refs.iter().map(|r| crate::ref_args::rev(repo, r)).collect()
 }
 
 /// Whether `refname`, a tag object, leads to a commit.
-fn peels_to_commit(cwd: &Path, refname: &OsStr) -> bool {
+fn peels_to_commit(repo: &git_lfs_git::Repo, refname: &OsStr) -> bool {
     let mut commit = refname.to_owned();
     commit.push("^{commit}");
-    git_lfs_git::refs::resolve(cwd, commit).is_some()
+    git_lfs_git::refs::resolve(repo, commit).is_some()
 }
 
 /// Whether `refname` isn't history, and so mustn't be rewritten.

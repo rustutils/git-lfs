@@ -326,10 +326,10 @@ fn build_retain_set(
     // On an unborn branch there's no tree to keep objects from, so refuse,
     // as upstream does when it can't resolve HEAD. Otherwise `--force`
     // would delete the objects of staged files.
-    if !git_lfs_git::refs::head_exists(repo.cwd())? {
+    if !git_lfs_git::refs::head_exists(repo)? {
         return Err(PruneError::UnbornBranch(repo.cwd().to_path_buf()));
     }
-    let wts = git_lfs_git::refs::worktrees(repo.cwd())?;
+    let wts = git_lfs_git::refs::worktrees(repo)?;
     // A linked worktree on an unborn branch reports an all-zero HEAD.
     if let Some(wt) = wts.iter().find(|wt| {
         wt.head
@@ -338,7 +338,7 @@ fn build_retain_set(
     }) {
         return Err(PruneError::UnbornBranch(wt.dir.clone()));
     }
-    let head_sha = git_lfs_git::refs::resolve(repo.cwd(), "HEAD");
+    let head_sha = git_lfs_git::refs::resolve(repo, "HEAD");
     if !opts.force {
         let mut seen_shas: HashSet<String> = HashSet::new();
         for entry in scan_tree(repo.cwd(), "HEAD")? {
@@ -371,7 +371,7 @@ fn build_retain_set(
         let since = git_lfs_git::fetch_prune::days_before(SystemTime::now(), prune_ref_days);
         // Unlike fetch, keep recent refs of every remote.
         let recent = git_lfs_git::refs::recent_branches(
-            repo.cwd(),
+            repo,
             since,
             cfg.fetch_recent_refs_include_remotes,
             None,
@@ -392,7 +392,7 @@ fn build_retain_set(
             .fetch_recent_commits_days
             .saturating_add(cfg.prune_offset_days);
         for r in &anchors {
-            let Some(tip) = git_lfs_git::refs::committer_time(repo.cwd(), r) else {
+            let Some(tip) = git_lfs_git::refs::committer_time(repo, r) else {
                 continue;
             };
             let commits_since = git_lfs_git::fetch_prune::days_before(tip, prune_commit_days);
@@ -431,8 +431,8 @@ fn build_retain_set(
 
     // 6. Unpushed commits, even with `--force` and without the path
     // filter, like upstream's `scanUnpushed`.
-    let excludes = remote_tracking_refs(repo.cwd(), &cfg.prune_remote_name)?;
-    let includes = crate::ref_args::revs_matching(repo.cwd(), &["refs/heads/", "refs/tags/"])?;
+    let excludes = remote_tracking_refs(repo, &cfg.prune_remote_name)?;
+    let includes = crate::ref_args::revs_matching(repo, &["refs/heads/", "refs/tags/"])?;
     if !includes.is_empty() {
         let include_refs: Vec<&str> = includes.iter().map(String::as_str).collect();
         let exclude_refs: Vec<&str> = excludes.iter().map(String::as_str).collect();

@@ -99,7 +99,7 @@ pub fn run(cwd: &Path, raw_args: &[String]) -> Result<(), CloneError> {
 
     // An empty repository has no HEAD commit. Upstream skips the pull
     // then too.
-    if git_lfs_git::refs::resolve(&clonedir, "HEAD").is_some() {
+    if git_lfs_git::refs::resolve(repo, "HEAD").is_some() {
         if decoded.bare || decoded.no_checkout {
             // Without a checkout, only fetch, like upstream's `fetchRef`.
             // The index is empty, so the ref's tree is scanned instead.

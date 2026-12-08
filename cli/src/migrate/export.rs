@@ -96,7 +96,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
         Some(marks_tmp.path()),
     )?;
 
-    let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
+    let oid_map = super::rewritten::move_refs(repo, marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::WriteObjectMap)?;
@@ -173,8 +173,8 @@ fn download_missing(
     if git_lfs_git::endpoint::resolve_endpoint_for(repo, remote, Operation::Download).is_err() {
         return Ok(());
     }
-    let include_revs = super::revs(repo.cwd(), include_refs);
-    let exclude_revs = super::revs(repo.cwd(), exclude_refs);
+    let include_revs = super::revs(repo, include_refs);
+    let exclude_revs = super::revs(repo, exclude_refs);
     let inc: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exc: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)?;

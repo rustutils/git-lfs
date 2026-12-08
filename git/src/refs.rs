@@ -1,8 +1,6 @@
 //! The current refspec, recently updated refs, and linked worktrees.
 
 use std::ffi::OsStr;
-use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{CommandError, Config, Error, Repo};
@@ -68,54 +66,27 @@ fn tracking_ref(config: &Config, branch: &str) -> String {
 /// Whether `HEAD` names a commit, which it doesn't before the first one.
 ///
 /// Errors when git can't tell, as outside a repository.
-pub fn head_exists(cwd: &Path) -> Result<bool, Error> {
-    head_exists_command(cwd).map_err(|source| Error::LookUpRef {
-        name: "HEAD".to_owned(),
-        source,
-    })
-}
-
-/// [`head_exists`], with the error from the `git` command it runs.
-fn head_exists_command(cwd: &Path) -> Result<bool, CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"]);
-    let out = crate::error::output(&mut command)?;
-    match out.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
-        _ => Err(CommandError::from_output(&command, &out)),
-    }
+pub fn head_exists(repo: &Repo) -> Result<bool, Error> {
+    repo.backend()
+        .resolve(OsStr::new("HEAD"))
+        .map(|id| id.is_some())
+        .map_err(|source| Error::LookUpRef {
+            name: "HEAD".to_owned(),
+            source,
+        })
 }
 
 /// The ID of the object that `rev` names.
 ///
 /// `None` if it names none, or Git can't be asked.
-pub fn resolve(cwd: &Path, rev: impl AsRef<OsStr>) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
-        .arg(rev)
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned()).filter(|id| !id.is_empty())
+pub fn resolve(repo: &Repo, rev: impl AsRef<OsStr>) -> Option<String> {
+    repo.backend().resolve(rev.as_ref()).ok().flatten()
 }
 
 /// The committer time of the commit that `rev` names, or `None` if it
 /// names none.
-pub fn committer_time(cwd: &Path, rev: &str) -> Option<SystemTime> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["log", "-1", "--format=%ct", rev])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    let seconds: i64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+pub fn committer_time(repo: &Repo, rev: &str) -> Option<SystemTime> {
+    let seconds = repo.backend().committer_time(rev).ok().flatten()?;
     Some(UNIX_EPOCH + Duration::from_secs(seconds as u64))
 }
 
@@ -124,27 +95,14 @@ pub fn committer_time(cwd: &Path, rev: &str) -> Option<SystemTime> {
 ///
 /// Empty for a revision that isn't a ref, such as a commit ID. `None` if
 /// Git fails, as it does when `rev` names nothing.
-pub fn symbolic_full_name(cwd: &Path, rev: &str) -> Option<String> {
-    rev_parse_name(cwd, "--symbolic-full-name", rev)
+pub fn symbolic_full_name(repo: &Repo, rev: &str) -> Option<String> {
+    repo.backend().ref_name(rev, false).ok().flatten()
 }
 
 /// The short name of the ref that `rev` means, such as `main` for
 /// `refs/heads/main`. Otherwise like [`symbolic_full_name`].
-pub fn abbrev_ref(cwd: &Path, rev: &str) -> Option<String> {
-    rev_parse_name(cwd, "--abbrev-ref", rev)
-}
-
-fn rev_parse_name(cwd: &Path, option: &str, rev: &str) -> Option<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", option, rev])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+pub fn abbrev_ref(repo: &Repo, rev: &str) -> Option<String> {
+    repo.backend().ref_name(rev, true).ok().flatten()
 }
 
 /// The full name of the ref that `name` means, with its bytes kept, even
@@ -152,61 +110,24 @@ fn rev_parse_name(cwd: &Path, option: &str, rev: &str) -> Option<String> {
 ///
 /// Empty when `name` isn't a ref, or when several refs match. Errors only
 /// if Git can't be run.
-pub fn full_name(cwd: &Path, name: &OsStr) -> Result<Vec<u8>, CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--symbolic-full-name"])
-        .arg(name)
-        .arg("--");
-    let out = crate::error::output(&mut command)?;
-    let line = out.stdout.split(|&b| b == b'\n').next().unwrap_or_default();
-    Ok(line.to_vec())
+pub fn full_name(repo: &Repo, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+    repo.backend().full_ref_name(name)
 }
 
 /// Whether there is a ref with the full name `name`.
-pub fn exists(cwd: &Path, name: &OsStr) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["show-ref", "--verify", "--quiet"])
-        .arg(name)
-        .status()
-        .is_ok_and(|status| status.success())
+pub fn exists(repo: &Repo, name: &OsStr) -> bool {
+    repo.backend().ref_exists(name).unwrap_or(false)
 }
 
 /// Point the ref `name` at `new`, if it points at `old` now.
-pub fn update(cwd: &Path, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .arg("update-ref")
-        .arg(name)
-        .args([new, old]);
-    crate::error::checked_output(&mut command)?;
-    Ok(())
+pub fn update(repo: &Repo, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+    repo.backend().update_ref(name, new, old)
 }
 
 /// The remote-tracking branches that contain `treeish`, such as
 /// `origin/main`, in Git's order. `None` if Git fails.
-pub fn remote_branches_containing(cwd: &Path, treeish: &str) -> Option<Vec<String>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["branch", "-r", "--contains", treeish])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())?;
-    Some(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
-    )
+pub fn remote_branches_containing(repo: &Repo, treeish: &str) -> Option<Vec<String>> {
+    repo.backend().remote_branches_containing(treeish).ok()
 }
 
 /// The value of `key`, if it's set and not empty.
@@ -245,20 +166,24 @@ pub enum RefKind {
     Other,
 }
 
-/// The output of `git for-each-ref --format=<format>` for the refs
-/// matching `patterns`, or every ref if there are none: a line per ref.
-///
-/// Ref names keep their bytes, which needn't be UTF-8.
-pub fn for_each_ref(cwd: &Path, format: &str, patterns: &[&str]) -> Result<Vec<u8>, Error> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .arg("for-each-ref")
-        .arg(format!("--format={format}"))
-        .args(patterns);
-    crate::error::checked_output(&mut command)
-        .map(|out| out.stdout)
+/// A ref, from [`list`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Ref {
+    /// The full name, such as `refs/heads/main`, with its bytes kept,
+    /// which needn't be UTF-8.
+    pub name: Vec<u8>,
+    /// The ID of the object it points at, in hex.
+    pub id: String,
+    /// That object's type: `commit`, `tag`, `tree` or `blob`.
+    pub kind: String,
+}
+
+/// The refs whose full names start with one of `prefixes`, such as
+/// `refs/heads/`, or every ref if there are none, sorted by name.
+pub fn list(repo: &Repo, prefixes: &[&str]) -> Result<Vec<Ref>, Error> {
+    repo.backend()
+        .refs(prefixes)
         .map_err(|source| Error::ListRefs { source })
 }
 
@@ -269,50 +194,29 @@ pub fn for_each_ref(cwd: &Path, format: &str, patterns: &[&str]) -> Result<Vec<u
 /// `only_remote` only those of that remote are kept. Refs that don't
 /// point directly at a commit, such as annotated tags, are left out.
 pub fn recent_branches(
-    cwd: &Path,
+    repo: &Repo,
     since: SystemTime,
     include_remote_branches: bool,
     only_remote: Option<&str>,
 ) -> Result<Vec<RecentRef>, Error> {
-    recent_branches_command(cwd, since, include_remote_branches, only_remote)
-        .map_err(|source| Error::ListRefs { source })
-}
-
-/// [`recent_branches`], with the error from the `git` command it runs.
-fn recent_branches_command(
-    cwd: &Path,
-    since: SystemTime,
-    include_remote_branches: bool,
-    only_remote: Option<&str>,
-) -> Result<Vec<RecentRef>, CommandError> {
     let since_unix: i64 = since
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args([
-        "for-each-ref",
-        "--sort=-committerdate",
-        "--format=%(refname) %(objectname) %(committerdate:unix)",
-        "refs",
-    ]);
-    let out = crate::error::checked_output(&mut command)?;
-
+    let refs = repo
+        .backend()
+        .refs_by_date()
+        .map_err(|source| Error::ListRefs { source })?;
     let mut result = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let mut parts = line.splitn(3, ' ');
-        let (Some(full), Some(oid), Some(unix_str)) = (parts.next(), parts.next(), parts.next())
-        else {
-            continue;
-        };
-        let Ok(committer_unix) = unix_str.trim().parse::<i64>() else {
+    for (full, oid, committer_unix) in refs {
+        let Some(committer_unix) = committer_unix else {
             continue;
         };
         // Sorted newest first, so every remaining ref is older too.
         if committer_unix < since_unix {
             break;
         }
-        let kind = classify_ref(full);
+        let kind = classify_ref(&full);
         if matches!(kind, RefKind::RemoteBranch) {
             if !include_remote_branches {
                 continue;
@@ -325,8 +229,8 @@ fn recent_branches_command(
             }
         }
         result.push(RecentRef {
-            full: full.to_owned(),
-            oid: oid.to_owned(),
+            full,
+            oid,
             kind,
             committer_unix,
         });
@@ -353,82 +257,11 @@ pub struct WorktreeEntry {
 
 /// The main worktree and every linked worktree.
 ///
-/// Runs `git worktree list --porcelain -z`. Git before 2.36 has no `-z`,
-/// so there it runs without, as upstream does, and a worktree path with a
-/// newline in it can't be read. A bare main repository is left out.
-pub fn worktrees(cwd: &Path) -> Result<Vec<WorktreeEntry>, Error> {
-    worktrees_command(cwd).map_err(|source| Error::ListWorktrees { source })
-}
-
-/// [`worktrees`], with the error from the `git` command it runs.
-fn worktrees_command(cwd: &Path) -> Result<Vec<WorktreeEntry>, CommandError> {
-    let list = |nul: bool| {
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(cwd)
-            .args(["worktree", "list", "--porcelain"]);
-        if nul {
-            command.arg("-z");
-        }
-        crate::error::output(&mut command).map(|out| (command, out))
-    };
-    let (command, out) = list(true)?;
-    if out.status.success() {
-        return Ok(parse_worktree_list(&out.stdout, 0));
-    }
-    // A usage error, as for an unknown option.
-    if out.status.code() == Some(129) {
-        let (command, out) = list(false)?;
-        if out.status.success() {
-            return Ok(parse_worktree_list(&out.stdout, b'\n'));
-        }
-        return Err(CommandError::from_output(&command, &out));
-    }
-    Err(CommandError::from_output(&command, &out))
-}
-
-/// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL
-/// with `-z`, newline without. An empty line ends an entry.
-fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
-    let mut entries = Vec::new();
-    let mut current: Option<WorktreeEntry> = None;
-    for record in bytes.split(|&b| b == end) {
-        let Ok(line) = std::str::from_utf8(record) else {
-            continue;
-        };
-        if line.is_empty() {
-            if let Some(entry) = current.take() {
-                entries.push(entry);
-            }
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("worktree ") {
-            if let Some(entry) = current.take() {
-                entries.push(entry);
-            }
-            current = Some(WorktreeEntry {
-                dir: std::path::PathBuf::from(rest),
-                head: None,
-                prunable: false,
-            });
-        } else if let Some(rest) = line.strip_prefix("HEAD ")
-            && let Some(c) = current.as_mut()
-        {
-            c.head = Some(rest.to_owned());
-        } else if line.starts_with("prunable")
-            && let Some(c) = current.as_mut()
-        {
-            c.prunable = true;
-        } else if line == "bare" {
-            // A bare repository has no index or HEAD tree to look at.
-            current = None;
-        }
-    }
-    if let Some(entry) = current.take() {
-        entries.push(entry);
-    }
-    entries
+/// A bare main repository is left out.
+pub fn worktrees(repo: &Repo) -> Result<Vec<WorktreeEntry>, Error> {
+    repo.backend()
+        .worktrees()
+        .map_err(|source| Error::ListWorktrees { source })
 }
 
 fn classify_ref(full: &str) -> RefKind {
@@ -447,40 +280,7 @@ fn classify_ref(full: &str) -> RefKind {
 mod tests {
     use super::*;
     use crate::tests::commit_helper;
-
-    #[test]
-    fn worktree_list_parses_with_and_without_nul() {
-        let lines = [
-            "worktree /repo",
-            "HEAD 1111111111111111111111111111111111111111",
-            "branch refs/heads/main",
-            "",
-            "worktree /linked",
-            "HEAD 2222222222222222222222222222222222222222",
-            "detached",
-            "prunable gitdir file points to non-existent location",
-            "",
-        ];
-        let nul: Vec<u8> = lines
-            .iter()
-            .flat_map(|l| [l.as_bytes(), b"\0"].concat())
-            .collect();
-        let newline = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
-        for entries in [
-            parse_worktree_list(&nul, 0),
-            parse_worktree_list(newline.as_bytes(), b'\n'),
-        ] {
-            assert_eq!(entries.len(), 2);
-            assert_eq!(entries[0].dir, std::path::Path::new("/repo"));
-            assert_eq!(
-                entries[0].head.as_deref(),
-                Some("1111111111111111111111111111111111111111")
-            );
-            assert!(!entries[0].prunable);
-            assert_eq!(entries[1].dir, std::path::Path::new("/linked"));
-            assert!(entries[1].prunable);
-        }
-    }
+    use std::process::Command;
 
     #[test]
     fn refspec_falls_back_to_current_branch() {
@@ -517,7 +317,13 @@ mod tests {
     fn recent_branches_returns_main_for_fresh_repo() {
         let tmp = commit_helper::init_repo();
         commit_helper::commit_file(&tmp, "a.txt", b"hi");
-        let refs = recent_branches(tmp.path(), UNIX_EPOCH, true, None).unwrap();
+        let refs = recent_branches(
+            &crate::Repo::open(tmp.path()).unwrap(),
+            UNIX_EPOCH,
+            true,
+            None,
+        )
+        .unwrap();
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].full, "refs/heads/main");
         assert_eq!(refs[0].kind, RefKind::LocalBranch);
@@ -535,8 +341,20 @@ mod tests {
             .args(["update-ref", "refs/remotes/origin/main", &head])
             .status()
             .unwrap();
-        let with_remotes = recent_branches(tmp.path(), UNIX_EPOCH, true, None).unwrap();
-        let without = recent_branches(tmp.path(), UNIX_EPOCH, false, None).unwrap();
+        let with_remotes = recent_branches(
+            &crate::Repo::open(tmp.path()).unwrap(),
+            UNIX_EPOCH,
+            true,
+            None,
+        )
+        .unwrap();
+        let without = recent_branches(
+            &crate::Repo::open(tmp.path()).unwrap(),
+            UNIX_EPOCH,
+            false,
+            None,
+        )
+        .unwrap();
         assert!(
             with_remotes
                 .iter()
@@ -560,7 +378,13 @@ mod tests {
                 .status()
                 .unwrap();
         }
-        let only_origin = recent_branches(tmp.path(), UNIX_EPOCH, true, Some("origin")).unwrap();
+        let only_origin = recent_branches(
+            &crate::Repo::open(tmp.path()).unwrap(),
+            UNIX_EPOCH,
+            true,
+            Some("origin"),
+        )
+        .unwrap();
         assert!(
             only_origin
                 .iter()
@@ -579,7 +403,8 @@ mod tests {
         commit_helper::commit_file(&tmp, "a.txt", b"hi");
         // Cutoff strictly in the future, so no refs qualify.
         let future = SystemTime::now() + std::time::Duration::from_secs(86400);
-        let refs = recent_branches(tmp.path(), future, true, None).unwrap();
+        let refs =
+            recent_branches(&crate::Repo::open(tmp.path()).unwrap(), future, true, None).unwrap();
         assert!(refs.is_empty());
     }
 

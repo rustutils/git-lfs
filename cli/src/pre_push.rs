@@ -91,7 +91,7 @@ pub fn pre_push<R: BufRead>(
         // `remote` isn't a configured remote, but refs under its name
         // can be left from one that was, and a new branch has nothing
         // else to be compared with.
-        excludes.extend(remote_tracking_refs(repo.cwd(), remote)?);
+        excludes.extend(remote_tracking_refs(repo, remote)?);
     }
 
     let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();

@@ -8,10 +8,12 @@
 //!
 //! [`Shell`] is the only backend. It runs `git`.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
 use crate::config::ConfigList;
+use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::{CommandError, Error};
 
@@ -51,4 +53,47 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
 
     /// The names of the remotes, in the order Git lists them.
     fn remotes(&self) -> Result<Vec<String>, CommandError>;
+
+    /// The ID of the object that `rev` names. `None` if it names none.
+    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError>;
+
+    /// The full name of the ref that `rev` means, such as
+    /// `refs/heads/main` for `main`, or its short name with `short`.
+    ///
+    /// Empty for a revision that isn't a ref, and `None` if `rev` names
+    /// nothing or is ambiguous.
+    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError>;
+
+    /// The full name of the ref that `name` means, with its bytes kept,
+    /// even when a file has the same name.
+    ///
+    /// Empty when `name` isn't a ref, or when several refs match.
+    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, CommandError>;
+
+    /// Whether there is a ref with the full name `name`.
+    fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError>;
+
+    /// Point the ref `name` at `new`, if it points at `old` now.
+    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError>;
+
+    /// The refs whose names start with one of `prefixes`, or every ref
+    /// if there are none, sorted by name.
+    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError>;
+
+    /// Every ref with the committer time of its commit, in seconds since
+    /// the Unix epoch, newest first. A ref that doesn't point at a
+    /// commit has no time.
+    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError>;
+
+    /// The committer time of the commit that `rev` names, in seconds
+    /// since the Unix epoch. `None` if it names none.
+    fn committer_time(&self, rev: &str) -> Result<Option<i64>, CommandError>;
+
+    /// The remote-tracking branches that contain `commit`, such as
+    /// `origin/main`, in Git's order.
+    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, CommandError>;
+
+    /// The main worktree, unless the repository is bare, and every
+    /// linked worktree.
+    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError>;
 }

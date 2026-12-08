@@ -88,7 +88,7 @@ pub fn run(
 
     // Check the ref first so a typo gets upstream's message rather than a
     // failed rev-list.
-    if !crate::fetch::is_resolvable_ref(repo.cwd(), r) {
+    if !crate::fetch::is_resolvable_ref(repo, r) {
         return Err(FsckError::UnresolvableRef(r.to_owned()));
     }
 

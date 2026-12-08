@@ -78,7 +78,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
     let pointers = if opts.all {
         // `scan_pointers` passes refs on stdin, where `--all` doesn't
         // work, so list them here.
-        let refs = crate::ref_args::revs_matching(repo.cwd(), &[])?;
+        let refs = crate::ref_args::revs_matching(repo, &[])?;
         if refs.is_empty() {
             Vec::new()
         } else {
@@ -94,7 +94,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         scan_tree(repo.cwd(), r)?
     } else {
         // The index, then HEAD. Before the first commit, only the index.
-        let has_head = git_lfs_git::refs::head_exists(repo.cwd())?;
+        let has_head = git_lfs_git::refs::head_exists(repo)?;
         // Git's empty tree stands in for HEAD before the first commit.
         let ref_or_empty = if has_head {
             "HEAD".to_owned()

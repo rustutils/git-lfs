@@ -92,8 +92,8 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     let include = build_patterns(repo.config(), &opts.include);
     let exclude = build_patterns(repo.config(), &opts.exclude);
 
-    let include_revs = super::revs(repo.cwd(), &include_refs);
-    let exclude_revs = super::revs(repo.cwd(), &exclude_refs);
+    let include_revs = super::revs(repo, &include_refs);
+    let exclude_revs = super::revs(repo, &exclude_refs);
     let include_strs: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exclude_strs: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;

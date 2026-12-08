@@ -47,13 +47,13 @@ fn read_oid_map(
 /// marks file that can't be read is an error: without it there's no
 /// telling which refs to move.
 pub(super) fn move_refs(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     marks_path: &Path,
     commit_marks: &[(u32, String)],
 ) -> Result<HashMap<String, String>, MigrateError> {
     let oid_map = read_oid_map(marks_path, commit_marks).map_err(MigrateError::Marks)?;
     if !oid_map.is_empty() {
-        update_local_refs(cwd, &oid_map)?;
+        update_local_refs(repo, &oid_map)?;
     }
     super::step_done("Updating refs");
     Ok(oid_map)
@@ -98,26 +98,19 @@ pub(super) fn write_object_map(
 /// An annotated tag gets a new tag object with the same name, tagger and
 /// message, as upstream writes. Every ref is tried. If any can't be
 /// moved, the error names them.
-fn update_local_refs(cwd: &Path, oid_map: &HashMap<String, String>) -> Result<(), MigrateError> {
-    let listing = git_lfs_git::refs::for_each_ref(
-        cwd,
-        "%(objectname) %(objecttype) %(refname)",
-        &["refs/heads/", "refs/tags/"],
-    )?;
+fn update_local_refs(
+    repo: &git_lfs_git::Repo,
+    oid_map: &HashMap<String, String>,
+) -> Result<(), MigrateError> {
+    let cwd = repo.cwd();
+    let refs = git_lfs_git::refs::list(repo, &["refs/heads/", "refs/tags/"])?;
     let mut failed: Vec<(String, MigrateError)> = Vec::new();
     let mut tags: HashMap<String, Option<String>> = HashMap::new();
-    for line in listing.split(|&b| b == b'\n') {
+    for r in &refs {
+        let (sha, kind) = (r.id.as_str(), r.kind.as_str());
         // The name keeps its bytes, even if they aren't UTF-8, so the
         // ref moved is the one listed.
-        let mut fields = line.splitn(3, |&b| b == b' ');
-        let (Some(sha), Some(kind), Some(name)) = (fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        let (Ok(sha), Ok(kind)) = (std::str::from_utf8(sha), std::str::from_utf8(kind)) else {
-            continue;
-        };
-        let name = crate::ref_args::from_bytes(name);
+        let name = crate::ref_args::from_bytes(&r.name);
         let refname = name.to_string_lossy();
         let new_sha = match oid_map.get(sha) {
             Some(new) => new.clone(),
@@ -131,7 +124,7 @@ fn update_local_refs(cwd: &Path, oid_map: &HashMap<String, String>) -> Result<()
                 }
             },
         };
-        if let Err(source) = git_lfs_git::refs::update(cwd, &name, &new_sha, sha) {
+        if let Err(source) = git_lfs_git::refs::update(repo, &name, &new_sha, sha) {
             let no_git = matches!(source.failure(), git_lfs_git::CommandFailure::Spawn(_));
             let e = MigrateError::step(Step::MoveRef(refname.clone().into_owned()))(source);
             if no_git {

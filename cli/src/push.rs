@@ -116,7 +116,7 @@ pub fn push(
 
     let all_refs;
     let refs = if opts.all && effective_args.is_empty() {
-        all_refs = all_local_refs(repo.cwd())?;
+        all_refs = all_local_refs(repo)?;
         &all_refs[..]
     } else {
         effective_args
@@ -130,7 +130,7 @@ pub fn push(
         // Check refs first so a typo gets `Invalid ref argument` instead
         // of an error from `git rev-list`.
         for r in refs {
-            if !is_resolvable_ref(repo.cwd(), &ref_args::rev(repo.cwd(), r)) {
+            if !is_resolvable_ref(repo, &ref_args::rev(repo, r)) {
                 return Err(PushCommandError::InvalidRef(
                     r.to_string_lossy().into_owned(),
                 ));
@@ -139,7 +139,7 @@ pub fn push(
     }
 
     let updates = ref_updates(repo, remote, refs)?;
-    let excludes_owned = remote_tracking_refs(repo.cwd(), remote)?;
+    let excludes_owned = remote_tracking_refs(repo, remote)?;
     let excludes: Vec<&str> = excludes_owned.iter().map(String::as_str).collect();
     upload_in_range(repo, remote, &updates, &excludes, opts.dry_run)
 }
@@ -156,7 +156,7 @@ fn ref_updates(
 ) -> Result<Vec<RefUpdate>, git_lfs_git::Error> {
     let mut updates = Vec::with_capacity(refs.len());
     for name in refs {
-        let full = git_lfs_git::refs::full_name(repo.cwd(), name).map_err(|source| {
+        let full = git_lfs_git::refs::full_name(repo, name).map_err(|source| {
             git_lfs_git::Error::LookUpRef {
                 name: name.to_string_lossy().into_owned(),
                 source,
@@ -169,7 +169,7 @@ fn ref_updates(
             None => name.to_string_lossy().into_owned(),
         };
         updates.push(RefUpdate {
-            local: ref_args::rev(repo.cwd(), name),
+            local: ref_args::rev(repo, name),
             remote_ref: Some(remote_ref),
         });
     }
@@ -290,14 +290,13 @@ fn is_remote_or_url(repo: &git_lfs_git::Repo, name: &str) -> bool {
 }
 
 /// Whether `r` resolves to a commit.
-fn is_resolvable_ref(cwd: &Path, r: &str) -> bool {
-    git_lfs_git::refs::resolve(cwd, format!("{r}^{{commit}}")).is_some()
+fn is_resolvable_ref(repo: &git_lfs_git::Repo, r: &str) -> bool {
+    git_lfs_git::refs::resolve(repo, format!("{r}^{{commit}}")).is_some()
 }
 
 /// Every local branch and tag, as full ref names.
-fn all_local_refs(cwd: &Path) -> Result<Vec<OsString>, PushCommandError> {
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", &["refs/heads/", "refs/tags/"])?;
-    Ok(ref_args::lines(&out))
+fn all_local_refs(repo: &git_lfs_git::Repo) -> Result<Vec<OsString>, PushCommandError> {
+    Ok(ref_args::names(repo, &["refs/heads/", "refs/tags/"])?)
 }
 
 /// A ref being pushed.
@@ -675,9 +674,9 @@ fn allow_incomplete_push(config: &git_lfs_git::Config) -> bool {
 /// Every ref under `refs/remotes/<remote>/`, as full ref names, or as
 /// [`ref_args::rev`] gives those that aren't UTF-8.
 pub(crate) fn remote_tracking_refs(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     remote: &str,
 ) -> Result<Vec<String>, PushCommandError> {
-    let pattern = format!("refs/remotes/{remote}/");
-    Ok(ref_args::revs_matching(cwd, &[&pattern])?)
+    let prefix = format!("refs/remotes/{remote}/");
+    Ok(ref_args::revs_matching(repo, &[&prefix])?)
 }

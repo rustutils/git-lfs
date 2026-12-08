@@ -1,11 +1,13 @@
 //! The backend that runs `git`.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use super::Backend;
 use crate::config::{ConfigList, parse_list_entries};
 use crate::error::{checked_output, output};
+use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::{CommandError, Error};
 
@@ -127,5 +129,238 @@ impl Backend for Shell {
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
             .collect())
+    }
+
+    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
+            .arg(rev);
+        let out = output(&mut command)?;
+        match out.status.code() {
+            Some(0) => {
+                let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                Ok((!id.is_empty()).then_some(id))
+            }
+            Some(1) => Ok(None),
+            _ => Err(CommandError::from_output(&command, &out)),
+        }
+    }
+
+    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError> {
+        let option = if short {
+            "--abbrev-ref"
+        } else {
+            "--symbolic-full-name"
+        };
+        let mut command = self.git();
+        command
+            .args(["rev-parse", option, rev])
+            .stderr(Stdio::null());
+        let out = output(&mut command)?;
+        Ok(out
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+    }
+
+    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["rev-parse", "--symbolic-full-name"])
+            .arg(name)
+            .arg("--");
+        let out = output(&mut command)?;
+        let line = out.stdout.split(|&b| b == b'\n').next().unwrap_or_default();
+        Ok(line.to_vec())
+    }
+
+    fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError> {
+        let mut command = self.git();
+        command.args(["show-ref", "--verify", "--quiet"]).arg(name);
+        Ok(output(&mut command)?.status.success())
+    }
+
+    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+        let mut command = self.git();
+        command.arg("update-ref").arg(name).args([new, old]);
+        checked_output(&mut command)?;
+        Ok(())
+    }
+
+    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError> {
+        let mut command = self.git();
+        command
+            .args([
+                "for-each-ref",
+                "--format=%(objectname) %(objecttype) %(refname)",
+            ])
+            .args(prefixes);
+        let out = checked_output(&mut command)?;
+        Ok(out
+            .stdout
+            .split(|&b| b == b'\n')
+            .filter_map(|line| {
+                let mut fields = line.splitn(3, |&b| b == b' ');
+                let id = std::str::from_utf8(fields.next()?).ok()?;
+                let kind = std::str::from_utf8(fields.next()?).ok()?;
+                let name = fields.next().filter(|name| !name.is_empty())?;
+                Some(Ref {
+                    name: name.to_vec(),
+                    id: id.to_owned(),
+                    kind: kind.to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError> {
+        let mut command = self.git();
+        command.args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname) %(objectname) %(committerdate:unix)",
+            "refs",
+        ]);
+        let out = checked_output(&mut command)?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.splitn(3, ' ');
+                let (name, id) = (parts.next()?, parts.next()?);
+                let time = parts.next().and_then(|t| t.trim().parse().ok());
+                Some((name.to_owned(), id.to_owned(), time))
+            })
+            .collect())
+    }
+
+    fn committer_time(&self, rev: &str) -> Result<Option<i64>, CommandError> {
+        let mut command = self.git();
+        command.args(["log", "-1", "--format=%ct", rev]);
+        let out = output(&mut command)?;
+        if !out.status.success() {
+            return Ok(None);
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
+    }
+
+    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, CommandError> {
+        let mut command = self.git();
+        command.args(["branch", "-r", "--contains", commit]);
+        let out = checked_output(&mut command)?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError> {
+        // Git before 2.36 has no `-z`, so there it runs without, as
+        // upstream does, and a path with a newline in it can't be read.
+        let list = |nul: bool| {
+            let mut command = self.git();
+            command.args(["worktree", "list", "--porcelain"]);
+            if nul {
+                command.arg("-z");
+            }
+            output(&mut command).map(|out| (command, out))
+        };
+        let (command, out) = list(true)?;
+        if out.status.success() {
+            return Ok(parse_worktree_list(&out.stdout, 0));
+        }
+        // A usage error, as for an unknown option.
+        if out.status.code() == Some(129) {
+            let (command, out) = list(false)?;
+            if out.status.success() {
+                return Ok(parse_worktree_list(&out.stdout, b'\n'));
+            }
+            return Err(CommandError::from_output(&command, &out));
+        }
+        Err(CommandError::from_output(&command, &out))
+    }
+}
+
+/// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL
+/// with `-z`, newline without. An empty line ends an entry.
+fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
+    let mut entries = Vec::new();
+    let mut current: Option<WorktreeEntry> = None;
+    for record in bytes.split(|&b| b == end) {
+        let Ok(line) = std::str::from_utf8(record) else {
+            continue;
+        };
+        if line.is_empty() {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("worktree ") {
+            if let Some(entry) = current.take() {
+                entries.push(entry);
+            }
+            current = Some(WorktreeEntry {
+                dir: std::path::PathBuf::from(rest),
+                head: None,
+                prunable: false,
+            });
+        } else if let Some(rest) = line.strip_prefix("HEAD ")
+            && let Some(c) = current.as_mut()
+        {
+            c.head = Some(rest.to_owned());
+        } else if line.starts_with("prunable")
+            && let Some(c) = current.as_mut()
+        {
+            c.prunable = true;
+        } else if line == "bare" {
+            // A bare repository has no index or HEAD tree to look at.
+            current = None;
+        }
+    }
+    if let Some(entry) = current.take() {
+        entries.push(entry);
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worktree_list_parses_with_and_without_nul() {
+        let lines = [
+            "worktree /repo",
+            "HEAD 1111111111111111111111111111111111111111",
+            "branch refs/heads/main",
+            "",
+            "worktree /linked",
+            "HEAD 2222222222222222222222222222222222222222",
+            "detached",
+            "prunable gitdir file points to non-existent location",
+            "",
+        ];
+        let nul: Vec<u8> = lines
+            .iter()
+            .flat_map(|l| [l.as_bytes(), b"\0"].concat())
+            .collect();
+        let newline = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
+        for entries in [
+            parse_worktree_list(&nul, 0),
+            parse_worktree_list(newline.as_bytes(), b'\n'),
+        ] {
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].dir, std::path::Path::new("/repo"));
+            assert_eq!(
+                entries[0].head.as_deref(),
+                Some("1111111111111111111111111111111111111111")
+            );
+            assert!(!entries[0].prunable);
+            assert_eq!(entries[1].dir, std::path::Path::new("/linked"));
+            assert!(entries[1].prunable);
+        }
     }
 }

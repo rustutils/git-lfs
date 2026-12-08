@@ -173,7 +173,7 @@ impl Fetch for SmudgeFetcher {
 /// nothing is returned when a remote's name has a slash.
 fn first_remote_for_treeish(repo: &git_lfs_git::Repo, treeish: &str) -> Option<String> {
     log::trace!("git: treeish: {treeish:?}");
-    let branches = git_lfs_git::refs::remote_branches_containing(repo.cwd(), treeish)?;
+    let branches = git_lfs_git::refs::remote_branches_containing(repo, treeish)?;
     let branch = branches.first()?;
     let (remote, _) = branch.split_once('/')?;
     let remotes = repo.remotes().unwrap_or_default();

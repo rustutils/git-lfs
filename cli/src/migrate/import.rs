@@ -124,7 +124,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         Some(marks_tmp.path()),
     )?;
 
-    let oid_map = super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
+    let oid_map = super::rewritten::move_refs(repo, marks_tmp.path(), &stats.commit_marks)?;
     if let Some(out) = &mut object_map {
         super::rewritten::write_object_map(out, &oid_map, &stats.commit_marks)
             .map_err(MigrateError::WriteObjectMap)?;
@@ -189,7 +189,7 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     )?;
 
     // The other branches and tags on the rewritten commits follow.
-    super::rewritten::move_refs(repo.cwd(), marks_tmp.path(), &stats.commit_marks)?;
+    super::rewritten::move_refs(repo, marks_tmp.path(), &stats.commit_marks)?;
 
     refresh_working_tree(repo)?;
     Ok(stats)
@@ -206,7 +206,7 @@ fn import_no_rewrite(
     if opts.paths.is_empty() {
         return Err(MigrateError::NoRewriteNeedsPaths);
     }
-    if !git_lfs_git::refs::head_exists(repo.cwd())? {
+    if !git_lfs_git::refs::head_exists(repo)? {
         return Err(MigrateError::NoRewriteNeedsHead);
     }
 

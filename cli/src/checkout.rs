@@ -341,7 +341,7 @@ fn run_to_conflict(
     let lookup_path = repo_relative_path(repo.cwd(), &repo_root_for_path, file_arg);
     let mut index_ref = OsString::from(format!(":{stage}:"));
     index_ref.push(&lookup_path);
-    let blob_oid = match git_lfs_git::refs::resolve(repo.cwd(), &index_ref) {
+    let blob_oid = match git_lfs_git::refs::resolve(repo, &index_ref) {
         Some(oid) => oid,
         None => {
             let ref_str = index_ref.to_string_lossy().into_owned();

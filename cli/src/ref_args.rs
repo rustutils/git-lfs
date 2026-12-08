@@ -1,42 +1,44 @@
-//! Ref names from the command line, stdin, and `git for-each-ref`.
+//! Ref names from the command line and from the repository.
 //!
 //! Git allows ref names that aren't UTF-8. Most of the code passes refs
 //! around as strings, so such a name is replaced by the object it points
 //! at, which Git treats the same in a revision walk.
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+
+use git_lfs_git::Repo;
 
 /// The ref `name` as a revision to give Git: the name itself if it's
 /// UTF-8, or else the object it points at.
 ///
 /// A name that isn't UTF-8 and doesn't resolve is kept with the bad
 /// bytes replaced, to be reported as the invalid ref it is.
-pub(crate) fn rev(cwd: &Path, name: &OsStr) -> String {
+pub(crate) fn rev(repo: &Repo, name: &OsStr) -> String {
     if let Some(s) = name.to_str() {
         return s.to_owned();
     }
-    git_lfs_git::refs::resolve(cwd, name).unwrap_or_else(|| name.to_string_lossy().into_owned())
+    git_lfs_git::refs::resolve(repo, name).unwrap_or_else(|| name.to_string_lossy().into_owned())
 }
 
-/// The refs matching `patterns`, or every ref if there are none, each as
-/// [`rev`] gives it.
+/// The refs whose names start with one of `prefixes`, or every ref if
+/// there are none, each as [`rev`] gives it.
 pub(crate) fn revs_matching(
-    cwd: &Path,
-    patterns: &[&str],
+    repo: &Repo,
+    prefixes: &[&str],
 ) -> Result<Vec<String>, git_lfs_git::Error> {
-    let out = git_lfs_git::refs::for_each_ref(cwd, "%(refname)", patterns)?;
-    Ok(lines(&out).iter().map(|r| rev(cwd, r)).collect())
+    Ok(names(repo, prefixes)?
+        .iter()
+        .map(|r| rev(repo, r))
+        .collect())
 }
 
-/// The non-empty lines of `output`, such as ref names from Git or the
-/// lines of stdin, with their bytes kept on Unix.
-pub(crate) fn lines(output: &[u8]) -> Vec<OsString> {
-    output
-        .split(|&b| b == b'\n')
-        .filter(|l| !l.is_empty())
-        .map(from_bytes)
-        .collect()
+/// The full names of the refs whose names start with one of `prefixes`,
+/// or of every ref if there are none, with their bytes kept on Unix.
+pub(crate) fn names(repo: &Repo, prefixes: &[&str]) -> Result<Vec<OsString>, git_lfs_git::Error> {
+    Ok(git_lfs_git::refs::list(repo, prefixes)?
+        .iter()
+        .map(|r| from_bytes(&r.name))
+        .collect())
 }
 
 /// `bytes` as an `OsString`. Elsewhere than Unix, bytes that aren't UTF-8

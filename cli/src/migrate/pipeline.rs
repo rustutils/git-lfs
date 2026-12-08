@@ -124,7 +124,7 @@ fn drain_stderr<R: Read + Send + 'static>(label: &'static str, r: R) -> thread::
 /// a bare repository or with no HEAD.
 pub fn refresh_working_tree(repo: &git_lfs_git::Repo) -> Result<(), MigrateError> {
     let cwd = repo.cwd();
-    if repo.is_bare() || !git_lfs_git::refs::head_exists(cwd)? {
+    if repo.is_bare() || !git_lfs_git::refs::head_exists(repo)? {
         return Ok(());
     }
     git_lfs_git::index::checkout_head(cwd).map_err(MigrateError::step(Step::CheckOut))?;

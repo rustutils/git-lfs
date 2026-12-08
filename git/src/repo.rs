@@ -88,6 +88,11 @@ impl Repo {
         &self.cwd
     }
 
+    /// The backend that answers for this repository.
+    pub(crate) fn backend(&self) -> &dyn Backend {
+        &*self.backend
+    }
+
     /// Git's config and `.lfsconfig`, as they were when this was opened.
     pub fn config(&self) -> &Config {
         &self.config
@@ -442,7 +447,7 @@ mod tests {
         assert!(crate::refs::current_refspec(&repo).is_err());
         assert!(crate::refs::push_refspec(&repo, None).is_err());
         assert!(crate::endpoint::push_remote(&repo).is_err());
-        assert!(crate::refs::head_exists(tmp.path()).is_err());
+        assert!(crate::refs::head_exists(&repo).is_err());
         assert!(crate::scanner::scan_stashed(tmp.path()).is_err());
     }
 
