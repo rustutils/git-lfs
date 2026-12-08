@@ -17,7 +17,7 @@
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
@@ -47,52 +47,85 @@ pub fn gitoxide() -> bool {
 }
 
 /// The directory with the helper programs from `tests/cmd`, such as
-/// `lfs-askpass`, after building them once per test process.
+/// `lfs-askpass`, after building them once per test run.
 ///
 /// Cargo only gives a test the paths of its own package's binaries, so this
 /// builds the helpers next to our `git-lfs`, in `<target>/<profile>`.
+///
+/// Under nextest, each test is its own process, so a test process builds
+/// them only if no other process of the same run did. The file
+/// `lfstest-helpers.run` there holds the ID of the run that last built them,
+/// and its lock makes the other processes wait for that build.
 pub fn helper_dir() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         let profile_dir = Path::new(env!("CARGO_BIN_EXE_git-lfs")).parent().unwrap();
-        let profile = match profile_dir.file_name().unwrap().to_str().unwrap() {
-            "debug" => "dev",
-            name => name,
+        let Some(run_id) = std::env::var_os("NEXTEST_RUN_ID") else {
+            build_helpers(profile_dir);
+            return profile_dir.to_owned();
         };
-        let mut cargo = Command::new(option_env!("CARGO").unwrap_or("cargo"));
-        // Drop what Cargo sets for this test, like CARGO_MANIFEST_DIR. Build
-        // scripts such as ring's rerun when these change, so passing them on
-        // would make the next build outside the tests rebuild them again.
-        for (key, _) in std::env::vars_os() {
-            let key = key.to_string_lossy();
-            if key.starts_with("CARGO_PKG_")
-                || key.starts_with("CARGO_MANIFEST_")
-                || key.starts_with("CARGO_BIN_")
-                || [
-                    "CARGO_CRATE_NAME",
-                    "CARGO_PRIMARY_PACKAGE",
-                    "CARGO_TARGET_TMPDIR",
-                    "OUT_DIR",
-                ]
-                .contains(&&*key)
-            {
-                cargo.env_remove(&*key);
-            }
-        }
-        let output = cargo
-            .args(["build", "--quiet", "-p", "lfstest", "--bins"])
-            .args(["--profile", profile])
-            .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap())
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
-            .output()
+        let run_id = run_id.to_string_lossy();
+        // Read and written through the handle holding the lock, since on
+        // Windows the lock keeps other handles out.
+        let mut stamp = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(profile_dir.join("lfstest-helpers.run"))
             .unwrap();
-        assert!(
-            output.status.success(),
-            "building the test helpers failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        stamp.lock().unwrap();
+        let mut built_for = String::new();
+        stamp.read_to_string(&mut built_for).unwrap();
+        if built_for != run_id {
+            build_helpers(profile_dir);
+            stamp.set_len(0).unwrap();
+            stamp.seek(SeekFrom::Start(0)).unwrap();
+            stamp.write_all(run_id.as_bytes()).unwrap();
+        }
         profile_dir.to_owned()
     })
+}
+
+/// Build the helpers from `tests/cmd` into `profile_dir`, with the profile
+/// that built our `git-lfs`.
+fn build_helpers(profile_dir: &Path) {
+    let profile = match profile_dir.file_name().unwrap().to_str().unwrap() {
+        "debug" => "dev",
+        name => name,
+    };
+    let mut cargo = Command::new(option_env!("CARGO").unwrap_or("cargo"));
+    // Drop what Cargo sets for this test, like CARGO_MANIFEST_DIR. Build
+    // scripts such as ring's rerun when these change, so passing them on
+    // would make the next build outside the tests rebuild them again.
+    for (key, _) in std::env::vars_os() {
+        let key = key.to_string_lossy();
+        if key.starts_with("CARGO_PKG_")
+            || key.starts_with("CARGO_MANIFEST_")
+            || key.starts_with("CARGO_BIN_")
+            || [
+                "CARGO_CRATE_NAME",
+                "CARGO_PRIMARY_PACKAGE",
+                "CARGO_TARGET_TMPDIR",
+                "OUT_DIR",
+            ]
+            .contains(&&*key)
+        {
+            cargo.env_remove(&*key);
+        }
+    }
+    let output = cargo
+        .args(["build", "--quiet", "-p", "lfstest", "--bins"])
+        .args(["--profile", profile])
+        .env("CARGO_TARGET_DIR", profile_dir.parent().unwrap())
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "building the test helpers failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// One test's home directory, server, and working directories.
