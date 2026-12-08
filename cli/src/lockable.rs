@@ -149,7 +149,7 @@ pub fn enforce_workdir(repo: &git_lfs_git::Repo) -> Result<(), LockableError> {
     if !lockable_readonly_enabled(repo.config()) {
         return Ok(());
     }
-    let files = git_lfs_git::index::ls_files(repo.cwd(), None).map_err(LockableError::ListFiles)?;
+    let files = git_lfs_git::index::ls_files(repo, None).map_err(LockableError::ListFiles)?;
     enforce_paths(repo, files)
 }
 
@@ -190,7 +190,7 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
 /// `git lfs track` uses this to find the files whose lockable state it
 /// just changed.
 pub fn ls_files_matching(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     pattern: &OsStr,
 ) -> Result<Vec<PathBuf>, git_lfs_git::CommandError> {
     // A leading `/` anchors a `.gitattributes` pattern at the root, but in
@@ -201,7 +201,7 @@ pub fn ls_files_matching(
         .filter(|s| !s.is_empty())
         .unwrap_or(bytes);
     let pathspec = crate::ref_args::from_bytes(stripped);
-    git_lfs_git::index::ls_files(cwd, Some(&pathspec))
+    git_lfs_git::index::ls_files(repo, Some(&pathspec))
 }
 
 fn chmod_writable(cwd: &Path, path: &Path, writable: bool) -> Result<(), FileError> {

@@ -46,8 +46,9 @@ impl Repo {
     /// Fails if `git` can't be run or can't read the config. Being
     /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
-        let backend: Arc<dyn Backend> = Arc::new(Shell::new(cwd));
-        let layout = match backend.layout() {
+        let (shell, layout) = Shell::open(cwd);
+        let backend: Arc<dyn Backend> = Arc::new(shell);
+        let layout = match layout {
             // Git couldn't be run at all.
             Err(e @ Error::FindRepository { .. }) => return Err(e),
             layout => layout,
@@ -72,11 +73,11 @@ impl Repo {
     ///
     /// If `git` can't be run, this is as outside a repository.
     pub fn open_with_config(cwd: &Path, config: Config) -> Self {
-        let backend: Arc<dyn Backend> = Arc::new(Shell::new(cwd));
+        let (shell, layout) = Shell::open(cwd);
         Self {
             cwd: cwd.to_path_buf(),
-            layout: backend.layout(),
-            backend,
+            layout,
+            backend: Arc::new(shell),
             config,
             current_branch: OnceLock::new(),
             remotes: OnceLock::new(),

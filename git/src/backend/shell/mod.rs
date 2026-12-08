@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use super::{Backend, HeaderReader, ObjectReader};
 use crate::config::{ConfigList, parse_list_entries};
+use crate::diff_index::DiffEntry;
 use crate::error::{checked_output, output};
 use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
@@ -14,19 +15,32 @@ use crate::repo::Layout;
 use crate::{CommandError, Error};
 
 mod cat_file;
+mod diff_index;
 
 /// Runs `git -C <dir>` for each operation.
 #[derive(Debug, Clone)]
 pub(crate) struct Shell {
     cwd: PathBuf,
+    /// Where operations on the whole index run, and what their paths are
+    /// relative to: the root of the working tree, or the Git directory
+    /// where there's none. `git ls-files` run from a subdirectory lists
+    /// only that subdirectory.
+    top: PathBuf,
 }
 
 impl Shell {
-    /// A backend that runs `git` in `cwd`.
-    pub(crate) fn new(cwd: &Path) -> Self {
-        Self {
+    /// A backend that runs `git` in `cwd`, and the layout of the
+    /// repository there.
+    pub(crate) fn open(cwd: &Path) -> (Self, Result<Layout, Error>) {
+        let mut shell = Self {
             cwd: cwd.to_path_buf(),
+            top: cwd.to_path_buf(),
+        };
+        let layout = shell.layout();
+        if let Ok(layout) = &layout {
+            shell.top = layout.work_tree.as_ref().unwrap_or(&layout.git_dir).clone();
         }
+        (shell, layout)
     }
 
     /// `git -C <cwd>`, ready for arguments.
@@ -35,6 +49,22 @@ impl Shell {
         command.arg("-C").arg(&self.cwd);
         command
     }
+
+    /// `git -C <top>`, ready for arguments.
+    fn git_at_top(&self) -> Command {
+        let mut command = Command::new("git");
+        command.arg("-C").arg(&self.top);
+        command
+    }
+}
+
+/// The paths in NUL-separated output, with their bytes kept on Unix.
+fn split_paths(output: &[u8]) -> Vec<PathBuf> {
+    output
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .map(crate::path_from_bytes)
+        .collect()
 }
 
 impl Backend for Shell {
@@ -413,6 +443,160 @@ impl Backend for Shell {
             }
         }
         Ok(blobs)
+    }
+
+    fn index_entries_with_attr(
+        &self,
+        attr: &str,
+        value: &str,
+    ) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
+        let mut command = self.git_at_top();
+        command
+            .args(["ls-files", "--stage", "-z", "--"])
+            .arg(format!(":(attr:{attr}={value})"));
+        let out = checked_output(&mut command)?;
+        let mut entries = Vec::new();
+        for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            // `<mode> SP <oid> SP <stage>\t<path>`
+            let Some(tab) = record.iter().position(|b| *b == b'\t') else {
+                continue;
+            };
+            let Ok(meta) = std::str::from_utf8(&record[..tab]) else {
+                continue;
+            };
+            let parts: Vec<&str> = meta.split_whitespace().collect();
+            if parts.len() < 3 {
+                continue;
+            }
+            entries.push((
+                parts[0].to_owned(),
+                parts[1].to_owned(),
+                crate::path_from_bytes(&record[tab + 1..]),
+            ));
+        }
+        Ok(entries)
+    }
+
+    fn diff_index(
+        &self,
+        treeish: &str,
+        cached: bool,
+        renames: bool,
+        lfs_filter: bool,
+    ) -> Result<Vec<DiffEntry>, CommandError> {
+        let mut command = self.git_at_top();
+        if !lfs_filter {
+            // As upstream runs it. Otherwise Git may clean a file whose
+            // timestamps look racy, which stores its object again.
+            command.args([
+                "-c",
+                "filter.lfs.clean=",
+                "-c",
+                "filter.lfs.smudge=",
+                "-c",
+                "filter.lfs.process=",
+                "-c",
+                "filter.lfs.required=false",
+            ]);
+        }
+        command.arg("diff-index");
+        if renames {
+            command.arg("-M");
+        }
+        command.arg("-z");
+        if cached {
+            command.arg("--cached");
+        }
+        command.arg(treeish);
+        let out = checked_output(&mut command)?;
+        diff_index::parse(&out.stdout).map_err(|what| CommandError::unexpected(&command, what))
+    }
+
+    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError> {
+        let Some(paths) = paths else {
+            let mut command = self.git();
+            command.args(["update-index", "-q", "--refresh"]);
+            checked_output(&mut command)?;
+            return Ok(());
+        };
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let mut command = self.git_at_top();
+        command
+            // With `-q`, a path that is still modified isn't an error.
+            .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|e| CommandError::spawn(&command, e))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            for path in paths {
+                stdin
+                    .write_all(path.as_os_str().as_encoded_bytes())
+                    .and_then(|()| stdin.write_all(b"\0"))
+                    .map_err(|e| CommandError::io(&command, e))?;
+            }
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| CommandError::io(&command, e))?;
+        if !out.status.success() {
+            return Err(CommandError::from_output(&command, &out));
+        }
+        Ok(())
+    }
+
+    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
+        let mut command = self.git();
+        command.args(["ls-files", "-z"]);
+        if let Some(pathspec) = pathspec {
+            command.arg("--").arg(pathspec);
+        }
+        let out = checked_output(&mut command)?;
+        Ok(split_paths(&out.stdout))
+    }
+
+    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["ls-files", "--ignored", "--cached", "-z", "-x"])
+            .arg(pattern);
+        let out = checked_output(&mut command)?;
+        Ok(split_paths(&out.stdout))
+    }
+
+    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, CommandError> {
+        let mut command = self.git();
+        command.args([
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "-z",
+            "--root",
+            from,
+        ]);
+        command.args(to);
+        command.arg("--");
+        let out = checked_output(&mut command)?;
+        Ok(split_paths(&out.stdout))
+    }
+
+    fn has_changes(&self, path: &Path) -> Result<bool, CommandError> {
+        let mut command = self.git_at_top();
+        command.args(["status", "--porcelain", "--"]).arg(path);
+        let out = checked_output(&mut command)?;
+        Ok(!out.stdout.is_empty())
+    }
+
+    fn has_tracked_changes(&self) -> Result<bool, CommandError> {
+        let mut command = self.git();
+        command.args(["status", "--porcelain", "--untracked-files=no"]);
+        let out = checked_output(&mut command)?;
+        Ok(!out.stdout.trim_ascii().is_empty())
     }
 }
 

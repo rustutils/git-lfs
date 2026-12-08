@@ -112,6 +112,6 @@ fn checkout(
             }
         }
     }
-    refresh_index(&repo_root, &rewritten_paths);
+    refresh_index(repo, &rewritten_paths);
     Ok(())
 }

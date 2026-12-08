@@ -190,8 +190,7 @@ pub fn working_tree_dirty(repo: &git_lfs_git::Repo) -> Result<bool, MigrateError
     }
     // Untracked files don't count, as upstream. The shell tests often
     // write a log file into the working tree first.
-    git_lfs_git::index::has_tracked_changes(repo.cwd())
-        .map_err(MigrateError::step(Step::CheckWorkTree))
+    git_lfs_git::index::has_tracked_changes(repo).map_err(MigrateError::step(Step::CheckWorkTree))
 }
 
 /// Read the repository's `info/attributes`, or `None` if it's missing

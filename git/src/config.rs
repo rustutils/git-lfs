@@ -849,7 +849,8 @@ mod tests {
         // Remove the working-tree copy so only HEAD has it.
         std::fs::remove_file(path.join(".lfsconfig")).unwrap();
 
-        let entries = Shell::new(path)
+        let entries = Shell::open(path)
+            .0
             .config_blob("HEAD:.lfsconfig")
             .unwrap()
             .unwrap();
@@ -864,13 +865,15 @@ mod tests {
         let tmp = init_repo();
         // Empty repo: no `:.lfsconfig`, no `HEAD:.lfsconfig`.
         assert!(
-            Shell::new(tmp.path())
+            Shell::open(tmp.path())
+                .0
                 .config_blob(":.lfsconfig")
                 .unwrap()
                 .is_none()
         );
         assert!(
-            Shell::new(tmp.path())
+            Shell::open(tmp.path())
+                .0
                 .config_blob("HEAD:.lfsconfig")
                 .unwrap()
                 .is_none()

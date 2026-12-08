@@ -214,7 +214,7 @@ pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<(), CheckoutError
     );
 
     // Refresh the index so the rewritten files don't show as modified.
-    refresh_index(&repo_root, &refreshed_paths);
+    refresh_index(repo, &refreshed_paths);
     Ok(())
 }
 

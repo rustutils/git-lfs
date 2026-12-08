@@ -451,7 +451,7 @@ pub fn unlock(
             }
         };
 
-        if has_uncommitted_changes(&root, &local) {
+        if has_uncommitted_changes(repo, &local) {
             if opts.force {
                 eprintln!("warning: unlocking with uncommitted changes");
             } else {
@@ -578,8 +578,8 @@ pub enum LockPathError {
 /// That includes staged and unstaged changes and an untracked file, as in
 /// upstream's `IsFileModified`. If `git status` fails, the file counts as
 /// unchanged.
-fn has_uncommitted_changes(root: &Path, path: &Path) -> bool {
-    git_lfs_git::index::has_changes(root, path)
+fn has_uncommitted_changes(repo: &git_lfs_git::Repo, path: &Path) -> bool {
+    git_lfs_git::index::has_changes(repo, path)
 }
 
 /// Turn `file` into a path relative to the repository root, with `/`

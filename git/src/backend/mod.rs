@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cat_file::{BlobContent, CatFileHeader};
 use crate::config::ConfigList;
+use crate::diff_index::DiffEntry;
 use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
@@ -29,6 +30,9 @@ pub(crate) use shell::Shell;
 /// The directory is the one the backend was made for, which needn't be
 /// in a repository. An operation that needs a repository is only asked
 /// for once [`layout`](Self::layout) has found one.
+///
+/// A path given to an operation, or returned by one, is relative to the
+/// root of the working tree, unless the operation says otherwise.
 pub(crate) trait Backend: fmt::Debug + Send + Sync {
     /// The directories of the repository containing the directory.
     ///
@@ -133,6 +137,56 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
     /// Every blob in the tree of `treeish` and the trees under it: its
     /// mode, such as `100644`, its ID and its path.
     fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError>;
+
+    /// The entries of the index whose path has the attribute `attr` set
+    /// to `value`: each one's mode, such as `100644`, its ID and its path.
+    fn index_entries_with_attr(
+        &self,
+        attr: &str,
+        value: &str,
+    ) -> Result<Vec<(String, String, PathBuf)>, CommandError>;
+
+    /// How the index differs from `treeish`, or with `cached` false, how
+    /// the working tree does.
+    ///
+    /// With `renames`, a rename is one entry. Without `lfs_filter`, the
+    /// LFS filter isn't run on files whose content has to be hashed.
+    fn diff_index(
+        &self,
+        treeish: &str,
+        cached: bool,
+        renames: bool,
+        lfs_filter: bool,
+    ) -> Result<Vec<DiffEntry>, CommandError>;
+
+    /// Refresh the index's cached file information for `paths`, or for
+    /// every file with `None`, so that a file whose content didn't change
+    /// isn't taken for a modified one.
+    ///
+    /// A file that is still modified isn't an error.
+    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError>;
+
+    /// The paths in the index, or only those that `pathspec` matches,
+    /// relative to the directory the backend was made for.
+    ///
+    /// A submodule is listed as its own path, without its contents.
+    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError>;
+
+    /// The paths in the index that the exclude pattern `pattern`
+    /// matches, as in a `.gitignore`, relative to the directory the
+    /// backend was made for.
+    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, CommandError>;
+
+    /// The paths that differ between the commits `from` and `to`, or that
+    /// `from` changed from its parent without `to`. A root commit lists
+    /// all of its files.
+    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, CommandError>;
+
+    /// Whether `path` has a staged or unstaged change, or is untracked.
+    fn has_changes(&self, path: &Path) -> Result<bool, CommandError>;
+
+    /// Whether any tracked file has a staged or unstaged change.
+    fn has_tracked_changes(&self) -> Result<bool, CommandError>;
 }
 
 /// Reads the headers of many objects, one after another.

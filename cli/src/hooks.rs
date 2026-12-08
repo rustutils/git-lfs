@@ -75,7 +75,7 @@ fn fix_changed(repo: &git_lfs_git::Repo, hook: &str, from: &str, to: Option<&str
     if !lockable::lockable_readonly_enabled(repo.config()) {
         return;
     }
-    let files = match git_lfs_git::index::changed_files(repo.cwd(), from, to) {
+    let files = match git_lfs_git::index::changed_files(repo, from, to) {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Warning: {hook} rev diff failed: {e}\nFalling back on full scan.");

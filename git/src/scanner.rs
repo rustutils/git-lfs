@@ -225,33 +225,15 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     // restored by `git lfs pull`.
     let filter_by_parent_dir = repo.is_bare() || repo.config().bool("core.sparseCheckout", false);
 
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(scan_cwd)
-        .args(["ls-files", "--stage", "-z", "--", ":(attr:filter=lfs)"]);
-    let out = crate::error::checked_output(&mut command).map_err(intent)?;
-
+    let entries = repo
+        .backend()
+        .index_entries_with_attr("filter", "lfs")
+        .map_err(intent)?;
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
-    for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        // `<mode> SP <oid> SP <stage>\t<path>`
-        let Some(tab) = record.iter().position(|b| *b == b'\t') else {
-            continue;
-        };
-        let Ok(meta) = std::str::from_utf8(&record[..tab]) else {
-            continue;
-        };
-        let path = &record[tab + 1..];
-        let parts: Vec<&str> = meta.split_whitespace().collect();
-        if parts.len() < 3 {
-            continue;
-        }
-        let mode = parts[0];
-        let oid = parts[1];
+    for (mode, oid, path) in entries {
         if mode == "120000" {
             continue;
         }
-        let path = crate::path_from_bytes(path);
         if filter_by_parent_dir
             && let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -259,7 +241,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
         {
             continue;
         }
-        candidates.push((oid.to_string(), Some(path)));
+        candidates.push((oid, Some(path)));
     }
     // A blob too large to be a pointer is skipped unread: it's a file
     // that was added without being cleaned.
@@ -389,40 +371,21 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
         reference: reference.to_owned(),
         source,
     };
-    let cwd = repo.cwd();
-    let scan_cwd = scan_dir(repo);
-
     let tree = format!("{reference}^{{tree}}");
-    if repo.is_bare() || crate::run_git(cwd, &["rev-parse", "--verify", "--quiet", &tree]).is_err()
-    {
+    if repo.is_bare() || !matches!(repo.backend().resolve(tree.as_ref()), Ok(Some(_))) {
         return Ok(Vec::new());
     }
 
     let mut candidates: Vec<(String, Option<PathBuf>)> = Vec::new();
     let mut seen: HashSet<(String, PathBuf)> = HashSet::new();
-    for cached_arg in [&[][..], &["--cached"][..]] {
+    for cached in [false, true] {
         // Without the LFS filter, as upstream runs it. Otherwise Git may
         // clean a file whose timestamps look racy, which stores its object
         // again, and `fsck` wouldn't see that it was missing.
-        let mut args = vec![
-            "-c",
-            "filter.lfs.clean=",
-            "-c",
-            "filter.lfs.smudge=",
-            "-c",
-            "filter.lfs.process=",
-            "-c",
-            "filter.lfs.required=false",
-            "diff-index",
-            "-z",
-        ];
-        args.extend_from_slice(cached_arg);
-        args.push(reference);
-        let mut command = Command::new("git");
-        command.arg("-C").arg(scan_cwd).args(&args);
-        let out = crate::error::checked_output(&mut command).map_err(intent)?;
-        let entries = crate::diff_index::parse_raw(&out.stdout)
-            .map_err(|what| intent(CommandError::unexpected(&command, what)))?;
+        let entries = repo
+            .backend()
+            .diff_index(reference, cached, false, false)
+            .map_err(intent)?;
         for entry in entries {
             // Skip symlinks (120000), submodules (160000), deletions,
             // and an all-zero ID, which means the working tree content
@@ -434,9 +397,9 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
             {
                 continue;
             }
-            let path = crate::path_from_bytes(entry.path());
-            if seen.insert((entry.dst_sha.to_owned(), path.clone())) {
-                candidates.push((entry.dst_sha.to_owned(), Some(path)));
+            let path = crate::path_from_bytes(entry.path_bytes());
+            if seen.insert((entry.dst_sha.clone(), path.clone())) {
+                candidates.push((entry.dst_sha, Some(path)));
             }
         }
     }

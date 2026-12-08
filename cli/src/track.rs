@@ -415,7 +415,7 @@ fn escaped_text(bytes: Vec<u8>) -> String {
 /// Like upstream's `blocklistItem`, this checks files Git lists for the
 /// pattern, not the pattern's text, so `*` is fine until such a file is
 /// added.
-pub fn forbidden_matches(cwd: &Path, pattern: &OsStr) -> Vec<String> {
+pub fn forbidden_matches(repo: &git_lfs_git::Repo, pattern: &OsStr) -> Vec<String> {
     // `git ls-files -x` doesn't handle a leading `/`.
     let bytes = pattern.as_encoded_bytes();
     let safe = crate::ref_args::from_bytes(bytes.strip_prefix(b"/").unwrap_or(bytes));
@@ -424,7 +424,7 @@ pub fn forbidden_matches(cwd: &Path, pattern: &OsStr) -> Vec<String> {
         let base = base.to_string_lossy();
         FORBIDDEN_PREFIXES.iter().any(|p| base.starts_with(p))
     };
-    git_lfs_git::index::ls_files_excluded(cwd, &safe)
+    git_lfs_git::index::ls_files_excluded(repo, &safe)
         .into_iter()
         .filter(is_forbidden)
         .collect()

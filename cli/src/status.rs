@@ -102,8 +102,8 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
             &empty_tree
         }
     };
-    let staged = diff_index(cwd, refname, true)?;
-    let combined = diff_index(cwd, refname, false)?;
+    let staged = diff_index(repo, refname, true)?;
+    let combined = diff_index(repo, refname, false)?;
     let unstaged = subtract(&combined, &staged);
 
     // Without an upstream branch the section is left out, as upstream

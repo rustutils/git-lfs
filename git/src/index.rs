@@ -1,11 +1,10 @@
 //! The index and the working tree: listing, comparing, and updating them.
 
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-use crate::CommandError;
+use crate::{CommandError, CommandFailure, Repo};
 
 fn git(cwd: &Path) -> Command {
     let mut command = Command::new("git");
@@ -13,50 +12,30 @@ fn git(cwd: &Path) -> Command {
     command
 }
 
-/// The paths in NUL-separated output, with their bytes kept on Unix.
-fn split_paths(output: &[u8]) -> Vec<PathBuf> {
-    output
-        .split(|&b| b == 0)
-        .filter(|path| !path.is_empty())
-        .map(crate::path_from_bytes)
-        .collect()
-}
-
-/// The paths in the index, or only those `pathspec` matches.
+/// The paths in the index, or only those `pathspec` matches, relative to
+/// the directory `repo` was opened for.
 ///
-/// A submodule is listed as its own path, without its contents. If
-/// `git ls-files` fails, the list is empty. Errors only if Git can't be
-/// run.
-pub fn ls_files(cwd: &Path, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
-    let mut command = git(cwd);
-    command.args(["ls-files", "-z"]);
-    if let Some(pathspec) = pathspec {
-        command.arg("--").arg(pathspec);
+/// A submodule is listed as its own path, without its contents. If Git
+/// fails, the list is empty. Errors only if Git can't be run.
+pub fn ls_files(repo: &Repo, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
+    match repo.backend().ls_files(pathspec) {
+        Err(e) if matches!(e.failure(), CommandFailure::Exited { .. }) => Ok(Vec::new()),
+        result => result,
     }
-    let out = crate::error::output(&mut command)?;
-    if !out.status.success() {
-        return Ok(Vec::new());
-    }
-    Ok(split_paths(&out.stdout))
 }
 
 /// The paths in the index that the exclude pattern `pattern` matches, as
-/// in a `.gitignore`. Bytes that aren't UTF-8 are replaced.
+/// in a `.gitignore`, relative to the directory `repo` was opened for.
+/// Bytes that aren't UTF-8 are replaced.
 ///
 /// Empty if Git fails.
-pub fn ls_files_excluded(cwd: &Path, pattern: &OsStr) -> Vec<String> {
-    let out = git(cwd)
-        .args(["ls-files", "--ignored", "--cached", "-z", "-x"])
-        .arg(pattern)
-        .output();
-    match out {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        _ => Vec::new(),
-    }
+pub fn ls_files_excluded(repo: &Repo, pattern: &OsStr) -> Vec<String> {
+    repo.backend()
+        .ls_files_excluded(pattern)
+        .unwrap_or_default()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
 }
 
 /// The paths that differ between the commits `from` and `to`, or that
@@ -64,80 +43,35 @@ pub fn ls_files_excluded(cwd: &Path, pattern: &OsStr) -> Vec<String> {
 ///
 /// A root commit lists all of its files.
 pub fn changed_files(
-    cwd: &Path,
+    repo: &Repo,
     from: &str,
     to: Option<&str>,
 ) -> Result<Vec<PathBuf>, CommandError> {
-    let mut command = git(cwd);
-    command.args([
-        "diff-tree",
-        "--no-commit-id",
-        "--name-only",
-        "-r",
-        "-z",
-        "--root",
-        from,
-    ]);
-    command.args(to);
-    command.arg("--");
-    let out = crate::error::checked_output(&mut command)?;
-    Ok(split_paths(&out.stdout))
+    repo.backend().changed_files(from, to)
 }
 
-/// Whether `git status` has anything to say about `path`: a staged or
-/// unstaged change, or an untracked file.
+/// Whether `git status` has anything to say about `path`, relative to the
+/// root of the working tree: a staged or unstaged change, or an untracked
+/// file.
 ///
-/// False if `git status` fails.
-pub fn has_changes(root: &Path, path: &Path) -> bool {
-    let out = git(root)
-        .args(["status", "--porcelain", "--"])
-        .arg(path)
-        .output();
-    matches!(out, Ok(out) if out.status.success() && !out.stdout.is_empty())
+/// False if Git fails.
+pub fn has_changes(repo: &Repo, path: &Path) -> bool {
+    repo.backend().has_changes(path).unwrap_or(false)
 }
 
 /// Whether any tracked file has a staged or unstaged change. Untracked
 /// files don't count.
-pub fn has_tracked_changes(cwd: &Path) -> Result<bool, CommandError> {
-    let mut command = git(cwd);
-    command.args(["status", "--porcelain", "--untracked-files=no"]);
-    let out = crate::error::checked_output(&mut command)?;
-    Ok(!out.stdout.trim_ascii().is_empty())
+pub fn has_tracked_changes(repo: &Repo) -> Result<bool, CommandError> {
+    repo.backend().has_tracked_changes()
 }
 
-/// Refresh the index's cached file information for `paths`, so that Git
-/// doesn't take a rewritten file for a modified one.
+/// Refresh the index's cached file information for `paths`, relative to
+/// the root of the working tree, so that Git doesn't take a rewritten
+/// file for a modified one.
 ///
 /// A path that is still modified isn't an error.
-pub fn refresh(root: &Path, paths: &[PathBuf]) -> Result<(), CommandError> {
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let mut command = git(root);
-    command
-        // With `-q`, a path that is still modified isn't an error.
-        .args(["update-index", "-q", "--refresh", "-z", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|e| CommandError::spawn(&command, e))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        for path in paths {
-            stdin
-                .write_all(path.as_os_str().as_encoded_bytes())
-                .and_then(|()| stdin.write_all(b"\0"))
-                .map_err(|e| CommandError::io(&command, e))?;
-        }
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| CommandError::io(&command, e))?;
-    if !out.status.success() {
-        return Err(CommandError::from_output(&command, &out));
-    }
-    Ok(())
+pub fn refresh(repo: &Repo, paths: &[PathBuf]) -> Result<(), CommandError> {
+    repo.backend().refresh_index(Some(paths))
 }
 
 /// Check out `HEAD` over the working tree and the index, which discards

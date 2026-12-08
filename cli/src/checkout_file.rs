@@ -232,13 +232,13 @@ fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static
 #[error("Error updating the Git index:")]
 pub struct IndexUpdateFailed(#[source] pub CommandError);
 
-/// Have Git take the new stat data of `paths`, relative to `repo_root`,
-/// so the rewritten files don't show as modified.
+/// Have Git take the new stat data of `paths`, relative to the root of
+/// the working tree, so the rewritten files don't show as modified.
 ///
 /// A failure, such as with the index locked, is printed and logged, as
 /// upstream does, but doesn't fail the command: the files are written.
-pub fn refresh_index(repo_root: &Path, paths: &[PathBuf]) {
-    if let Err(e) = git_lfs_git::index::refresh(repo_root, paths) {
+pub fn refresh_index(repo: &git_lfs_git::Repo, paths: &[PathBuf]) {
+    if let Err(e) = git_lfs_git::index::refresh(repo, paths) {
         let e = IndexUpdateFailed(e);
         eprint!("{}", crate::error::render(&e));
         crate::logs::crash(&crate::error::trace(&e));

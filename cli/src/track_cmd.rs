@@ -143,7 +143,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     let mut refusals: Vec<String> = Vec::new();
     let mut refused: Vec<OsString> = Vec::new();
     to_track.retain(|pat| {
-        let forbidden = track::forbidden_matches(args.repo.cwd(), pat);
+        let forbidden = track::forbidden_matches(args.repo, pat);
         let pat = pat.to_string_lossy();
         for file in &forbidden {
             refusals.push(format!(
@@ -229,7 +229,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     for p in &outcome.patterns {
         let restage = !matches!(p.result, TrackResult::AlreadyTracked);
         let pattern = crate::ref_args::from_bytes(&p.pattern);
-        let matches = lockable::ls_files_matching(args.repo.cwd(), &pattern).map_err(|source| {
+        let matches = lockable::ls_files_matching(args.repo, &pattern).map_err(|source| {
             TrackCommandError::ListFiles {
                 pattern: pattern.to_string_lossy().into_owned(),
                 source,
