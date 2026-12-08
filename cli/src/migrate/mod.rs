@@ -21,7 +21,6 @@ pub use info::{InfoOptions, PointerMode, info};
 pub(crate) use pipeline::working_tree_dirty;
 
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
 
 use git_lfs_git::attr::PathPatterns;
 
@@ -434,7 +433,7 @@ fn remote_tag_commits(repo: &git_lfs_git::Repo) -> Result<Vec<String>, MigrateEr
     if tags.is_empty() {
         return Ok(Vec::new());
     }
-    let mut check = CatFileBatchCheck::spawn(repo.cwd())?;
+    let mut check = CatFileBatchCheck::spawn(repo)?;
     let mut commits = Vec::new();
     for oid in tags.into_values() {
         if matches!(check.check(&oid)?, CatFileHeader::Found { .. }) && !commits.contains(&oid) {
@@ -556,10 +555,10 @@ pub(super) fn ext_group(path: &str) -> String {
 ///
 /// Earlier commits aren't checked. A ref that `git ls-tree` fails on
 /// counts as no symlink.
-pub(super) fn any_attrs_symlink(cwd: &Path, refs: &[OsString]) -> bool {
+pub(super) fn any_attrs_symlink(repo: &git_lfs_git::Repo, refs: &[OsString]) -> bool {
     for r in refs {
-        let entry = git_lfs_git::object::tree_entry(cwd, r, ".gitattributes");
-        if entry.is_some_and(|line| line.starts_with("120000")) {
+        let entry = git_lfs_git::object::tree_entry(repo, r, ".gitattributes");
+        if entry.is_some_and(|entry| entry.mode == "120000") {
             return true;
         }
     }

@@ -349,7 +349,7 @@ fn run_to_conflict(
         }
     };
 
-    let blob = read_blob(repo.cwd(), &blob_oid)?;
+    let blob = read_blob(repo, &blob_oid)?;
     let pointer = Pointer::parse(&blob).map_err(|source| CheckoutError::DecodePointer {
         blob: blob_oid.clone(),
         source,
@@ -400,9 +400,9 @@ fn repo_relative_path(cwd: &Path, repo_root: &Path, raw: &OsStr) -> OsString {
     }
 }
 
-/// Read a blob's content with `git cat-file -p`.
-fn read_blob(cwd: &Path, oid: &str) -> Result<Vec<u8>, CheckoutError> {
-    git_lfs_git::object::read_pretty(cwd, oid).map_err(|source| CheckoutError::ReadBlob {
+/// Read a blob's content.
+fn read_blob(repo: &git_lfs_git::Repo, oid: &str) -> Result<Vec<u8>, CheckoutError> {
+    git_lfs_git::object::read(repo, "blob", oid).map_err(|source| CheckoutError::ReadBlob {
         oid: oid.to_owned(),
         source,
     })

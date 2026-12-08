@@ -372,7 +372,7 @@ pub(crate) fn upload_in_range_with_args(
         };
         for args in &passes {
             let pointers = git_lfs_git::scanner::scan_pointers_with_args(
-                repo.cwd(),
+                repo,
                 &[update.local.as_str()],
                 excludes,
                 args,

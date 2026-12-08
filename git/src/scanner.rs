@@ -79,50 +79,51 @@ impl PointerEntry {
 /// deleted. Each LFS object appears once, with every path it was seen at
 /// in [`PointerEntry::paths`]. The order of the result is unspecified.
 pub fn scan_pointers(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan_pointers_with_args(cwd, include, exclude, &[])
+    scan_pointers_with_args(repo, include, exclude, &[])
 }
 
 /// [`scan_pointers`] with extra `git rev-list` arguments.
 ///
 /// See [`rev_list_with_args`](crate::rev_list::rev_list_with_args).
 pub fn scan_pointers_with_args(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
     extra_cmdline_args: &[&str],
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan(cwd, include, exclude, extra_cmdline_args, &mut |_| {})
+    scan(repo, include, exclude, extra_cmdline_args, &mut |_| {})
 }
 
 /// [`scan_pointers`], calling `found` with the number of LFS objects found
 /// so far each time it finds one, such as to show progress.
 pub fn scan_pointers_reporting(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
     mut found: impl FnMut(usize),
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan(cwd, include, exclude, &[], &mut found)
+    scan(repo, include, exclude, &[], &mut found)
 }
 
 fn scan(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
     extra_cmdline_args: &[&str],
     found: &mut dyn FnMut(usize),
 ) -> Result<Vec<PointerEntry>, Error> {
-    let entries = crate::rev_list::rev_list_with_args(cwd, include, exclude, extra_cmdline_args)?;
+    let entries =
+        crate::rev_list::rev_list_with_args(repo.cwd(), include, exclude, extra_cmdline_args)?;
 
     let candidates = entries
         .into_iter()
         .map(|entry| (entry.oid, entry.name))
         .collect();
-    read_pointers(cwd, candidates, Sizes::CheckFirst, true, found)
+    read_pointers(repo, candidates, Sizes::CheckFirst, true, found)
 }
 
 /// How [`read_pointers`] finds the blobs small enough to be pointers.
@@ -144,7 +145,7 @@ enum Sizes {
 /// that lists them all. Without it, each path gets its own entry. `found`
 /// gets the number of entries each time there's a new one.
 fn read_pointers(
-    cwd: &Path,
+    repo: &Repo,
     mut candidates: Vec<(String, Option<PathBuf>)>,
     sizes: Sizes,
     merge: bool,
@@ -154,7 +155,7 @@ fn read_pointers(
         return Ok(Vec::new());
     }
     if sizes == Sizes::CheckFirst {
-        let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+        let mut bcheck = CatFileBatchCheck::spawn(repo)?;
         let mut small = Vec::new();
         for (oid, path) in candidates {
             match bcheck.check(&oid)? {
@@ -169,7 +170,7 @@ fn read_pointers(
         candidates = small;
     }
 
-    let mut batch = CatFileBatch::spawn(cwd)?;
+    let mut batch = CatFileBatch::spawn(repo)?;
     let mut by_oid: HashMap<Oid, usize> = HashMap::new();
     let mut out: Vec<PointerEntry> = Vec::new();
     for (oid, path) in candidates {
@@ -216,7 +217,6 @@ fn read_pointers(
 pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     let intent = |source| Error::ScanIndex { source };
     // `git ls-files` run from a subdirectory lists only that subdirectory.
-    let cwd = repo.cwd();
     let scan_cwd = scan_dir(repo);
     // Cone-mode sparse checkout leaves out-of-cone directories
     // uncreated, so a missing parent directory means "out of cone". In a
@@ -263,7 +263,7 @@ pub fn scan_index_lfs(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
     }
     // A blob too large to be a pointer is skipped unread: it's a file
     // that was added without being cleaned.
-    read_pointers(cwd, candidates, Sizes::ReadAll, true, &mut |_| {})
+    read_pointers(repo, candidates, Sizes::ReadAll, true, &mut |_| {})
 }
 
 /// Where to run a scan of the whole index: the top of the working tree,
@@ -297,16 +297,16 @@ pub struct TreeBlob {
 /// `reference` may also be a range such as `HEAD^..HEAD`. Then the trees of
 /// all commits in the range are listed, and each path and blob pair
 /// appears once.
-pub fn scan_tree_blobs(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Error> {
+pub fn scan_tree_blobs(repo: &Repo, reference: &str) -> Result<Vec<TreeBlob>, Error> {
     if reference.contains("..") {
-        return scan_blobs_in_range(cwd, reference);
+        return scan_blobs_in_range(repo, reference);
     }
-    scan_tree_blobs_for_ref(cwd, reference)
+    scan_tree_blobs_for_ref(repo, reference)
 }
 
-fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>, Error> {
-    let entries = ls_tree_blobs(cwd, reference)?;
-    let mut bcheck = CatFileBatchCheck::spawn(cwd)?;
+fn scan_tree_blobs_for_ref(repo: &Repo, reference: &str) -> Result<Vec<TreeBlob>, Error> {
+    let entries = ls_tree_blobs(repo, reference)?;
+    let mut bcheck = CatFileBatchCheck::spawn(repo)?;
     let mut blobs = Vec::new();
     for (mode, oid, path) in entries {
         if let CatFileHeader::Found { kind, size, .. } = bcheck.check(&oid)?
@@ -323,49 +323,20 @@ fn scan_tree_blobs_for_ref(cwd: &Path, reference: &str) -> Result<Vec<TreeBlob>,
     Ok(blobs)
 }
 
-/// The mode, object ID and path of every blob in the tree at `reference`,
-/// from `git ls-tree -r`.
-fn ls_tree_blobs(cwd: &Path, reference: &str) -> Result<Vec<(String, String, PathBuf)>, Error> {
-    let intent = |source| Error::ReadTree {
-        reference: reference.to_owned(),
-        source,
-    };
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["ls-tree", "--full-tree", "-r", "-z", reference]);
-    let out = crate::error::checked_output(&mut command).map_err(intent)?;
-    let mut blobs = Vec::new();
-    for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-        // `<mode> SP <type> SP <oid>\t<path>`, and the path needn't be
-        // UTF-8.
-        let fields = record.iter().position(|b| *b == b'\t').and_then(|tab| {
-            let mut header = std::str::from_utf8(&record[..tab]).ok()?.split_whitespace();
-            let (mode, kind, oid) = (header.next()?, header.next()?, header.next()?);
-            Some((mode, kind, oid, &record[tab + 1..]))
-        });
-        let Some((mode, kind, oid, path)) = fields else {
-            let record = String::from_utf8_lossy(record);
-            return Err(intent(CommandError::unexpected(
-                &command,
-                format!("malformed record {record:?}"),
-            )));
-        };
-        if kind == "blob" {
-            blobs.push((
-                mode.to_owned(),
-                oid.to_owned(),
-                crate::path_from_bytes(path),
-            ));
-        }
-    }
-    Ok(blobs)
+/// The mode, object ID and path of every blob in the tree at `reference`.
+fn ls_tree_blobs(repo: &Repo, reference: &str) -> Result<Vec<(String, String, PathBuf)>, Error> {
+    repo.backend()
+        .tree_blobs(reference)
+        .map_err(|source| Error::ReadTree {
+            reference: reference.to_owned(),
+            source,
+        })
 }
 
 /// List the blobs in the tree of every commit in `range`, each path and
 /// blob pair once.
-fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> {
+fn scan_blobs_in_range(repo: &Repo, range: &str) -> Result<Vec<TreeBlob>, Error> {
+    let cwd = repo.cwd();
     let intent = |source| Error::ReadTree {
         reference: range.to_owned(),
         source,
@@ -380,7 +351,7 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
         if commit.is_empty() {
             continue;
         }
-        for blob in scan_tree_blobs_for_ref(cwd, commit)? {
+        for blob in scan_tree_blobs_for_ref(repo, commit)? {
             if seen.insert((blob.path.clone(), blob.blob_oid.clone())) {
                 all.push(blob);
             }
@@ -394,12 +365,12 @@ fn scan_blobs_in_range(cwd: &Path, range: &str) -> Result<Vec<TreeBlob>, Error> 
 /// Unlike [`scan_pointers`], this doesn't walk history, and an LFS object
 /// stored at several paths gets an entry for each, like upstream's
 /// `ScanTree`.
-pub fn scan_tree(cwd: &Path, reference: &str) -> Result<Vec<PointerEntry>, Error> {
-    let candidates = ls_tree_blobs(cwd, reference)?
+pub fn scan_tree(repo: &Repo, reference: &str) -> Result<Vec<PointerEntry>, Error> {
+    let candidates = ls_tree_blobs(repo, reference)?
         .into_iter()
         .map(|(_, oid, path)| (oid, Some(path)))
         .collect();
-    read_pointers(cwd, candidates, Sizes::CheckFirst, false, &mut |_| {})
+    read_pointers(repo, candidates, Sizes::CheckFirst, false, &mut |_| {})
 }
 
 /// Find the LFS pointers in the index that differ from `reference`.
@@ -469,7 +440,7 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
             }
         }
     }
-    read_pointers(cwd, candidates, Sizes::CheckFirst, true, &mut |_| {})
+    read_pointers(repo, candidates, Sizes::CheckFirst, true, &mut |_| {})
 }
 
 /// Find the LFS pointers added by every stash entry.
@@ -478,7 +449,8 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
 /// files of `git stash -u`, like upstream's `scanStashed` in
 /// `lfs/gitscanner_log.go`. Returns an empty list when there is no stash.
 /// The same LFS object can appear more than once.
-pub fn scan_stashed(cwd: &Path) -> Result<Vec<PointerEntry>, Error> {
+pub fn scan_stashed(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
+    let cwd = repo.cwd();
     let intent = |source| Error::ScanStash { source };
     let mut command = Command::new("git");
     command
@@ -584,10 +556,11 @@ fn scan_log(
 /// `lfs.fetchrecentcommitsdays` and prune to decide what to keep. The
 /// same LFS object can appear more than once.
 pub fn scan_previous_versions(
-    cwd: &Path,
+    repo: &Repo,
     reference: &str,
     since: SystemTime,
 ) -> Result<Vec<PointerEntry>, Error> {
+    let cwd = repo.cwd();
     let intent = |source| Error::ScanHistory {
         reference: reference.to_owned(),
         source,
@@ -780,7 +753,7 @@ mod tests {
     fn empty_repo_returns_no_pointers() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"plain content");
-        let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
+        let result = scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
         assert!(result.is_empty());
     }
 
@@ -792,7 +765,7 @@ mod tests {
         let pointer = pointer_text(b"this would be the actual binary content");
         commit_file(&repo, "big.bin", &pointer);
 
-        let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
+        let result = scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
         assert_eq!(result.len(), 1, "{result:?}");
         assert_eq!(
             result[0].size,
@@ -808,7 +781,7 @@ mod tests {
         commit_file(&repo, "first.bin", &pointer);
         commit_file(&repo, "second.bin", &pointer);
 
-        let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
+        let result = scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
         // The same content gives the same pointer text and Git blob, so
         // this checks that an LFS object is listed once.
         assert_eq!(result.len(), 1, "{result:?}");
@@ -824,7 +797,7 @@ mod tests {
         commit_file(&repo, "x.bin", &pointer);
         commit_file(&repo, "x.bin", b"plain text now");
 
-        let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
+        let result = scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].size, b"deleted later".len() as u64);
     }
@@ -837,7 +810,8 @@ mod tests {
         commit_file(&repo, "new.bin", &pointer_text(b"new payload"));
 
         // Include HEAD, exclude the first commit: only new.bin's pointer.
-        let result = scan_pointers(repo.path(), &["HEAD"], &[&first]).unwrap();
+        let result =
+            scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[&first]).unwrap();
         assert_eq!(result.len(), 1, "{result:?}");
         assert_eq!(result[0].size, b"new payload".len() as u64);
     }
@@ -848,7 +822,7 @@ mod tests {
         // Small, but malformed pointer-shaped content.
         commit_file(&repo, "fake.bin", b"version foo\nbut not really a pointer");
 
-        let result = scan_pointers(repo.path(), &["HEAD"], &[]).unwrap();
+        let result = scan_pointers(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
         assert!(result.is_empty(), "{result:?}");
     }
 
@@ -862,7 +836,7 @@ mod tests {
         commit_file(&repo, "x.bin", &pointer);
         commit_file(&repo, "x.bin", b"plain text now");
 
-        let result = scan_tree(repo.path(), "HEAD").unwrap();
+        let result = scan_tree(&Repo::open(repo.path()).unwrap(), "HEAD").unwrap();
         assert!(result.is_empty(), "{result:?}");
     }
 
@@ -875,7 +849,7 @@ mod tests {
         commit_file(&repo, "first.bin", &pointer);
         commit_file(&repo, "second.bin", &pointer);
 
-        let mut result = scan_tree(repo.path(), "HEAD").unwrap();
+        let mut result = scan_tree(&Repo::open(repo.path()).unwrap(), "HEAD").unwrap();
         result.sort_by(|a, b| a.path.cmp(&b.path));
         assert_eq!(result.len(), 2, "{result:?}");
         assert_eq!(result[0].path.as_deref(), Some(Path::new("first.bin")));
@@ -891,7 +865,7 @@ mod tests {
         let pointer = pointer_text(b"binary content");
         commit_file(&repo, "big.bin", &pointer);
 
-        let result = scan_tree(repo.path(), "HEAD").unwrap();
+        let result = scan_tree(&Repo::open(repo.path()).unwrap(), "HEAD").unwrap();
         assert_eq!(result.len(), 1, "{result:?}");
         assert_eq!(result[0].path.as_deref(), Some(Path::new("big.bin")));
     }
@@ -900,7 +874,7 @@ mod tests {
     fn scan_tree_unknown_ref_errors() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"x");
-        let err = scan_tree(repo.path(), "does-not-exist").unwrap_err();
+        let err = scan_tree(&Repo::open(repo.path()).unwrap(), "does-not-exist").unwrap_err();
         match err.failure() {
             Some(crate::CommandFailure::Exited { stderr: msg, .. }) => assert!(
                 msg.contains("does-not-exist") || msg.contains("Not a valid"),
@@ -1081,8 +1055,12 @@ mod tests {
     fn scan_previous_versions_says_what_git_said() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"a");
-        let error =
-            scan_previous_versions(repo.path(), "no-such-ref", SystemTime::UNIX_EPOCH).unwrap_err();
+        let error = scan_previous_versions(
+            &Repo::open(repo.path()).unwrap(),
+            "no-such-ref",
+            SystemTime::UNIX_EPOCH,
+        )
+        .unwrap_err();
         assert_eq!(
             error.to_string(),
             r#"can't scan the history of "no-such-ref""#

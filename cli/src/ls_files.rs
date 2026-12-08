@@ -83,15 +83,15 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
             Vec::new()
         } else {
             let r: Vec<&str> = refs.iter().map(String::as_str).collect();
-            scan_pointers(repo.cwd(), &r, &[])?
+            scan_pointers(repo, &r, &[])?
         }
     } else if let [from, to] = refs {
-        scan_pointers(repo.cwd(), &[to], &[from])?
+        scan_pointers(repo, &[to], &[from])?
     } else if opts.deleted {
         let r = refspec.unwrap_or("HEAD");
-        scan_pointers(repo.cwd(), &[r], &[])?
+        scan_pointers(repo, &[r], &[])?
     } else if let Some(r) = refspec {
-        scan_tree(repo.cwd(), r)?
+        scan_tree(repo, r)?
     } else {
         // The index, then HEAD. Before the first commit, only the index.
         let has_head = git_lfs_git::refs::head_exists(repo)?;
@@ -102,7 +102,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
             git_lfs_git::path::empty_tree(repo.cwd())?
         };
         let tree = if has_head {
-            scan_tree(repo.cwd(), "HEAD")?
+            scan_tree(repo, "HEAD")?
         } else {
             Vec::new()
         };

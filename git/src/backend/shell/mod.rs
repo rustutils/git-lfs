@@ -1,15 +1,19 @@
 //! The backend that runs `git`.
 
 use std::ffi::OsStr;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::Backend;
+use super::{Backend, HeaderReader, ObjectReader};
 use crate::config::{ConfigList, parse_list_entries};
 use crate::error::{checked_output, output};
+use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::{CommandError, Error};
+
+mod cat_file;
 
 /// Runs `git -C <dir>` for each operation.
 #[derive(Debug, Clone)]
@@ -280,6 +284,135 @@ impl Backend for Shell {
             return Err(CommandError::from_output(&command, &out));
         }
         Err(CommandError::from_output(&command, &out))
+    }
+
+    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError> {
+        Ok(Box::new(cat_file::BatchCheck::spawn(&self.cwd)?))
+    }
+
+    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError> {
+        Ok(Box::new(cat_file::Batch::spawn(&self.cwd)?))
+    }
+
+    fn object_exists(&self, id: &str) -> Result<bool, CommandError> {
+        let mut command = self.git();
+        command.args(["cat-file", "-e", id]);
+        Ok(output(&mut command)?.status.success())
+    }
+
+    fn read_object(
+        &self,
+        kind: &str,
+        id: &str,
+        consume: &mut dyn FnMut(&mut dyn Read) -> std::io::Result<()>,
+    ) -> Result<(), CommandError> {
+        let mut command = self.git();
+        command
+            .args(["cat-file", kind, id])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|e| CommandError::spawn(&command, e))?;
+        let mut stdout = child.stdout.take().expect("piped");
+        let consumed = consume(&mut stdout);
+        drop(stdout);
+        let out = child
+            .wait_with_output()
+            .map_err(|e| CommandError::io(&command, e))?;
+        if !out.status.success() {
+            return Err(CommandError::from_output(&command, &out));
+        }
+        consumed.map_err(|e| CommandError::io(&command, e))
+    }
+
+    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["hash-object", "-t", kind, "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|e| CommandError::spawn(&command, e))?;
+        {
+            let mut stdin = child.stdin.take().expect("piped");
+            stdin
+                .write_all(content)
+                .map_err(|e| CommandError::io(&command, e))?;
+        }
+        let out = child
+            .wait_with_output()
+            .map_err(|e| CommandError::io(&command, e))?;
+        if !out.status.success() {
+            return Err(CommandError::from_output(&command, &out));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    fn uses_sha256(&self) -> Result<bool, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["rev-parse", "--show-object-format"])
+            .stderr(Stdio::null());
+        let out = output(&mut command)?;
+        Ok(out.status.success() && out.stdout.trim_ascii() == b"sha256")
+    }
+
+    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError> {
+        let mut command = self.git();
+        command.arg("ls-tree").arg(treeish).args(["--", path]);
+        let out = checked_output(&mut command)?;
+        let line = String::from_utf8_lossy(&out.stdout);
+        // `<mode> SP <type> SP <id> TAB <path>`.
+        let Some((header, _)) = line.split_once('\t') else {
+            return Ok(None);
+        };
+        let mut fields = header.split(' ');
+        let (Some(mode), Some(kind), Some(id)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err(CommandError::unexpected(
+                &command,
+                format!("malformed entry {line:?}"),
+            ));
+        };
+        Ok(Some(TreeEntry {
+            mode: mode.to_owned(),
+            kind: kind.to_owned(),
+            id: id.to_owned(),
+        }))
+    }
+
+    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
+        let mut command = self.git();
+        command.args(["ls-tree", "--full-tree", "-r", "-z", treeish]);
+        let out = checked_output(&mut command)?;
+        let mut blobs = Vec::new();
+        for record in out.stdout.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+            // `<mode> SP <type> SP <oid>\t<path>`, and the path needn't be
+            // UTF-8.
+            let fields = record.iter().position(|b| *b == b'\t').and_then(|tab| {
+                let mut header = std::str::from_utf8(&record[..tab]).ok()?.split_whitespace();
+                let (mode, kind, oid) = (header.next()?, header.next()?, header.next()?);
+                Some((mode, kind, oid, &record[tab + 1..]))
+            });
+            let Some((mode, kind, oid, path)) = fields else {
+                let record = String::from_utf8_lossy(record);
+                return Err(CommandError::unexpected(
+                    &command,
+                    format!("malformed record {record:?}"),
+                ));
+            };
+            if kind == "blob" {
+                blobs.push((
+                    mode.to_owned(),
+                    oid.to_owned(),
+                    crate::path_from_bytes(path),
+                ));
+            }
+        }
+        Ok(blobs)
     }
 }
 

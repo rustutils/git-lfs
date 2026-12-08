@@ -448,7 +448,7 @@ mod tests {
         assert!(crate::refs::push_refspec(&repo, None).is_err());
         assert!(crate::endpoint::push_remote(&repo).is_err());
         assert!(crate::refs::head_exists(&repo).is_err());
-        assert!(crate::scanner::scan_stashed(tmp.path()).is_err());
+        assert!(crate::scanner::scan_stashed(&repo).is_err());
     }
 
     #[test]

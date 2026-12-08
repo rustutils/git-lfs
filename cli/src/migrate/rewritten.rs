@@ -102,7 +102,6 @@ fn update_local_refs(
     repo: &git_lfs_git::Repo,
     oid_map: &HashMap<String, String>,
 ) -> Result<(), MigrateError> {
-    let cwd = repo.cwd();
     let refs = git_lfs_git::refs::list(repo, &["refs/heads/", "refs/tags/"])?;
     let mut failed: Vec<(String, MigrateError)> = Vec::new();
     let mut tags: HashMap<String, Option<String>> = HashMap::new();
@@ -115,7 +114,7 @@ fn update_local_refs(
         let new_sha = match oid_map.get(sha) {
             Some(new) => new.clone(),
             None if kind != "tag" => continue,
-            None => match rewrite_tag(cwd, sha, oid_map, &mut tags) {
+            None => match rewrite_tag(repo, sha, oid_map, &mut tags) {
                 Ok(Some(new)) => new,
                 Ok(None) => continue,
                 Err(e) => {
@@ -152,7 +151,7 @@ fn update_local_refs(
 /// followed down. `done` remembers each tag, so one that several refs or
 /// tags share is written once.
 fn rewrite_tag(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     id: &str,
     oid_map: &HashMap<String, String>,
     done: &mut HashMap<String, Option<String>>,
@@ -161,7 +160,7 @@ fn rewrite_tag(
         return Ok(known.clone());
     }
     // The headers are ASCII, and the message needn't be UTF-8.
-    let body = git_lfs_git::object::read(cwd, "tag", id).map_err(|source| MigrateError::Step {
+    let body = git_lfs_git::object::read(repo, "tag", id).map_err(|source| MigrateError::Step {
         step: Step::ReadTag(id.to_owned()),
         source,
     })?;
@@ -180,7 +179,7 @@ fn rewrite_tag(
     };
     let new_target = match kind {
         "commit" => oid_map.get(target).cloned(),
-        "tag" => rewrite_tag(cwd, target, oid_map, done)?,
+        "tag" => rewrite_tag(repo, target, oid_map, done)?,
         _ => None,
     };
     let Some(new_target) = new_target else {
@@ -192,7 +191,7 @@ fn rewrite_tag(
     let first_line_end = body.iter().position(|b| *b == b'\n').unwrap_or(body.len());
     let mut rewritten = format!("object {new_target}").into_bytes();
     rewritten.extend_from_slice(&body[first_line_end..]);
-    let new_id = git_lfs_git::object::write(cwd, "tag", &rewritten).map_err(|source| {
+    let new_id = git_lfs_git::object::write(repo, "tag", &rewritten).map_err(|source| {
         MigrateError::Step {
             step: Step::WriteTag(id.to_owned()),
             source,

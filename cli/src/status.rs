@@ -110,7 +110,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     // does. A failed scan also leaves it out, where upstream fails.
     let push = if has_head && format == Format::Default {
         upstream_tracking_ref(repo).and_then(|upstream| {
-            scan_pointers(repo_root, &["HEAD"], &[upstream.full_ref.as_str()])
+            scan_pointers(repo, &["HEAD"], &[upstream.full_ref.as_str()])
                 .ok()
                 .map(|pointers| (upstream.display, pointers))
         })
@@ -129,7 +129,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
             push.as_ref(),
         ),
         Format::Porcelain => emit_porcelain(&staged, &unstaged, quote_path(repo)),
-        Format::Json => emit_json(repo_root, &staged, &unstaged, quote_path(repo)),
+        Format::Json => emit_json(repo, repo_root, &staged, &unstaged, quote_path(repo)),
     }
 }
 
@@ -179,7 +179,7 @@ fn emit_default(
         }
     }
 
-    let mut batch = CatFileBatch::spawn(cwd)?;
+    let mut batch = CatFileBatch::spawn(repo)?;
 
     // Entries here show the full OID, unlike the sections below.
     if let Some((remote_branch, pointers)) = push {
@@ -308,6 +308,7 @@ struct JsonEntry {
 }
 
 fn emit_json(
+    repo: &git_lfs_git::Repo,
     repo_root: &Path,
     staged: &[DiffEntry],
     unstaged: &[DiffEntry],
@@ -316,7 +317,7 @@ fn emit_json(
     // JSON holds text, so a name left unquoted with `core.quotepath` off
     // has the bytes that aren't UTF-8 replaced.
     let show = |name: &[u8]| String::from_utf8_lossy(&git_quote(name, quote_path)).into_owned();
-    let mut batch = CatFileBatch::spawn(repo_root)?;
+    let mut batch = CatFileBatch::spawn(repo)?;
     let mut files = BTreeMap::new();
     for e in unstaged.iter().chain(staged.iter()) {
         let from = blob_info_from(repo_root, &mut batch, e)?;

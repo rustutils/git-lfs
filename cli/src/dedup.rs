@@ -57,7 +57,7 @@ pub fn run(repo: &git_lfs_git::Repo, test: bool) -> Result<u8, DedupError> {
 
     let root = repo.work_tree()?;
     let (mut count, mut bytes) = (0u64, 0u64);
-    for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), "HEAD")? {
+    for entry in git_lfs_git::scanner::scan_tree(repo, "HEAD")? {
         for path in &entry.paths {
             let name = path.display();
             match dedup_file(&store, entry.oid, entry.size, &root.join(path)) {

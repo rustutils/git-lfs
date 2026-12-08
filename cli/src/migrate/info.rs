@@ -79,7 +79,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     if include_refs.is_empty() {
         return Ok(());
     }
-    if super::any_attrs_symlink(repo.cwd(), &include_refs) {
+    if super::any_attrs_symlink(repo, &include_refs) {
         return Err(MigrateError::AttributesSymlink);
     }
     // Upstream lists the commits first.
@@ -98,7 +98,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     let exclude_strs: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
     let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;
 
-    let mut bcheck = CatFileBatchCheck::spawn(repo.cwd())?;
+    let mut bcheck = CatFileBatchCheck::spawn(repo)?;
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
     let mut lfs_entry = Entry::default();
 
@@ -134,7 +134,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     drop(bcheck);
 
     if !pointer_candidates.is_empty() {
-        let mut batch = CatFileBatch::spawn(repo.cwd())?;
+        let mut batch = CatFileBatch::spawn(repo)?;
         for (oid, name, blob_size) in pointer_candidates {
             let Some(blob) = batch.read(&oid)? else {
                 continue;
@@ -173,7 +173,7 @@ fn info_fixup(
     let global_attrs = git_lfs_git::attr::read_global_attributes(repo.config())
         .map(|(_, bytes)| bytes)
         .unwrap_or_default();
-    let mut batch = CatFileBatch::spawn(repo.cwd())?;
+    let mut batch = CatFileBatch::spawn(repo)?;
     // Contents of `.gitattributes` blobs, and which blobs are pointers,
     // by blob ID, since most commits share them.
     let mut attrs_blobs: HashMap<String, Vec<u8>> = HashMap::new();
@@ -183,7 +183,7 @@ fn info_fixup(
 
     let examined = commits.len();
     for commit in commits {
-        let blobs = scan_tree_blobs(repo.cwd(), &commit)?;
+        let blobs = scan_tree_blobs(repo, &commit)?;
 
         let mut attrs_dirs: Vec<(String, Vec<u8>)> = Vec::new();
         for blob in &blobs {

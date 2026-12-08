@@ -838,7 +838,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 no_extensions,
                 extensions: git_lfs_filter::ExtensionCommands::from_config(config),
             };
-            let code = pointer_cmd::run(&opts)?;
+            let code = pointer_cmd::run(repo, &opts)?;
             return Ok(code as u8);
         }
         Command::Env(EnvArgs) => {

@@ -216,7 +216,7 @@ pub fn fetch(
         // Upstream prints the count on stdout, where it would spoil the
         // JSON.
         let pointers = if opts.json {
-            scan_pointers(repo.cwd(), &ref_strs, &[])?
+            scan_pointers(repo, &ref_strs, &[])?
         } else {
             scan_counting(repo, &ref_strs)?
         };
@@ -231,7 +231,7 @@ pub fn fetch(
         let mut entries: Vec<PointerEntry> = Vec::new();
         let mut index: HashMap<Oid, usize> = HashMap::new();
         for r in &walk_refs {
-            for e in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
+            for e in git_lfs_git::scanner::scan_tree(repo, r)? {
                 match index.get(&e.oid) {
                     Some(&i) => {
                         let existing = &mut entries[i];
@@ -650,7 +650,7 @@ fn scan_counting(
     let live =
         std::io::IsTerminal::is_terminal(&std::io::stdout()) || force_progress(repo.config());
     let width = crate::stdio::terminal_width();
-    let pointers = git_lfs_git::scanner::scan_pointers_reporting(repo.cwd(), refs, &[], |n| {
+    let pointers = git_lfs_git::scanner::scan_pointers_reporting(repo, refs, &[], |n| {
         if live {
             let line = found(n);
             print!("{line:<width$}\r");
@@ -798,7 +798,7 @@ fn recent_walk(
         }
     }
     for (r, _) in &all_anchors {
-        for entry in git_lfs_git::scanner::scan_tree(repo.cwd(), r)? {
+        for entry in git_lfs_git::scanner::scan_tree(repo, r)? {
             if have_oids.insert(entry.oid) {
                 pointers.push(entry);
             }
@@ -821,8 +821,7 @@ fn recent_walk(
             }
             let commits_since =
                 git_lfs_git::fetch_prune::days_before(tip, cfg.fetch_recent_commits_days);
-            for entry in git_lfs_git::scanner::scan_previous_versions(repo.cwd(), r, commits_since)?
-            {
+            for entry in git_lfs_git::scanner::scan_previous_versions(repo, r, commits_since)? {
                 if have_oids.insert(entry.oid) {
                     pointers.push(entry);
                 }

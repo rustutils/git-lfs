@@ -70,7 +70,7 @@ pub fn pre_push<R: BufRead>(
         // `git rev-list` fail. t-pre-push.sh checks this.
         if is_zero_oid(remote_sha) {
             needs_remote_tracking = true;
-        } else if git_lfs_git::object::exists(repo.cwd(), remote_sha) {
+        } else if git_lfs_git::object::exists(repo, remote_sha) {
             excludes.push(remote_sha.to_owned());
         }
     }

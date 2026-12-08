@@ -26,7 +26,7 @@ use super::{MigrateError, Step};
 /// [`Stats::commit_marks`], the marks map each old commit to its
 /// rewritten one.
 pub fn run_pipeline(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     include_refs: &[OsString],
     exclude_refs: &[OsString],
     mut transform_opts: TransformOptions,
@@ -34,7 +34,8 @@ pub fn run_pipeline(
     store: &Store,
     marks_path: Option<&Path>,
 ) -> Result<Stats, MigrateError> {
-    transform_opts.cwd = cwd.to_path_buf();
+    transform_opts.repo = Some(repo.clone());
+    let cwd = repo.cwd();
     let (mut export, export_cmd) = git_lfs_git::fast::export(cwd, include_refs, exclude_refs)
         .map_err(MigrateError::step(Step::ReadHistory))?;
     let (mut import, import_cmd) = git_lfs_git::fast::import(cwd, marks_path)

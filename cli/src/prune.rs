@@ -27,7 +27,6 @@
 //! commit references are only checked with `--verify-unreachable`.
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::time::SystemTime;
 
 use git_lfs_git::fetch_prune::FetchPruneConfig;
@@ -256,7 +255,7 @@ fn verify_prunable(
     let reachable: HashSet<Oid> = if verify_unreachable {
         HashSet::new()
     } else {
-        scan_reachable_pointers(repo.cwd())?
+        scan_reachable_pointers(repo)?
     };
 
     let mut delete_list: Vec<(Oid, u64)> = Vec::new();
@@ -275,8 +274,8 @@ fn verify_prunable(
 
 /// Every LFS object referenced from any ref, like upstream's
 /// `gitscanner.ScanAll`.
-fn scan_reachable_pointers(cwd: &Path) -> Result<HashSet<Oid>, PruneError> {
-    let entries = scan_pointers_with_args(cwd, &[], &[], &["--all"])?;
+fn scan_reachable_pointers(repo: &git_lfs_git::Repo) -> Result<HashSet<Oid>, PruneError> {
+    let entries = scan_pointers_with_args(repo, &[], &[], &["--all"])?;
     Ok(entries.into_iter().map(|e| e.oid).collect())
 }
 
@@ -341,7 +340,7 @@ fn build_retain_set(
     let head_sha = git_lfs_git::refs::resolve(repo, "HEAD");
     if !opts.force {
         let mut seen_shas: HashSet<String> = HashSet::new();
-        for entry in scan_tree(repo.cwd(), "HEAD")? {
+        for entry in scan_tree(repo, "HEAD")? {
             keep(entry, &mut retained);
         }
         if let Some(sha) = &head_sha {
@@ -354,7 +353,7 @@ fn build_retain_set(
             if !seen_shas.insert(head.to_owned()) {
                 continue;
             }
-            for entry in scan_tree(repo.cwd(), head)? {
+            for entry in scan_tree(repo, head)? {
                 keep(entry, &mut retained);
             }
         }
@@ -381,7 +380,7 @@ fn build_retain_set(
             if !anchors.contains(&r.oid) {
                 anchors.push(r.oid.clone());
             }
-            for entry in scan_tree(repo.cwd(), &r.oid)? {
+            for entry in scan_tree(repo, &r.oid)? {
                 keep(entry, &mut retained);
             }
         }
@@ -396,7 +395,7 @@ fn build_retain_set(
                 continue;
             };
             let commits_since = git_lfs_git::fetch_prune::days_before(tip, prune_commit_days);
-            for entry in scan_previous_versions(repo.cwd(), r, commits_since)? {
+            for entry in scan_previous_versions(repo, r, commits_since)? {
                 keep(entry, &mut retained);
             }
         }
@@ -425,7 +424,7 @@ fn build_retain_set(
 
     // 5. The stash, without the path filter, like upstream's
     // `scanStashed`.
-    for entry in scan_stashed(repo.cwd())? {
+    for entry in scan_stashed(repo)? {
         retained.insert(entry.oid);
     }
 
@@ -436,7 +435,7 @@ fn build_retain_set(
     if !includes.is_empty() {
         let include_refs: Vec<&str> = includes.iter().map(String::as_str).collect();
         let exclude_refs: Vec<&str> = excludes.iter().map(String::as_str).collect();
-        for entry in scan_pointers(repo.cwd(), &include_refs, &exclude_refs)? {
+        for entry in scan_pointers(repo, &include_refs, &exclude_refs)? {
             retained.insert(entry.oid);
         }
     }

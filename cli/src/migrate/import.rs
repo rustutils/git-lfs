@@ -70,7 +70,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
         return import_fixup(repo, opts);
     }
 
-    if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
+    if super::any_attrs_symlink(repo, &["HEAD".into()]) {
         return Err(MigrateError::AttributesSymlink);
     }
 
@@ -107,7 +107,7 @@ pub fn import(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats, M
     let mut object_map = super::rewritten::create_object_map(opts.object_map.as_deref())?;
 
     let stats = super::pipeline::run_pipeline(
-        repo.cwd(),
+        repo,
         &include_refs,
         &exclude_refs,
         super::transform::Options {
@@ -165,14 +165,14 @@ fn import_fixup(repo: &git_lfs_git::Repo, opts: &ImportOptions) -> Result<Stats,
     let (include_refs, exclude_refs) = selected_refs(repo, opts)?;
 
     // Only the tips are checked for a symlinked `.gitattributes`.
-    if super::any_attrs_symlink(repo.cwd(), &include_refs) {
+    if super::any_attrs_symlink(repo, &include_refs) {
         return Err(MigrateError::AttributesSymlink);
     }
 
     let store = crate::open_store(repo)?;
     let marks_tmp = tempfile::NamedTempFile::new().map_err(MigrateError::MarksFile)?;
     let stats = super::pipeline::run_pipeline(
-        repo.cwd(),
+        repo,
         &include_refs,
         &exclude_refs,
         // Fixup also applies the attribute files that aren't in commits.

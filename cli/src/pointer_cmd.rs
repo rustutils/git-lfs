@@ -57,7 +57,7 @@ pub struct Options {
 /// The code is 1 if the pointers don't match, a pointer can't be parsed, or
 /// there's nothing to do, and 2 if `--check --strict` finds a pointer that
 /// isn't canonical.
-pub fn run(opts: &Options) -> Result<i32, PointerError> {
+pub fn run(repo: &git_lfs_git::Repo, opts: &Options) -> Result<i32, PointerError> {
     if opts.check {
         return run_check(opts);
     }
@@ -119,7 +119,7 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
         crate::stdio::flush_stdout();
         if comparing {
             // The extra blank line separates this from the next section.
-            let blob_oid = git_blob_oid(encoded.as_bytes());
+            let blob_oid = git_blob_oid(repo, encoded.as_bytes());
             writeln!(e).map_err(PointerError::Stderr)?;
             writeln!(e, "Git blob OID: {blob_oid}").map_err(PointerError::Stderr)?;
             writeln!(e).map_err(PointerError::Stderr)?;
@@ -160,7 +160,7 @@ pub fn run(opts: &Options) -> Result<i32, PointerError> {
     let mut compared_has_extensions = false;
     if let Some((name, bytes)) = given {
         something = true;
-        let Some(section) = emit_compared_section(&stderr, &name, &bytes, comparing)
+        let Some(section) = emit_compared_section(repo, &stderr, &name, &bytes, comparing)
             .map_err(PointerError::Stderr)?
         else {
             return Ok(1);
@@ -205,6 +205,7 @@ struct Compared {
 /// The input is echoed only if it parses. Otherwise an error is printed
 /// in its place, and `None` returned.
 fn emit_compared_section(
+    repo: &git_lfs_git::Repo,
     stderr: &std::io::Stderr,
     name: &str,
     bytes: &[u8],
@@ -221,7 +222,7 @@ fn emit_compared_section(
     };
     e.write_all(bytes)?;
     let blob_oid = if comparing {
-        let oid = git_blob_oid(bytes);
+        let oid = git_blob_oid(repo, bytes);
         writeln!(e)?;
         writeln!(e, "Git blob OID: {oid}")?;
         Some(oid)
@@ -235,12 +236,12 @@ fn emit_compared_section(
     }))
 }
 
-/// The Git blob ID of `content`, as `git hash-object` gives it in the
-/// current directory: SHA-256 in a SHA-256 repository, and SHA-1 in any
-/// other and outside a repository.
-fn git_blob_oid(content: &[u8]) -> String {
+/// The Git blob ID of `content`, as `git hash-object` gives it in `repo`:
+/// SHA-256 in a SHA-256 repository, and SHA-1 in any other and outside a
+/// repository.
+fn git_blob_oid(repo: &git_lfs_git::Repo, content: &[u8]) -> String {
     static SHA256_REPOSITORY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let sha256 = *SHA256_REPOSITORY.get_or_init(git_lfs_git::object::uses_sha256);
+    let sha256 = *SHA256_REPOSITORY.get_or_init(|| git_lfs_git::object::uses_sha256(repo));
     blob_oid(content, sha256)
 }
 

@@ -15,7 +15,7 @@
 use git_lfs_git::CommandError;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use git_lfs_git::attr::PathPatterns;
 use git_lfs_pointer::Pointer;
@@ -73,8 +73,9 @@ pub struct Options {
     /// It has the lowest precedence.
     pub global_attrs: Vec<u8>,
     /// The repository, to read a blob again when a second path needs its
-    /// other version.
-    pub cwd: PathBuf,
+    /// other version. [`run_pipeline`](super::pipeline::run_pipeline)
+    /// sets it.
+    pub repo: Option<git_lfs_git::Repo>,
 }
 
 #[derive(Debug, Default)]
@@ -126,6 +127,14 @@ pub struct Transform<'a> {
 }
 
 impl<'a> Transform<'a> {
+    /// The repository the blobs are read from.
+    fn repo(&self) -> &git_lfs_git::Repo {
+        self.opts
+            .repo
+            .as_ref()
+            .expect("the pipeline sets the repository before blobs are read")
+    }
+
     pub fn new(store: &'a Store, opts: Options, mode: Mode) -> Self {
         let attrs_add_initial = opts.attrs_add_initial.clone();
         let attrs_remove = opts.attrs_remove_initial.iter().cloned().collect();
@@ -229,7 +238,7 @@ impl<'a> Transform<'a> {
                 && let (Some(mark), Some(oid)) = (t.mark, &t.original_oid)
                 && inner.contains(mark.to_string().as_str())
             {
-                let name = tag_name(&self.opts.cwd, oid)?;
+                let name = tag_name(self.repo(), oid)?;
                 if name != t.name.as_str() {
                     renames.push((i, name));
                 }
@@ -383,10 +392,10 @@ impl<'a> Transform<'a> {
         let content = match dataref {
             DataRef::Mark(m) => match (self.blob_buffer.get(m), self.original_ids.get(m)) {
                 (Some(content), _) => content.to_vec()?,
-                (None, Some(id)) => read_blob(&self.opts.cwd, id)?,
+                (None, Some(id)) => read_blob(self.repo(), id)?,
                 (None, None) => return Ok(None),
             },
-            DataRef::Sha(id) => read_blob(&self.opts.cwd, id)?,
+            DataRef::Sha(id) => read_blob(self.repo(), id)?,
         };
         self.attrs_contents.insert(key, content.clone());
         Ok(Some(content))
@@ -529,7 +538,7 @@ impl<'a> Transform<'a> {
             None => (DataRef::Mark(m), converted_before),
             Some(id) if converted_before => (DataRef::Sha(id), false),
             Some(id) => {
-                let content = read_blob_data(&self.opts.cwd, &id, &self.store.tmp_dir())?;
+                let content = read_blob_data(self.repo(), &id, &self.store.tmp_dir())?;
                 // In fixup, the caller has checked the attributes.
                 let transformed = match self.mode {
                     Mode::Fixup => self.import_blob(path, content)?,
@@ -676,9 +685,9 @@ fn is_pointer(content: &Data) -> bool {
 
 /// The content of blob `id`, into a temporary file in `tmp_dir` if it's
 /// large.
-fn read_blob_data(cwd: &Path, id: &str, tmp_dir: &Path) -> io::Result<Data> {
-    let read = |out: &mut std::process::ChildStdout| Data::read_from(out, tmp_dir);
-    git_lfs_git::object::read_with(cwd, "blob", id, read).map_err(|source| {
+fn read_blob_data(repo: &git_lfs_git::Repo, id: &str, tmp_dir: &Path) -> io::Result<Data> {
+    let read = |mut out: &mut dyn Read| Data::read_from(&mut out, tmp_dir);
+    git_lfs_git::object::read_with(repo, "blob", id, read).map_err(|source| {
         TransformError::ReadBlob {
             id: id.to_owned(),
             source,
@@ -686,22 +695,22 @@ fn read_blob_data(cwd: &Path, id: &str, tmp_dir: &Path) -> io::Result<Data> {
     })?
 }
 
-/// Read blob `id` from the repository at `cwd`.
-fn read_blob(cwd: &Path, id: &str) -> io::Result<Vec<u8>> {
+/// Read blob `id` from `repo`.
+fn read_blob(repo: &git_lfs_git::Repo, id: &str) -> io::Result<Vec<u8>> {
     let failed = |source| TransformError::ReadBlob {
         id: id.to_owned(),
         source,
     };
-    Ok(git_lfs_git::object::read(cwd, "blob", id).map_err(failed)?)
+    Ok(git_lfs_git::object::read(repo, "blob", id).map_err(failed)?)
 }
 
 /// The name in the header of the tag object `id`.
-fn tag_name(cwd: &Path, id: &str) -> io::Result<String> {
+fn tag_name(repo: &git_lfs_git::Repo, id: &str) -> io::Result<String> {
     let failed = |source| TransformError::ReadTag {
         id: id.to_owned(),
         source,
     };
-    let tag = git_lfs_git::object::read(cwd, "tag", id).map_err(failed)?;
+    let tag = git_lfs_git::object::read(repo, "tag", id).map_err(failed)?;
     String::from_utf8_lossy(&tag)
         .lines()
         .take_while(|l| !l.is_empty())
@@ -1133,7 +1142,7 @@ mod tests {
         let id = git(&["hash-object", "-w", "--stdin"], Some(b"hello world"));
         let opts = Options {
             include: Some(glob("*.bin")),
-            cwd: repo.path().to_path_buf(),
+            repo: Some(git_lfs_git::Repo::open(repo.path()).unwrap()),
             ..Default::default()
         };
         let (out, stats) = run_transform(&shared_blob_stream(&id, "a.txt", "a.bin"), opts);

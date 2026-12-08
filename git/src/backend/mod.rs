@@ -10,9 +10,12 @@
 
 use std::ffi::OsStr;
 use std::fmt;
-use std::path::Path;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 
+use crate::cat_file::{BlobContent, CatFileHeader};
 use crate::config::ConfigList;
+use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::{CommandError, Error};
@@ -96,4 +99,53 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
     /// The main worktree, unless the repository is bare, and every
     /// linked worktree.
     fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError>;
+
+    /// A reader of object headers, for many objects.
+    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError>;
+
+    /// A reader of whole objects, for many objects.
+    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError>;
+
+    /// Whether the object `id` is in the repository.
+    fn object_exists(&self, id: &str) -> Result<bool, CommandError>;
+
+    /// Give `consume` the content of object `id`, which must be of type
+    /// `kind`, such as `blob` or `tag`, as it's read.
+    ///
+    /// An error from `consume` is a failure to read the object.
+    fn read_object(
+        &self,
+        kind: &str,
+        id: &str,
+        consume: &mut dyn FnMut(&mut dyn Read) -> io::Result<()>,
+    ) -> Result<(), CommandError>;
+
+    /// Write `content` as an object of type `kind`, and return its ID.
+    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError>;
+
+    /// Whether the repository names objects by SHA-256.
+    fn uses_sha256(&self) -> Result<bool, CommandError>;
+
+    /// The entry for `path` in the tree of `treeish`, or `None` if it has
+    /// none.
+    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError>;
+
+    /// Every blob in the tree of `treeish` and the trees under it: its
+    /// mode, such as `100644`, its ID and its path.
+    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError>;
+}
+
+/// Reads the headers of many objects, one after another.
+pub(crate) trait HeaderReader: Send {
+    /// The type and size of the object `name` names.
+    fn header(&mut self, name: &str) -> Result<CatFileHeader, CommandError>;
+}
+
+/// Reads many objects, one after another.
+pub(crate) trait ObjectReader: Send {
+    /// The object `name` names, if it's smaller than `limit` bytes.
+    ///
+    /// `None` if it's missing or isn't that small.
+    fn read(&mut self, name: &str, limit: Option<u64>)
+    -> Result<Option<BlobContent>, CommandError>;
 }

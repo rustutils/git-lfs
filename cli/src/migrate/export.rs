@@ -46,7 +46,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
 
     // Before the dirty check, since Git reports a symlinked
     // `.gitattributes` as modified. Only HEAD is checked.
-    if super::any_attrs_symlink(repo.cwd(), &["HEAD".into()]) {
+    if super::any_attrs_symlink(repo, &["HEAD".into()]) {
         return Err(MigrateError::AttributesSymlink);
     }
 
@@ -78,7 +78,7 @@ pub fn export(repo: &git_lfs_git::Repo, opts: &ExportOptions) -> Result<Stats, M
     let mut object_map = super::rewritten::create_object_map(opts.object_map.as_deref())?;
 
     let stats = run_pipeline(
-        repo.cwd(),
+        repo,
         &include_refs,
         &exclude_refs,
         super::transform::Options {
@@ -177,7 +177,7 @@ fn download_missing(
     let exclude_revs = super::revs(repo, exclude_refs);
     let inc: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exc: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
-    let pointers = git_lfs_git::scanner::scan_pointers(repo.cwd(), &inc, &exc)?;
+    let pointers = git_lfs_git::scanner::scan_pointers(repo, &inc, &exc)?;
     let specs: Vec<git_lfs_api::ObjectSpec> = pointers
         .into_iter()
         .filter(|p| {

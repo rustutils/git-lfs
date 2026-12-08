@@ -108,7 +108,7 @@ pub fn run(
         } else {
             &["--no-walk"]
         };
-        let pointers = scan_pointers_with_args(repo.cwd(), &[r], &[], walk)?;
+        let pointers = scan_pointers_with_args(repo, &[r], &[], walk)?;
         let check = |entry: &PointerEntry, corrupt_oids: &mut Vec<Oid>| -> Result<(), FsckError> {
             if !crate::fetch::path_passes_filter(entry.path.as_deref(), &include_set, &exclude_set)
             {
@@ -154,8 +154,8 @@ pub fn run(
 
     let mut unexpected: usize = 0;
     if matches!(opts.mode, Mode::Pointers | Mode::Both) {
-        let blobs = scan_tree_blobs(repo.cwd(), r)?;
-        let mut batch = CatFileBatch::spawn(repo.cwd())?;
+        let blobs = scan_tree_blobs(repo, r)?;
+        let mut batch = CatFileBatch::spawn(repo)?;
         // Read attributes from the tree, not the working tree, which may
         // be empty or out of date.
         let attrs = build_tree_attrs(&blobs, &mut batch)?;
