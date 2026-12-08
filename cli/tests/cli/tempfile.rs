@@ -64,8 +64,11 @@ fn traces_the_temp_files_it_removes() {
     assert!(dir.join("to-preserve").is_file());
     assert!(!dir.join("to-destroy").exists());
     assert!(!dir.join(&stored).exists());
+    // The trace has the path Git reports, with symlinks such as macOS's
+    // /var resolved.
+    let traced = dir.canonicalize().unwrap();
     let removed = |what: &str, name: &str| {
-        let path = dir.join(name);
+        let path = traced.join(name);
         format!("Removing {what} tmp object file: {}", path.display())
     };
     assert_eq!(run.count(&removed("existing", &stored)), 1, "{run}");
