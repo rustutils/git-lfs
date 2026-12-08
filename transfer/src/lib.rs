@@ -42,8 +42,8 @@
 //! objects in flight stop cleanly: a custom adapter gets `terminate`, and a
 //! download keeps what it got for the next one to resume from.
 //!
-//! [custom-spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/custom-transfers.md
-//! [ssh-spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/proposals/ssh_adapter.md
+//! [custom-spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/custom-transfers.md
+//! [ssh-spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/proposals/ssh_adapter.md
 
 /// The `log` target of a custom transfer adapter's protocol messages,
 /// which `GIT_TRANSFER_TRACE` asks for.

@@ -5,7 +5,7 @@
 //! with `lfs.extension.<name>.clean`, `.smudge` and `.priority`. Only
 //! `priority` can come from `.lfsconfig`.
 //!
-//! [ext]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/extensions.md
+//! [ext]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/extensions.md
 
 use std::collections::BTreeSet;
 

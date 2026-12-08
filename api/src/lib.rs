@@ -53,8 +53,8 @@
 //! # }
 //! ```
 //!
-//! [batch]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/batch.md
-//! [locking]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/locking.md
+//! [batch]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/api/batch.md
+//! [locking]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/api/locking.md
 //! [transfer]: https://docs.rs/git-lfs-transfer
 //! [creds]: https://docs.rs/git-lfs-creds
 

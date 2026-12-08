@@ -7,7 +7,7 @@
 //!
 //! It serves the repository at `PATH`, bare or not, over stdin and stdout,
 //! as specified in
-//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/proposals/ssh_adapter.md).
+//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/proposals/ssh_adapter.md).
 //! Objects go in the repository's `lfs/objects`, laid out as in a clone,
 //! and locks in `lfs/locks`.
 //!

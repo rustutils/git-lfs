@@ -30,7 +30,7 @@
 //! pointer without storing anything.
 //!
 //! [filter-process]: https://git-scm.com/docs/gitattributes#_long_running_filter_process
-//! [spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/spec.md
+//! [spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/spec.md
 
 use std::io::{self, Read};
 

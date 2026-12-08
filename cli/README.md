@@ -45,4 +45,4 @@ After installing, run `git lfs install` once per machine to register the Git
 LFS filters in your global Git config.
 
 [upstream]: https://github.com/git-lfs/git-lfs
-[scoreboard]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/tests/SCOREBOARD.md
+[scoreboard]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/tests/SCOREBOARD.md

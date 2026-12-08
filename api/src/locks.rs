@@ -2,7 +2,7 @@
 //!
 //! The [locking spec] defines the format.
 //!
-//! [locking spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/locking.md
+//! [locking spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/api/locking.md
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};

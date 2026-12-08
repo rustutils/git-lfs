@@ -2,7 +2,7 @@
 //!
 //! The [batch spec] defines the format.
 //!
-//! [batch spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/batch.md
+//! [batch spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/main/docs/api/batch.md
 
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
