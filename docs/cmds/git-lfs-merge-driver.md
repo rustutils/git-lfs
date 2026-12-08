@@ -45,4 +45,4 @@ For each of `--ancestor`, `--current`, and `--other`, the input file is either a
 ## Reporting bugs
 
 This command is from the Rust implementation of git-lfs, not the original
-Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs/issues).
+Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs-rs/issues).

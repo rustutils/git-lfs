@@ -10,7 +10,7 @@
 //! Each line the process writes to stderr is traced as
 //! `xfer[<name>]: <line>`, like upstream.
 //!
-//! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/custom-transfers.md
+//! [spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/custom-transfers.md
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

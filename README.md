@@ -80,7 +80,7 @@ Git 2.34 or later.
 archives with the binary and the man pages. The Linux binaries are static, so
 they run on any distribution. To install the latest into `~/.local`:
 
-    curl -fsSL https://gitlab.com/rustutils/git-lfs/-/releases/permalink/latest/downloads/git-lfs-x86_64-linux.tar.zst \
+    curl -fsSL https://gitlab.com/rustutils/git-lfs-rs/-/releases/permalink/latest/downloads/git-lfs-x86_64-linux.tar.zst \
       | tar --zstd -x --strip-components=1 -C ~/.local
 
 To check a download, get `SHA256SUMS` from the same release, and run this in
@@ -125,5 +125,5 @@ MIT, with attribution to the upstream Git LFS contributors. See
 [upstream]: https://github.com/git-lfs/git-lfs
 [v3.8.1]: https://github.com/git-lfs/git-lfs/tree/v3.8.1
 [pkg]: https://pkg.rustutils.com
-[releases]: https://gitlab.com/rustutils/git-lfs/-/releases
+[releases]: https://gitlab.com/rustutils/git-lfs-rs/-/releases
 [nextest]: https://nexte.st

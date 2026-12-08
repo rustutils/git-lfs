@@ -220,4 +220,4 @@ git-lfs(1), git-config(1), [gitattributes(5)](https://git-scm.com/docs/gitattrib
 ## Reporting bugs
 
 This command is from the Rust implementation of git-lfs, not the original
-Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs/issues).
+Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs-rs/issues).

@@ -27,7 +27,7 @@
 //! assert_eq!(size, 11);
 //! ```
 //!
-//! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
+//! [spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/spec.md
 
 use std::fs::File;
 use std::io::{self, Read};

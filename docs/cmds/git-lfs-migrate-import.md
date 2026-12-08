@@ -116,4 +116,4 @@ After any history-rewriting migration, force-push the rewritten branches — thi
 ## Reporting bugs
 
 This command is from the Rust implementation of git-lfs, not the original
-Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs/issues).
+Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs-rs/issues).

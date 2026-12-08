@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Servers can use it to authorize by ref. See "Ref Property" in the
 /// [batch spec][batch].
 ///
-/// [batch]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/api/batch.md
+/// [batch]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/batch.md
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Ref {

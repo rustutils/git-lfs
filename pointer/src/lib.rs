@@ -31,7 +31,7 @@
 //! assert!(parsed.canonical);
 //! ```
 //!
-//! [spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/spec.md
+//! [spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/spec.md
 
 mod oid;
 
@@ -80,7 +80,7 @@ pub struct Pointer {
 /// An extension is a program that transformed the file's content before it
 /// was stored. The [extensions spec] explains how they're chained.
 ///
-/// [extensions spec]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/extensions.md
+/// [extensions spec]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/extensions.md
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Extension {

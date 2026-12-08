@@ -40,8 +40,8 @@ edition      = "2024"
 rust-version = "1.95"
 license      = "MIT"
 authors      = ["Patrick Elsen <pelsen@xfbs.net>"]
-repository   = "https://gitlab.com/rustutils/git-lfs"
-homepage     = "https://rustutils.gitlab.io/git-lfs/"
+repository   = "https://gitlab.com/rustutils/git-lfs-rs"
+homepage     = "https://rustutils.gitlab.io/git-lfs-rs/"
 
 [workspace.dependencies]
 # internal crates, so that consumers can depend on them with workspace = true
@@ -53,9 +53,11 @@ git-lfs-api      = { path = "api",      version = "0.17.0" }
 git-lfs-transfer = { path = "transfer", version = "0.17.0" }
 git-lfs-creds    = { path = "creds",    version = "0.17.0" }
 git-lfs-filter   = { path = "filter",   version = "0.17.0" }
+
 # The test server isn't published. Without a version, publishing drops it
 # from the dev-dependencies that use it.
 lfstest-server   = { path = "tests/server" }
+
 # The CLI, for xtask, which reads its command definitions.
 git-lfs          = { path = "cli" }
 

@@ -28,7 +28,7 @@
 //! keeps the SSH details, which callers need to run `git-lfs-authenticate`
 //! or `git-lfs-transfer` on the server.
 //!
-//! [server discovery]: https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/api/server-discovery.md
+//! [server discovery]: https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/api/server-discovery.md
 
 use std::path::Path;
 

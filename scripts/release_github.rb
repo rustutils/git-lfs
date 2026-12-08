@@ -11,7 +11,7 @@
 #
 # Local dry-run:
 #   CI_COMMIT_TAG=v0.4.0 \
-#   CI_PROJECT_PATH=rustutils/git-lfs \
+#   CI_PROJECT_PATH=rustutils/git-lfs-rs \
 #   GITHUB_TOKEN=... \
 #   ruby scripts/release_github.rb --print
 

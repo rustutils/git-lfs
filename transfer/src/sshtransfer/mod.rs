@@ -3,7 +3,7 @@
 //! Instead of the HTTP API, objects and locks go over a long-lived SSH
 //! connection to a `git-lfs-transfer` command on the server, framed with
 //! Git's pkt-line scheme. The protocol is specified in
-//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/proposals/ssh_adapter.md).
+//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/proposals/ssh_adapter.md).
 //!
 //! The server opens with a capability advertisement that must include
 //! `version=1`. The client answers `version 1`, the server replies

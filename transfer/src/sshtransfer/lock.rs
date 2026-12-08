@@ -4,7 +4,7 @@
 //! These are blocking calls on a [`Connection`]. A connection opened for
 //! upload can run all three, and one opened for download only `list-lock`.
 //! The wire format is in the "Locks" section of
-//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs/-/blob/master/docs/proposals/ssh_adapter.md).
+//! [`docs/proposals/ssh_adapter.md`](https://gitlab.com/rustutils/git-lfs-rs/-/blob/master/docs/proposals/ssh_adapter.md).
 
 use std::collections::HashMap;
 

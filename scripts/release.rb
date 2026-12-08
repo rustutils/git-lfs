@@ -8,7 +8,7 @@
 #
 # Local dry-run (without actually pushing the release):
 #   CI_COMMIT_TAG=v0.4.0 \
-#   CI_PROJECT_URL=https://gitlab.com/rustutils/git-lfs \
+#   CI_PROJECT_URL=https://gitlab.com/rustutils/git-lfs-rs \
 #   ruby scripts/release.rb --print
 
 require 'json'

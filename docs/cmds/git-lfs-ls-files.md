@@ -71,4 +71,4 @@ An asterisk (`*`) after the OID indicates a full object, a minus (`-`) indicates
 ## Reporting bugs
 
 This command is from the Rust implementation of git-lfs, not the original
-Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs/issues).
+Go implementation. Please report bugs to our [issue tracker](https://gitlab.com/rustutils/git-lfs-rs/issues).
