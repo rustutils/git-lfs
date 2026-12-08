@@ -235,8 +235,6 @@ package-target:
       - TARGET:
           - x86_64-unknown-linux-musl
           - aarch64-unknown-linux-musl
-          - x86_64-apple-darwin
-          - aarch64-apple-darwin
           - x86_64-pc-windows-gnullvm
           - aarch64-pc-windows-gnullvm
   cache:
@@ -270,6 +268,32 @@ package-source:
     - scripts/package.sh source
     - sccache --show-stats || true
 
+# The macOS bundles link Apple's Security framework, which reads the system's
+# certificates, so they're built on a Mac and not cross-compiled.
+package-macos:
+  extends: .package-rules
+  stage: package
+  tags: [saas-macos-medium-m1]
+  image: macos-27-xcode-27
+  cache:
+    - *cache-registry
+    - key: sccache-package-macos
+      paths:
+        - .sccache
+  before_script:
+    - brew install sccache zstd
+    - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --no-modify-path
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - rustup show
+  script:
+    - scripts/package.sh macos
+    - sccache --show-stats || true
+  artifacts:
+    paths:
+      - target/dist/
+    # The package job collects these.
+    expire_in: 1 day
+
 # Collects the files of the jobs above and adds SHA256SUMS. The release jobs
 # link to this job's artifacts by its name.
 package:
@@ -278,6 +302,8 @@ package:
   image: alpine:$ALPINE_VERSION
   needs:
     - job: package-target
+      artifacts: true
+    - job: package-macos
       artifacts: true
     - job: package-source
       artifacts: true

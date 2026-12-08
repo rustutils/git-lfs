@@ -2,30 +2,35 @@
 #
 # Builds the release files into target/dist/.
 #
-#   scripts/package.sh all            everything, after clearing target/dist
+#   scripts/package.sh all            everything this host can build, after
+#                                     clearing target/dist
+#   scripts/package.sh macos          the bundles for both macOS targets
 #   scripts/package.sh source         the source tarball, with the man pages
 #   scripts/package.sh target TRIPLE  the bundles for one target
 #   scripts/package.sh checksums      SHA256SUMS for the files in target/dist
 #
-# Targets are cross-compiled with cargo-zigbuild. Linux and macOS get a
-# tarball laid out under bin/ and share/, so it untars into ~/.local or
-# /usr/local. Linux also gets a .deb and an .rpm. Windows gets a zip.
+# The Linux and Windows targets are cross-compiled with cargo-zigbuild. The
+# macOS targets link Apple's Security framework, so they're built on a Mac,
+# with cargo alone. Linux and macOS get a tarball laid out under bin/ and
+# share/, so it untars into ~/.local or /usr/local. Linux also gets a .deb
+# and an .rpm. Windows gets a zip.
 #
-# Requires: cargo-zigbuild, zig, zstd, zip, cargo-deb, cargo-generate-rpm.
+# Requires: zstd. For Linux and Windows also cargo-zigbuild, zig, zip,
+# cargo-deb and cargo-generate-rpm. For macOS, Xcode's command line tools.
 
 set -euo pipefail
 
-TARGETS=(
+CROSS_TARGETS=(
     x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-    x86_64-apple-darwin aarch64-apple-darwin
     x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 )
+MACOS_TARGETS=(x86_64-apple-darwin aarch64-apple-darwin)
 DIST=target/dist
 
 cd "$(dirname "$0")/.."
 
 usage() {
-    sed -n '3,9s/^# \{0,1\}//p' "$0" >&2
+    sed -n '3,10s/^# \{0,1\}//p' "$0" >&2
     exit 2
 }
 
@@ -89,7 +94,19 @@ target() {
     man_pages
     mkdir -p "$DIST"
     rustup target add "$target"
-    cargo zigbuild -p git-lfs --release --locked --target "$target"
+    case $target in
+        *-apple-darwin)
+            if [ "$(uname -s)" != Darwin ]; then
+                echo "$target needs a Mac:" \
+                    "run scripts/package.sh macos there" >&2
+                exit 1
+            fi
+            cargo build -p git-lfs --release --locked --target "$target"
+            ;;
+        *)
+            cargo zigbuild -p git-lfs --release --locked --target "$target"
+            ;;
+    esac
 
     case $target in
         *-linux-musl)
@@ -116,16 +133,32 @@ target() {
 checksums() {
     cd "$DIST"
     rm -f SHA256SUMS
-    sha256sum -- * > SHA256SUMS
+    # macOS has shasum, which writes the same format.
+    if command -v sha256sum > /dev/null; then
+        sha256sum -- * > SHA256SUMS
+    else
+        shasum -a 256 -- * > SHA256SUMS
+    fi
 }
 
 case ${1:-} in
     all)
         [ $# -eq 1 ] || usage
         rm -rf "$DIST"
-        source_tarball
-        for t in "${TARGETS[@]}"; do target "$t"; done
+        if [ "$(uname -s)" = Darwin ]; then
+            for t in "${MACOS_TARGETS[@]}"; do target "$t"; done
+        else
+            source_tarball
+            for t in "${CROSS_TARGETS[@]}"; do target "$t"; done
+            echo "The macOS bundles are missing: build them on a Mac with" \
+                "scripts/package.sh macos, then run" \
+                "scripts/package.sh checksums." >&2
+        fi
         checksums
+        ;;
+    macos)
+        [ $# -eq 1 ] || usage
+        for t in "${MACOS_TARGETS[@]}"; do target "$t"; done
         ;;
     source)
         [ $# -eq 1 ] || usage
