@@ -25,6 +25,11 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   system's reason on the next line, in more commands: `track`, `install`,
   `uninstall`, `clone`, `dedup`, `logs clear`, `merge-driver`, `pointer`
   and `migrate import --no-rewrite`.
+- A server's certificate is checked against the operating system's
+  certificates, as upstream does. It used to be checked against a list built
+  into the binary, so a CA installed on the system needed `http.sslCAInfo`.
+  A system with no certificates installed, such as a minimal container, now
+  needs them, or `http.sslCAInfo`.
 - An extension's priority can be above 9. Such an extension used to be
   ignored.
 - Two extensions with the same priority are an error, as in upstream:

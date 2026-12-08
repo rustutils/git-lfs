@@ -20,6 +20,7 @@ base64           = { workspace = true }
 flate2           = { workspace = true }
 percent-encoding = { workspace = true }
 reqwest          = { workspace = true }
+rustls           = { workspace = true }
 serde            = { workspace = true }
 serde_json       = { workspace = true }
 serde_urlencoded = "0.7"

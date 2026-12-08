@@ -2,7 +2,6 @@
 
 use std::time::SystemTime;
 
-use rsa::rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
 use crate::http::{Request, Resp, add_header, json_line, lfs_error, not_found, respond, status};
@@ -214,7 +213,7 @@ fn create(state: &State, req: &Request, repo: &str) -> Resp {
         return json(LockResponse::message(message));
     }
     let mut id = [0u8; 20];
-    OsRng.fill_bytes(&mut id);
+    fastrand::fill(&mut id);
     let now = SystemTime::now();
     let lock = Lock {
         id: hex(&id),

@@ -34,11 +34,22 @@ async fn batch(client: &reqwest::Client, server: &Server, operation: &str, data:
         .unwrap()
 }
 
+/// Give the process the rustls provider reqwest builds its clients with.
+fn install_provider() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+fn client() -> reqwest::Client {
+    install_provider();
+    reqwest::Client::new()
+}
+
 #[tokio::test]
 async fn uploaded_objects_can_be_downloaded() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path()).unwrap();
-    let client = reqwest::Client::new();
+    let client = client();
     let data = b"hello";
 
     let upload = batch(&client, &server, "upload", data).await;
@@ -76,7 +87,7 @@ async fn uploaded_objects_can_be_downloaded() {
 async fn missing_objects_are_errors_in_the_batch() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path()).unwrap();
-    let resp = batch(&reqwest::Client::new(), &server, "download", b"nope").await;
+    let resp = batch(&client(), &server, "download", b"nope").await;
     assert_eq!(resp["objects"][0]["error"]["code"], 404);
 }
 
@@ -84,7 +95,7 @@ async fn missing_objects_are_errors_in_the_batch() {
 async fn lfs_requests_need_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path()).unwrap();
-    let resp = reqwest::Client::new()
+    let resp = client()
         .post(format!("{}/repo.git/info/lfs/objects/batch", server.url()))
         .header("Accept", LFS_JSON)
         .send()
@@ -103,7 +114,7 @@ async fn tls_port_serves_https_and_plain_http() {
     let server = Server::start(dir.path()).unwrap();
     let cert = reqwest::Certificate::from_pem(server.cert_pem().as_bytes()).unwrap();
     let client = reqwest::Client::builder()
-        .add_root_certificate(cert)
+        .tls_certs_merge([cert])
         .build()
         .unwrap();
     let https = client
@@ -128,16 +139,17 @@ async fn client_cert_server_requires_a_client_cert() {
     let server = Server::start(dir.path()).unwrap();
     let cert = reqwest::Certificate::from_pem(server.cert_pem().as_bytes()).unwrap();
     let url = format!("{}/status", server.client_cert_url());
+    install_provider();
 
     let without = reqwest::Client::builder()
-        .add_root_certificate(cert.clone())
+        .tls_certs_merge([cert.clone()])
         .build()
         .unwrap();
     assert!(without.get(&url).send().await.is_err());
 
     let identity = format!("{}{}", server.client_cert_pem(), server.client_key_pem());
     let with = reqwest::Client::builder()
-        .add_root_certificate(cert)
+        .tls_certs_merge([cert])
         .identity(reqwest::Identity::from_pem(identity.as_bytes()).unwrap())
         .build()
         .unwrap();
@@ -148,7 +160,7 @@ async fn client_cert_server_requires_a_client_cert() {
 async fn cut_short_download_ends_the_connection() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path()).unwrap();
-    let client = reqwest::Client::new();
+    let client = client();
     // These contents make the server stop the download halfway.
     let data = b"storage-download-retry-range";
 

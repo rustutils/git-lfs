@@ -8,11 +8,10 @@ use base64::Engine as _;
 use md5::{Digest, Md5};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256, SanType,
+    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, PKCS_RSA_SHA256, SanType,
 };
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use rsa::pkcs8::EncodePrivateKey;
-use rsa::rand_core::{OsRng, RngCore};
 
 /// What the servers present and what a client needs to talk to them.
 pub(crate) struct Certs {
@@ -62,7 +61,10 @@ impl Certs {
             SanType::DnsName("example.com".try_into()?),
             SanType::DnsName("*.example.com".try_into()?),
         ];
-        let server_cert = server.signed_by(&server_key, &server_ca_cert, &server_ca_key)?;
+        let server_cert = server.signed_by(
+            &server_key,
+            &Issuer::from_params(&server_ca, &server_ca_key),
+        )?;
 
         let ca_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?;
         let mut ca = CertificateParams::default();
@@ -80,7 +82,7 @@ impl Certs {
 
         // The client key is RSA, written as PKCS #1, as upstream's is: that's
         // the format the encrypted key tests exercise.
-        let rsa_key = rsa::RsaPrivateKey::new(&mut OsRng, 2048)
+        let rsa_key = rsa::PrivateKey::new(&mut getrandom::SysRng, 2048)
             .map_err(|_| rcgen::Error::KeyGenerationUnavailable)?;
         let pkcs8 = rsa_key
             .to_pkcs8_der()
@@ -94,7 +96,7 @@ impl Certs {
         client.distinguished_name = organization("Yhat, Inc.");
         client.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
-        let client_cert = client.signed_by(&client_key, &ca_cert, &ca_key)?;
+        let client_cert = client.signed_by(&client_key, &Issuer::from_params(&ca, &ca_key))?;
 
         Ok(Self {
             server_ca_der: server_ca_cert.der().to_vec(),
@@ -127,7 +129,7 @@ fn organization(name: &str) -> DistinguishedName {
 /// the IV. The IV is written in uppercase hex, which GnuTLS 3.7 requires.
 fn encrypt_legacy_pem(der: &[u8], passphrase: &[u8]) -> String {
     let mut iv = [0u8; 16];
-    OsRng.fill_bytes(&mut iv);
+    fastrand::fill(&mut iv);
     let mut md5 = Md5::new();
     md5.update(passphrase);
     md5.update(&iv[..8]);

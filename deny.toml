@@ -8,11 +8,7 @@ all-features = true
 # For the others, we'd have to wait for a release of the crate between.
 unmaintained = "workspace"
 yanked = "deny"
-ignore = [
-    # The Marvin attack on rsa, which has no fixed release. Only the test
-    # server uses rsa, through rcgen, and it's never published.
-    { id = "RUSTSEC-2023-0071", reason = "only in the test server" },
-]
+ignore = []
 
 [licenses]
 # Licenses that are compatible with shipping the binary under MIT.

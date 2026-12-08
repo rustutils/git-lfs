@@ -68,7 +68,7 @@ fn main() {
         .enable_all()
         .build()
         .expect("runtime");
-    let client = reqwest::Client::new();
+    let client = git_lfs_api::http_client();
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         let req: Request = match serde_json::from_str(&line) {

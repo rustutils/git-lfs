@@ -228,10 +228,10 @@ fn build_with(
         _ => None,
     };
     if let Some(config) = pinned {
-        builder = builder.use_preconfigured_tls(config);
+        builder = builder.tls_backend_preconfigured(config);
     } else {
         if opts.ssl_verify == Some(false) {
-            builder = builder.danger_accept_invalid_certs(true);
+            builder = builder.tls_danger_accept_invalid_certs(true);
         }
         if let Some(identity) = identity {
             let identity = reqwest::Identity::from_pem(&identity_pem(&identity)).map_err(|e| {
@@ -398,7 +398,7 @@ fn pinned_cert_config(
     }
 
     // rustls deprecates its ring provider, which lacks post-quantum key
-    // exchange. reqwest uses ring too, so they move together: see NOTES.md.
+    // exchange. See NOTES.md.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = rustls::RootCertStore::empty();

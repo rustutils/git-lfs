@@ -20,7 +20,7 @@ git-lfs-git     = { workspace = true }
 git-lfs-store   = { workspace = true }
 git-lfs-pointer = { workspace = true, features = ["serde"] }
 
-fastrand   = "2"
+fastrand   = { workspace = true }
 flate2     = { workspace = true }
 futures    = { workspace = true }
 reqwest    = { workspace = true }

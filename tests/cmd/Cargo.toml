@@ -10,6 +10,7 @@ license.workspace      = true
 publish                = false
 
 [dependencies]
+git-lfs-api      = { workspace = true }
 git-lfs-pointer  = { workspace = true }
 git-lfs-store    = { workspace = true }
 lfstest-server   = { workspace = true }

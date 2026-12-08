@@ -301,5 +301,6 @@ come from reading the code.
 - **Retries.** Every HTTP error except decode errors is retried.
 - **Post-quantum key exchange.** rustls deprecates its ring provider since
   0.23.48, because ring has no post-quantum key exchange. The client and the
-  test server use it, and so does reqwest. Moving to aws-lc-rs adds a C
-  library to the build of every release target.
+  test server use it. reqwest 0.13 defaults to aws-lc-rs, and we build it
+  without a provider and install ring at startup. Moving to aws-lc-rs adds
+  a C library to the build of every release target.

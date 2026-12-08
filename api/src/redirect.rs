@@ -33,6 +33,10 @@ pub fn user_agent() -> String {
 
 /// A `reqwest::Client` that leaves redirects to [`send_with_redirects`].
 pub fn http_client() -> Client {
+    // reqwest takes the process's rustls provider and has none of its
+    // own. This keeps one that's already installed.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     Client::builder()
         .user_agent(user_agent())
         .redirect(reqwest::redirect::Policy::none())

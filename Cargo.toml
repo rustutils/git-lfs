@@ -69,14 +69,15 @@ cbc            = "0.2"
 md-5           = "0.11"
 ruzstd         = "0.9"
 rustls         = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
-base64         = "0.22"
+base64         = "0.23"
+fastrand       = "2"
 flate2         = "1"
 tempfile       = "3"
-gix-attributes = "0.32"
-gix-glob       = "0.25"
+gix-attributes = "0.38"
+gix-glob       = "0.30"
 bstr           = "1"
 clap           = { version = "4", features = ["derive", "string"] }
-clap_mangen    = "0.2"
+clap_mangen    = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
@@ -85,7 +86,7 @@ sha2        = "0.11"
 tokio       = { version = "1" }
 tokio-util  = { version = "0.7", default-features = false }
 futures     = { version = "0.3", default-features = false, features = ["std"] }
-reqwest     = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "charset", "http2", "stream", "cookies"] }
+reqwest     = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "charset", "http2", "stream", "cookies"] }
 url         = "2"
 libc        = "0.2"
 percent-encoding = "2"

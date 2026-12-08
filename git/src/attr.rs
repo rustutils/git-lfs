@@ -57,13 +57,15 @@ impl AttrSet {
     pub fn empty() -> Self {
         let mut collection = MetadataCollection::default();
         let mut search = Search::default();
-        search.add_patterns_buffer(
-            b"[attr]binary -diff -merge -text",
-            "[builtin]".into(),
-            None,
-            &mut collection,
-            true,
-        );
+        search
+            .add_patterns_buffer(
+                b"[attr]binary -diff -merge -text",
+                "[builtin]".into(),
+                None,
+                &mut collection,
+                true,
+            )
+            .expect("patterns without a root always load");
         let mut macros = HashMap::new();
         macros.insert(
             "binary".to_owned(),
@@ -80,13 +82,15 @@ impl AttrSet {
     pub fn from_buffer(bytes: &[u8]) -> Self {
         let mut me = Self::empty();
         let rewritten = me.intake_buffer(bytes);
-        me.search.add_patterns_buffer(
-            &rewritten,
-            "<memory>".into(),
-            None,
-            &mut me.collection,
-            true,
-        );
+        me.search
+            .add_patterns_buffer(
+                &rewritten,
+                "<memory>".into(),
+                None,
+                &mut me.collection,
+                true,
+            )
+            .expect("patterns without a root always load");
         me
     }
 
@@ -106,13 +110,15 @@ impl AttrSet {
             virtual_root.join(dir).join(".gitattributes")
         };
         let rewritten = self.intake_buffer(bytes);
-        self.search.add_patterns_buffer(
-            &rewritten,
-            source,
-            Some(&virtual_root),
-            &mut self.collection,
-            true,
-        );
+        self.search
+            .add_patterns_buffer(
+                &rewritten,
+                source,
+                Some(&virtual_root),
+                &mut self.collection,
+                true,
+            )
+            .expect("a directory given as a string is a valid Git path");
     }
 
     /// Load every `.gitattributes` under `repo_root`, plus the
@@ -147,19 +153,22 @@ impl AttrSet {
             // gix-glob strips `repo_root` from the file's parent to get the
             // directory its patterns are relative to, such as `sub/` for
             // `sub/.gitattributes`.
-            me.search.add_patterns_buffer(
-                &rewritten,
-                path,
-                Some(repo_root),
-                &mut me.collection,
-                true,
-            );
+            me.search
+                .add_patterns_buffer(
+                    &rewritten,
+                    path.clone(),
+                    Some(repo_root),
+                    &mut me.collection,
+                    true,
+                )
+                .map_err(|e| FileError::new(FileAction::Read, path, e))?;
         }
 
         // Added last, so it wins over every `.gitattributes`, as in Git.
         if let Some(rewritten) = info_patterns {
             me.search
-                .add_patterns_buffer(&rewritten, info, None, &mut me.collection, true);
+                .add_patterns_buffer(&rewritten, info, None, &mut me.collection, true)
+                .expect("patterns without a root always load");
         }
         Ok(me)
     }
