@@ -13,20 +13,19 @@
 //! - [`scan_index_pointers`] reads what's staged or changed relative to a
 //!   ref.
 //! - [`scan_previous_versions`] and [`scan_stashed`] read pointer text out
-//!   of `git log -p` instead of reading blobs.
+//!   of the diffs of commits instead of reading blobs.
 //! - [`scan_tree_blobs`] lists every blob in a tree, pointer or not.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git_lfs_pointer::{Extension, MAX_POINTER_SIZE, Oid, Pointer};
 
+use crate::backend::DiffSide;
 use crate::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
-use crate::child_stderr::Drain;
-use crate::{CommandError, Error, Repo};
+use crate::rev_list::Limits;
+use crate::{Error, Repo};
 
 /// One LFS pointer discovered by the scanner.
 #[derive(Debug, Clone)]
@@ -83,19 +82,17 @@ pub fn scan_pointers(
     include: &[&str],
     exclude: &[&str],
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan_pointers_with_args(repo, include, exclude, &[])
+    scan_pointers_within(repo, include, exclude, &Limits::default())
 }
 
-/// [`scan_pointers`] with extra `git rev-list` arguments.
-///
-/// See [`rev_list_with_args`](crate::rev_list::rev_list_with_args).
-pub fn scan_pointers_with_args(
+/// [`scan_pointers`] within `limits`.
+pub fn scan_pointers_within(
     repo: &Repo,
     include: &[&str],
     exclude: &[&str],
-    extra_cmdline_args: &[&str],
+    limits: &Limits,
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan(repo, include, exclude, extra_cmdline_args, &mut |_| {})
+    scan(repo, include, exclude, limits, &mut |_| {})
 }
 
 /// [`scan_pointers`], calling `found` with the number of LFS objects found
@@ -106,18 +103,17 @@ pub fn scan_pointers_reporting(
     exclude: &[&str],
     mut found: impl FnMut(usize),
 ) -> Result<Vec<PointerEntry>, Error> {
-    scan(repo, include, exclude, &[], &mut found)
+    scan(repo, include, exclude, &Limits::default(), &mut found)
 }
 
 fn scan(
     repo: &Repo,
     include: &[&str],
     exclude: &[&str],
-    extra_cmdline_args: &[&str],
+    limits: &Limits,
     found: &mut dyn FnMut(usize),
 ) -> Result<Vec<PointerEntry>, Error> {
-    let entries =
-        crate::rev_list::rev_list_with_args(repo.cwd(), include, exclude, extra_cmdline_args)?;
+    let entries = crate::rev_list::rev_list_within(repo, include, exclude, limits)?;
 
     let candidates = entries
         .into_iter()
@@ -318,22 +314,17 @@ fn ls_tree_blobs(repo: &Repo, reference: &str) -> Result<Vec<(String, String, Pa
 /// List the blobs in the tree of every commit in `range`, each path and
 /// blob pair once.
 fn scan_blobs_in_range(repo: &Repo, range: &str) -> Result<Vec<TreeBlob>, Error> {
-    let cwd = repo.cwd();
-    let intent = |source| Error::ReadTree {
-        reference: range.to_owned(),
-        source,
-    };
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args(["rev-list", range]);
-    let out = crate::error::checked_output(&mut command).map_err(intent)?;
+    let commits = repo
+        .backend()
+        .commits(&[range.into()], &[])
+        .map_err(|source| Error::ReadTree {
+            reference: range.to_owned(),
+            source,
+        })?;
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
     let mut all = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        let commit = line.trim();
-        if commit.is_empty() {
-            continue;
-        }
-        for blob in scan_tree_blobs_for_ref(repo, commit)? {
+    for commit in commits {
+        for blob in scan_tree_blobs_for_ref(repo, &commit)? {
             if seen.insert((blob.path.clone(), blob.blob_oid.clone())) {
                 all.push(blob);
             }
@@ -413,102 +404,34 @@ pub fn scan_index_pointers(repo: &Repo, reference: &str) -> Result<Vec<PointerEn
 /// `lfs/gitscanner_log.go`. Returns an empty list when there is no stash.
 /// The same LFS object can appear more than once.
 pub fn scan_stashed(repo: &Repo) -> Result<Vec<PointerEntry>, Error> {
-    let cwd = repo.cwd();
     let intent = |source| Error::ScanStash { source };
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--verify", "--quiet", "refs/stash"]);
-    let has_stash = crate::error::output(&mut command).map_err(intent)?;
-    match has_stash.status.code() {
-        Some(0) => {}
-        Some(1) => return Ok(Vec::new()),
-        _ => {
-            return Err(intent(CommandError::from_output(&command, &has_stash)));
-        }
-    }
-    let stash_shas: Vec<String> =
-        crate::run_git(cwd, &["log", "-g", "--format=%h", "refs/stash", "--"])
-            .map_err(intent)?
-            .lines()
-            .map(|l| l.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect();
-    if stash_shas.is_empty() {
+    let backend = repo.backend();
+    if backend
+        .resolve("refs/stash".as_ref())
+        .map_err(intent)?
+        .is_none()
+    {
         return Ok(Vec::new());
     }
+    let stashes = backend.reflog("refs/stash").map_err(intent)?;
+    if stashes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let revs: Vec<String> = stashes.iter().map(|sha| format!("{sha}^..{sha}")).collect();
     // A stash entry is a merge commit whose first parent is HEAD at
     // stash time. Its other parents are the index commit and, with
-    // `git stash -u`, the untracked files commit. The first pass, with
-    // `-m --first-parent`, diffs the stash commit against HEAD. The
-    // second pass skips merge diffs, so it shows the index and untracked
-    // commits.
+    // `git stash -u`, the untracked files commit. The first pass diffs
+    // the stash commit against HEAD. The second pass skips merge diffs,
+    // so it shows the index and untracked commits.
     let mut entries: Vec<PointerEntry> = Vec::new();
-    for extra in [&["-m", "--first-parent"][..], &[][..]] {
-        let mut command = Command::new("git");
-        command.arg("-C").arg(cwd).arg("log").args(extra);
-        command.args(LOG_ARGS);
-        command.args(stash_shas.iter().map(|sha| format!("{sha}^..{sha}")));
-        // Upstream's `scanStashed` ignores the exit status too.
-        let log = scan_log(&mut command, LogDiffDirection::Additions).map_err(intent)?;
+    for first_parent in [true, false] {
+        // Upstream's `scanStashed` ignores a failure too.
+        let log = backend
+            .log_pointers(&revs, None, first_parent, DiffSide::Added)
+            .map_err(intent)?;
         entries.extend(log.entries);
     }
     Ok(entries)
-}
-
-/// The `git log` arguments that print what [`LogScanner`] reads: the
-/// diffs that touch a pointer's `oid` line, with enough context to hold
-/// the rest of the pointer.
-const LOG_ARGS: [&str; 8] = [
-    "--no-ext-diff",
-    "--no-textconv",
-    "--color=never",
-    "-G",
-    "oid sha256:",
-    "-p",
-    "-U12",
-    "--format=lfs-commit-sha: %H %P",
-];
-
-/// The pointers in a `git log -p` run.
-struct ScannedLog {
-    entries: Vec<PointerEntry>,
-    status: std::process::ExitStatus,
-    /// What `git log` wrote to stderr.
-    stderr: String,
-}
-
-/// Run `command`, a `git log -p` with [`LogScanner`]'s format, and collect
-/// the pointers on the `direction` side of its diffs.
-fn scan_log(
-    command: &mut Command,
-    direction: LogDiffDirection,
-) -> Result<ScannedLog, CommandError> {
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| CommandError::spawn(command, e))?;
-    let mut stderr = Drain::start(&mut child);
-    let stdout = child.stdout.take().expect("piped");
-    let mut parser = LogScanner::new(direction);
-    let mut entries = Vec::new();
-    for line in BufReader::new(stdout).lines() {
-        let line = line.map_err(|e| CommandError::io(command, e))?;
-        if let Some(entry) = parser.feed(&line) {
-            entries.push(entry);
-        }
-    }
-    if let Some(entry) = parser.flush() {
-        entries.push(entry);
-    }
-    let status = child.wait().map_err(|e| CommandError::io(command, e))?;
-    Ok(ScannedLog {
-        entries,
-        status,
-        stderr: stderr.finish(),
-    })
 }
 
 /// Find the LFS pointers that commits on `reference` since `since`
@@ -523,7 +446,6 @@ pub fn scan_previous_versions(
     reference: &str,
     since: SystemTime,
 ) -> Result<Vec<PointerEntry>, Error> {
-    let cwd = repo.cwd();
     let intent = |source| Error::ScanHistory {
         reference: reference.to_owned(),
         source,
@@ -532,171 +454,19 @@ pub fn scan_previous_versions(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let since_arg = format!("--since=@{since_unix}");
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).arg("log").args(LOG_ARGS);
-    command.args([&since_arg, reference]);
-    let log = scan_log(&mut command, LogDiffDirection::Deletions).map_err(intent)?;
-    if !log.status.success() {
-        return Err(intent(CommandError::exited(
-            &command,
-            log.status.code(),
-            &log.stderr,
-        )));
+    let log = repo
+        .backend()
+        .log_pointers(
+            &[reference.to_owned()],
+            Some(since_unix),
+            false,
+            DiffSide::Removed,
+        )
+        .map_err(intent)?;
+    if let Some(failure) = log.failure {
+        return Err(intent(failure));
     }
     Ok(log.entries)
-}
-
-/// Which side of a unified diff to capture pointer bodies from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LogDiffDirection {
-    /// `+` lines, the file's state after the commit.
-    Additions,
-    /// `-` lines, the file's state before the commit.
-    Deletions,
-}
-
-/// Parser for `git log -p --format=lfs-commit-sha: %H %P` output, fed one
-/// line at a time.
-///
-/// Mirrors upstream's `logScanner` in `lfs/gitscanner_log.go`.
-struct LogScanner {
-    direction: LogDiffDirection,
-    /// Path of the file being diffed, or `None` before the first file
-    /// header or when the header couldn't be parsed.
-    current_filename: Option<String>,
-    /// Pointer lines seen so far for the current file, without their diff
-    /// marker.
-    pointer_data: Vec<u8>,
-}
-
-impl LogScanner {
-    fn new(direction: LogDiffDirection) -> Self {
-        Self {
-            direction,
-            current_filename: None,
-            pointer_data: Vec::new(),
-        }
-    }
-
-    /// Feed one line of output.
-    ///
-    /// At a commit or file header, returns the previous file's pointer if
-    /// it parsed.
-    fn feed(&mut self, line: &str) -> Option<PointerEntry> {
-        if line.starts_with("lfs-commit-sha: ") {
-            return self.flush();
-        }
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            let entry = self.flush();
-            self.current_filename = parse_diff_git_header(rest, self.direction);
-            return entry;
-        }
-        if let Some(rest) = line.strip_prefix("diff --cc ") {
-            let entry = self.flush();
-            self.current_filename = Some(rest.to_owned());
-            return entry;
-        }
-        if self.current_filename.is_some() && is_pointer_data_line(line, self.direction) {
-            self.pointer_data.extend_from_slice(&line.as_bytes()[1..]);
-            self.pointer_data.push(b'\n');
-        }
-        None
-    }
-
-    /// Parse the buffered lines as a pointer and clear the buffer.
-    ///
-    /// Call once more after the last line.
-    fn flush(&mut self) -> Option<PointerEntry> {
-        if self.pointer_data.is_empty() {
-            return None;
-        }
-        let parsed = Pointer::parse(&self.pointer_data);
-        let path = self.current_filename.as_ref().map(PathBuf::from);
-        self.pointer_data.clear();
-        let pointer = parsed.ok()?;
-        Some(PointerEntry {
-            oid: pointer.oid,
-            size: pointer.size,
-            paths: path.iter().cloned().collect(),
-            path,
-            canonical: pointer.canonical,
-            extensions: pointer.extensions,
-        })
-    }
-}
-
-/// Whether a diff line is a pointer line on the side `dir` reads.
-///
-/// Context lines count for both sides, since an edit usually changes only
-/// the `oid` and `size` lines. The callers ask for `-U12` so the rest of
-/// the pointer, extensions included, is in the context.
-fn is_pointer_data_line(line: &str, dir: LogDiffDirection) -> bool {
-    let mut chars = line.chars();
-    let Some(marker) = chars.next() else {
-        return false;
-    };
-    let dir_match = matches!(
-        (marker, dir),
-        ('+', LogDiffDirection::Additions) | ('-', LogDiffDirection::Deletions) | (' ', _)
-    );
-    if !dir_match {
-        return false;
-    }
-    let body = chars.as_str();
-    body.starts_with("version https://git-lfs")
-        || body.starts_with("oid sha256")
-        || body.starts_with("size")
-        || body.starts_with("ext-")
-}
-
-/// Get the path from the rest of a `diff --git a/<old> b/<new>` header.
-///
-/// Returns the new path for additions and the old path for deletions.
-/// Like upstream's `a\/(.+?)\s+"?b\/(.+)`, an unquoted old path ends at the
-/// first whitespace followed by `b/`, so paths may contain spaces. A path
-/// that Git quotes, for a control character or, unless `core.quotePath`
-/// is off, a non-ASCII one, is decoded, as upstream decodes it.
-fn parse_diff_git_header(rest: &str, dir: LogDiffDirection) -> Option<String> {
-    let rest = rest.trim();
-    let (old, new) = match rest.strip_prefix('"') {
-        Some(_) => match crate::attr::unquote(rest) {
-            Some((old, len)) => (old, side(rest[len..].trim_start())),
-            // Not one Git writes, or not UTF-8: keep it as it is.
-            None => split_unquoted(rest.strip_prefix('"')?)?,
-        },
-        None => split_unquoted(rest)?,
-    };
-    let path = match dir {
-        LogDiffDirection::Additions => new.strip_prefix("b/")?,
-        LogDiffDirection::Deletions => old.strip_prefix("a/")?,
-    };
-    Some(path.to_owned())
-}
-
-/// Split `a/<old> b/<new>`, with the old path unquoted, at the first
-/// whitespace followed by `b/` or `"b/`.
-fn split_unquoted(rest: &str) -> Option<(String, String)> {
-    let after_a = rest.strip_prefix("a/")?;
-    // Skip the first character: the old path can't be empty.
-    for (i, c) in after_a.char_indices().skip(1) {
-        if !c.is_whitespace() {
-            continue;
-        }
-        let tail = after_a[i..].trim_start();
-        if tail.starts_with("b/") || tail.starts_with("\"b/") {
-            return Some((format!("a/{}", &after_a[..i]), side(tail)));
-        }
-    }
-    None
-}
-
-/// The path `s` holds, decoded if Git quoted it.
-fn side(s: &str) -> String {
-    match crate::attr::unquote(s) {
-        Some((path, _)) if s.starts_with('"') => path,
-        _ => s.trim_end_matches('"').to_owned(),
-    }
 }
 
 #[cfg(test)]
@@ -845,173 +615,6 @@ mod tests {
             ),
             _ => panic!("expected Exited, got {err:?}"),
         }
-    }
-
-    fn feed_log<'a, I: IntoIterator<Item = &'a str>>(
-        dir: LogDiffDirection,
-        lines: I,
-    ) -> Vec<PointerEntry> {
-        let mut s = LogScanner::new(dir);
-        let mut out = Vec::new();
-        for line in lines {
-            if let Some(e) = s.feed(line) {
-                out.push(e);
-            }
-        }
-        if let Some(e) = s.flush() {
-            out.push(e);
-        }
-        out
-    }
-
-    #[test]
-    fn log_scanner_extracts_deleted_pointer_body() {
-        // Two commits: first adds the pointer (its old state at HEAD~1
-        // is empty), second replaces it with a different OID. The
-        // Deletions side captures the second diff's `-` lines = the
-        // pointer at HEAD~1.
-        let lines = [
-            "lfs-commit-sha: cccccccccccccccccccccccccccccccccccccccc bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "diff --git a/foo.bin b/foo.bin",
-            "@@ -1,3 +1,3 @@",
-            " version https://git-lfs.github.com/spec/v1",
-            "-oid sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "-size 100",
-            "+oid sha256:2222222222222222222222222222222222222222222222222222222222222222",
-            "+size 200",
-        ];
-        let out = feed_log(LogDiffDirection::Deletions, lines);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].size, 100);
-        assert_eq!(
-            out[0]
-                .path
-                .as_deref()
-                .map(|p| p.to_string_lossy().into_owned()),
-            Some("foo.bin".to_owned())
-        );
-    }
-
-    #[test]
-    fn log_scanner_handles_multi_file_commit() {
-        let lines = [
-            "lfs-commit-sha: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "diff --git a/a.bin b/a.bin",
-            " version https://git-lfs.github.com/spec/v1",
-            "-oid sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "-size 1",
-            "+oid sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "+size 2",
-            "diff --git a/b.bin b/b.bin",
-            " version https://git-lfs.github.com/spec/v1",
-            "-oid sha256:3333333333333333333333333333333333333333333333333333333333333333",
-            "-size 3",
-            "+oid sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "+size 4",
-        ];
-        let out = feed_log(LogDiffDirection::Deletions, lines);
-        assert_eq!(out.len(), 2);
-        assert_eq!(out[0].size, 1);
-        assert_eq!(out[1].size, 3);
-    }
-
-    #[test]
-    fn log_scanner_skips_non_pointer_diffs() {
-        // The pointer-data regex only matches lines starting with one
-        // of the four LFS keywords, so random source-file edits don't
-        // accumulate.
-        let lines = [
-            "lfs-commit-sha: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "diff --git a/main.c b/main.c",
-            "-int old() { return 1; }",
-            "+int new() { return 2; }",
-        ];
-        let out = feed_log(LogDiffDirection::Deletions, lines);
-        assert!(out.is_empty(), "got {out:?}");
-    }
-
-    #[test]
-    fn parse_diff_git_header_picks_correct_side() {
-        let h = "a/foo.bin b/foo.bin";
-        assert_eq!(
-            parse_diff_git_header(h, LogDiffDirection::Additions).as_deref(),
-            Some("foo.bin")
-        );
-        assert_eq!(
-            parse_diff_git_header(h, LogDiffDirection::Deletions).as_deref(),
-            Some("foo.bin")
-        );
-        // Rename: paths differ, and deletions sees the old name.
-        let renamed = "a/old.bin b/new.bin";
-        assert_eq!(
-            parse_diff_git_header(renamed, LogDiffDirection::Additions).as_deref(),
-            Some("new.bin")
-        );
-        assert_eq!(
-            parse_diff_git_header(renamed, LogDiffDirection::Deletions).as_deref(),
-            Some("old.bin")
-        );
-    }
-
-    #[test]
-    fn parse_diff_git_header_decodes_quoted_paths() {
-        let h = r#""a/r\303\251publique.dat" "b/r\303\251publique.dat""#;
-        for dir in [LogDiffDirection::Additions, LogDiffDirection::Deletions] {
-            assert_eq!(
-                parse_diff_git_header(h, dir).as_deref(),
-                Some("république.dat")
-            );
-        }
-        // A rename from a plain name to one Git quotes.
-        let renamed = r#"a/old name.dat "b/tab\there.dat""#;
-        assert_eq!(
-            parse_diff_git_header(renamed, LogDiffDirection::Additions).as_deref(),
-            Some("tab\there.dat")
-        );
-        assert_eq!(
-            parse_diff_git_header(renamed, LogDiffDirection::Deletions).as_deref(),
-            Some("old name.dat")
-        );
-    }
-
-    #[test]
-    fn parse_diff_git_header_allows_spaces_in_paths() {
-        let h = "a/my file.bin b/my file.bin";
-        assert_eq!(
-            parse_diff_git_header(h, LogDiffDirection::Additions).as_deref(),
-            Some("my file.bin")
-        );
-        assert_eq!(
-            parse_diff_git_header(h, LogDiffDirection::Deletions).as_deref(),
-            Some("my file.bin")
-        );
-    }
-
-    #[test]
-    fn log_scanner_finds_pointer_in_path_with_spaces() {
-        let lines = [
-            "lfs-commit-sha: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "diff --git a/my file.bin b/my file.bin",
-            " version https://git-lfs.github.com/spec/v1",
-            "-oid sha256:1111111111111111111111111111111111111111111111111111111111111111",
-            "-size 1",
-            "+oid sha256:2222222222222222222222222222222222222222222222222222222222222222",
-            "+size 2",
-        ];
-        let out = feed_log(LogDiffDirection::Deletions, lines);
-        assert_eq!(out.len(), 1, "{out:?}");
-        assert_eq!(out[0].path.as_deref(), Some(Path::new("my file.bin")));
-    }
-
-    #[test]
-    fn scan_log_reads_a_lot_of_stderr() {
-        use crate::child_stderr::tests::{noisy, within_ten_seconds};
-        let log = within_ten_seconds(|| {
-            scan_log(&mut noisy("exit 3"), LogDiffDirection::Additions).unwrap()
-        });
-        assert_eq!(log.status.code(), Some(3));
-        assert!(log.entries.is_empty());
-        assert!(!log.stderr.is_empty());
     }
 
     #[test]

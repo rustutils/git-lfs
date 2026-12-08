@@ -1,21 +1,24 @@
 //! The backend that runs `git`.
 
-use std::ffi::OsStr;
-use std::io::{Read, Write};
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use super::{Backend, HeaderReader, ObjectReader};
+use super::{Backend, DiffSide, HeaderReader, LogPointers, ObjectReader};
 use crate::config::{ConfigList, parse_list_entries};
 use crate::diff_index::DiffEntry;
 use crate::error::{checked_output, output};
 use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
+use crate::rev_list::{Limits, RevListEntry};
 use crate::{CommandError, Error};
 
 mod cat_file;
 mod diff_index;
+mod log;
 
 /// Runs `git -C <dir>` for each operation.
 #[derive(Debug, Clone)]
@@ -56,6 +59,22 @@ impl Shell {
         command.arg("-C").arg(&self.top);
         command
     }
+}
+
+/// The arguments for `limits`, for `git rev-list` and `git log`.
+fn limit_args(limits: &Limits) -> Vec<String> {
+    let mut args = Vec::new();
+    if limits.all {
+        args.push("--all".to_owned());
+    }
+    if limits.no_walk {
+        args.push("--no-walk".to_owned());
+    }
+    if let Some(remote) = &limits.not_remote {
+        args.push("--not".to_owned());
+        args.push(format!("--remotes={remote}"));
+    }
+    args
 }
 
 /// The paths in NUL-separated output, with their bytes kept on Unix.
@@ -598,6 +617,157 @@ impl Backend for Shell {
         let out = checked_output(&mut command)?;
         Ok(!out.stdout.trim_ascii().is_empty())
     }
+
+    fn rev_list_objects(
+        &self,
+        include: &[&str],
+        exclude: &[&str],
+        limits: &Limits,
+    ) -> Result<Vec<RevListEntry>, CommandError> {
+        let mut command = self.git();
+        command.args(["rev-list", "--objects", "--do-walk"]);
+        // On the command line, unlike the refs, so they show up in the
+        // `GIT_TRACE` output. t-pre-push.sh looks for
+        // `--not --remotes=origin` there.
+        command.args(limit_args(limits));
+        command.args(["--stdin", "--"]);
+        // Inherit stderr so `GIT_TRACE` output reaches the user. The cost
+        // is that git's error message doesn't make it into our error.
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .map_err(|e| CommandError::spawn(&command, e))?;
+        let io = |e| CommandError::io(&command, e);
+
+        {
+            // Refs on stdin, so a long list can't overflow the command
+            // line.
+            let mut stdin = child.stdin.take().expect("piped");
+            for r in include {
+                writeln!(stdin, "{r}").map_err(io)?;
+            }
+            for r in exclude {
+                writeln!(stdin, "^{r}").map_err(io)?;
+            }
+            // Close stdin so rev-list starts walking.
+        }
+
+        let stdout = child.stdout.take().expect("piped");
+        let mut entries = Vec::new();
+        for line in BufReader::new(stdout).split(b'\n') {
+            let line = line.map_err(io)?;
+            if line.is_empty() {
+                continue;
+            }
+            entries.push(parse_rev_list_line(&line));
+        }
+
+        let status = child.wait().map_err(io)?;
+        if !status.success() {
+            // Its stderr went to the user's terminal.
+            return Err(CommandError::exited(&command, status.code(), ""));
+        }
+        Ok(entries)
+    }
+
+    fn commits(
+        &self,
+        include: &[OsString],
+        exclude: &[OsString],
+    ) -> Result<Vec<String>, CommandError> {
+        let mut command = self.git();
+        command.arg("rev-list");
+        command.args(include);
+        command.args(exclude.iter().map(|r| {
+            let mut not = OsString::from("^");
+            not.push(r);
+            not
+        }));
+        command.arg("--");
+        let out = checked_output(&mut command)?;
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn changed_paths(
+        &self,
+        include: &[&str],
+        exclude: &[&str],
+        limits: &Limits,
+    ) -> Result<Vec<String>, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["log", "-z", "--pretty=format:", "--name-only"])
+            .args(include);
+        if !exclude.is_empty() {
+            command.arg("--not").args(exclude);
+        }
+        // `--` so a file named like a ref isn't taken as a path.
+        command.args(limit_args(limits)).arg("--");
+        let out = checked_output(&mut command)?;
+        let paths: BTreeSet<String> = out
+            .stdout
+            .split(|&b| b == 0)
+            .map(|raw| String::from_utf8_lossy(raw).trim().to_owned())
+            .filter(|path| !path.is_empty())
+            .collect();
+        Ok(paths.into_iter().collect())
+    }
+
+    fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError> {
+        Ok(
+            crate::run_git(&self.cwd, &["log", "-g", "--format=%h", name, "--"])?
+                .lines()
+                .map(|l| l.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect(),
+        )
+    }
+
+    fn log_pointers(
+        &self,
+        revs: &[String],
+        since: Option<i64>,
+        first_parent: bool,
+        side: DiffSide,
+    ) -> Result<LogPointers, CommandError> {
+        let mut command = self.git();
+        command.arg("log");
+        if first_parent {
+            command.args(["-m", "--first-parent"]);
+        }
+        command.args(log::LOG_ARGS);
+        if let Some(since) = since {
+            command.arg(format!("--since=@{since}"));
+        }
+        command.args(revs);
+        let scanned = log::scan_log(&mut command, side)?;
+        let failure = (!scanned.status.success())
+            .then(|| CommandError::exited(&command, scanned.status.code(), &scanned.stderr));
+        Ok(LogPointers {
+            entries: scanned.entries,
+            failure,
+        })
+    }
+}
+
+/// Parse a line of `git rev-list --objects`: an ID, and for a tree or a
+/// blob, a space and its path.
+fn parse_rev_list_line(line: &[u8]) -> RevListEntry {
+    let (oid, name) = match line.iter().position(|b| *b == b' ') {
+        Some(space) => (&line[..space], Some(&line[space + 1..])),
+        None => (line, None),
+    };
+    RevListEntry {
+        oid: String::from_utf8_lossy(oid).into_owned(),
+        name: name.map(crate::path_from_bytes),
+    }
 }
 
 /// Parse `git worktree list --porcelain`, whose lines end in `end`: NUL
@@ -646,6 +816,19 @@ fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_line_commit_only() {
+        let e = parse_rev_list_line(b"1234567");
+        assert_eq!(e.oid, "1234567");
+        assert!(e.name.is_none());
+    }
+    #[test]
+    fn parse_line_blob_with_path() {
+        let e = parse_rev_list_line(b"1234567 path/to/file.bin");
+        assert_eq!(e.oid, "1234567");
+        assert_eq!(e.name.as_deref(), Some(Path::new("path/to/file.bin")));
+    }
 
     #[test]
     fn worktree_list_parses_with_and_without_nul() {

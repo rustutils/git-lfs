@@ -30,9 +30,10 @@ use std::collections::HashSet;
 use std::time::SystemTime;
 
 use git_lfs_git::fetch_prune::FetchPruneConfig;
+use git_lfs_git::rev_list::Limits;
 use git_lfs_git::scanner::{
-    scan_index_pointers, scan_pointers, scan_pointers_with_args, scan_previous_versions,
-    scan_stashed, scan_tree,
+    scan_index_pointers, scan_pointers, scan_pointers_within, scan_previous_versions, scan_stashed,
+    scan_tree,
 };
 use git_lfs_pointer::Oid;
 
@@ -275,7 +276,7 @@ fn verify_prunable(
 /// Every LFS object referenced from any ref, like upstream's
 /// `gitscanner.ScanAll`.
 fn scan_reachable_pointers(repo: &git_lfs_git::Repo) -> Result<HashSet<Oid>, PruneError> {
-    let entries = scan_pointers_with_args(repo, &[], &[], &["--all"])?;
+    let entries = scan_pointers_within(repo, &[], &[], &Limits::all())?;
     Ok(entries.into_iter().map(|e| e.oid).collect())
 }
 

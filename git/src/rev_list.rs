@@ -1,18 +1,15 @@
-//! List the objects reachable from some refs but not others.
+//! List the objects or commits reachable from some refs but not others.
 //!
-//! [`rev_list`] runs `git rev-list --objects` and returns every commit,
-//! tree, and blob it prints. [`scanner`](crate::scanner) uses it to find
-//! the blobs that might be LFS pointers.
+//! [`rev_list`] returns every commit, tree, and blob in the walk.
+//! [`scanner`](crate::scanner) uses it to find the blobs that might be
+//! LFS pointers.
 
-use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
 
-use crate::{CommandError, Error};
+use crate::{CommandError, Error, Repo};
 
-/// One object printed by `git rev-list --objects`.
+/// One object from [`rev_list`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RevListEntry {
@@ -24,184 +21,108 @@ pub struct RevListEntry {
     pub name: Option<PathBuf>,
 }
 
+/// What a walk covers, besides the refs it starts from and stops at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limits {
+    /// Start from every ref as well.
+    pub all: bool,
+    /// Only the commits given, not their history.
+    pub no_walk: bool,
+    /// Stop at the remote-tracking branches of this remote.
+    pub not_remote: Option<String>,
+}
+
+impl Limits {
+    /// Start from every ref as well.
+    pub fn all() -> Self {
+        Self {
+            all: true,
+            ..Self::default()
+        }
+    }
+
+    /// Only the commits given, not their history.
+    pub fn no_walk() -> Self {
+        Self {
+            no_walk: true,
+            ..Self::default()
+        }
+    }
+
+    /// Stop at the remote-tracking branches of `remote`.
+    pub fn not_remote(remote: impl Into<String>) -> Self {
+        Self {
+            not_remote: Some(remote.into()),
+            ..Self::default()
+        }
+    }
+}
+
 /// List the objects reachable from `include` but not from `exclude`.
 ///
-/// Runs `git rev-list --objects --do-walk --stdin`, writing the refs to
-/// stdin so a long list can't overflow the command line. Entries come in
-/// the order git prints them. Git's stderr goes to ours, so on failure the
-/// returned error only has the exit status.
+/// Entries come in the order Git gives them. On failure, Git's message
+/// has gone to stderr, and the error only has the exit status.
 pub fn rev_list(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
 ) -> Result<Vec<RevListEntry>, Error> {
-    rev_list_with_args(cwd, include, exclude, &[])
+    rev_list_within(repo, include, exclude, &Limits::default())
 }
 
-/// [`rev_list`] with extra arguments placed before `--stdin`.
-///
-/// Arguments passed here, unlike refs, show up in the `GIT_TRACE` output.
-/// `t-pre-push.sh` checks the trace for `--not --remotes=origin`.
-pub fn rev_list_with_args(
-    cwd: &Path,
+/// [`rev_list`] within `limits`.
+pub fn rev_list_within(
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
-    extra_cmdline_args: &[&str],
+    limits: &Limits,
 ) -> Result<Vec<RevListEntry>, Error> {
-    rev_list_with_args_command(cwd, include, exclude, extra_cmdline_args).map_err(|source| {
-        Error::ListObjects {
+    repo.backend()
+        .rev_list_objects(include, exclude, limits)
+        .map_err(|source| Error::ListObjects {
             refs: include.iter().map(|r| (*r).to_owned()).collect(),
             source,
-        }
-    })
-}
-
-/// [`rev_list_with_args`], with the error from the `git` command it runs.
-fn rev_list_with_args_command(
-    cwd: &Path,
-    include: &[&str],
-    exclude: &[&str],
-    extra_cmdline_args: &[&str],
-) -> Result<Vec<RevListEntry>, CommandError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd);
-    command.args(["rev-list", "--objects", "--do-walk"]);
-    command.args(extra_cmdline_args);
-    command.args(["--stdin", "--"]);
-    // Inherit stderr so `GIT_TRACE` output reaches the user, which
-    // t-pre-push.sh relies on. The cost is that git's error message
-    // doesn't make it into our error.
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .map_err(|e| CommandError::spawn(&command, e))?;
-    let io = |e| CommandError::io(&command, e);
-
-    {
-        let mut stdin = child.stdin.take().expect("piped");
-        for r in include {
-            writeln!(stdin, "{r}").map_err(io)?;
-        }
-        for r in exclude {
-            writeln!(stdin, "^{r}").map_err(io)?;
-        }
-        // Close stdin so rev-list starts walking.
-    }
-
-    let stdout = child.stdout.take().expect("piped");
-    let mut entries = Vec::new();
-    for line in BufReader::new(stdout).split(b'\n') {
-        let line = line.map_err(io)?;
-        if line.is_empty() {
-            continue;
-        }
-        entries.push(parse_line(&line));
-    }
-
-    let status = child.wait().map_err(io)?;
-    if !status.success() {
-        // Its stderr went to the user's terminal.
-        return Err(CommandError::exited(&command, status.code(), ""));
-    }
-    Ok(entries)
-}
-
-fn parse_line(line: &[u8]) -> RevListEntry {
-    let (oid, name) = match line.iter().position(|b| *b == b' ') {
-        Some(space) => (&line[..space], Some(&line[space + 1..])),
-        None => (line, None),
-    };
-    RevListEntry {
-        oid: String::from_utf8_lossy(oid).into_owned(),
-        name: name.map(crate::path_from_bytes),
-    }
+        })
 }
 
 /// The commits that `include` reaches and `exclude` doesn't, newest
 /// first.
 pub fn commits(
-    cwd: &Path,
+    repo: &Repo,
     include: &[OsString],
     exclude: &[OsString],
 ) -> Result<Vec<String>, CommandError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).arg("rev-list");
-    command.args(include);
-    command.args(exclude.iter().map(|r| {
-        let mut not = OsString::from("^");
-        not.push(r);
-        not
-    }));
-    command.arg("--");
-    let out = crate::error::checked_output(&mut command)?;
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_owned)
-        .collect())
+    repo.backend().commits(include, exclude)
 }
 
 /// Every path changed by a commit that `include` reaches, and that
-/// `exclude` and the revisions `extra` selects don't. Sorted, with each
-/// path once.
+/// `exclude` doesn't, within `limits`. Sorted, with each path once.
 ///
-/// `extra` goes after `--not`, like `exclude`, and may hold options such
-/// as `--remotes=origin`. Bytes that aren't UTF-8 are replaced.
+/// Bytes that aren't UTF-8 are replaced.
 pub fn changed_paths(
-    cwd: &Path,
+    repo: &Repo,
     include: &[&str],
     exclude: &[&str],
-    extra: &[&str],
+    limits: &Limits,
 ) -> Result<Vec<String>, CommandError> {
     if include.is_empty() {
         return Ok(Vec::new());
     }
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["log", "-z", "--pretty=format:", "--name-only"])
-        .args(include);
-    if !exclude.is_empty() {
-        command.arg("--not").args(exclude);
-    }
-    // So a file named like a ref isn't taken as a path.
-    command.args(extra).arg("--");
-    let out = crate::error::checked_output(&mut command)?;
-    let paths: BTreeSet<String> = out
-        .stdout
-        .split(|&b| b == 0)
-        .map(|raw| String::from_utf8_lossy(raw).trim().to_owned())
-        .filter(|path| !path.is_empty())
-        .collect();
-    Ok(paths.into_iter().collect())
+    repo.backend().changed_paths(include, exclude, limits)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::commit_helper::*;
-
-    #[test]
-    fn parse_line_commit_only() {
-        let e = parse_line(b"1234567");
-        assert_eq!(e.oid, "1234567");
-        assert!(e.name.is_none());
-    }
-
-    #[test]
-    fn parse_line_blob_with_path() {
-        let e = parse_line(b"1234567 path/to/file.bin");
-        assert_eq!(e.oid, "1234567");
-        assert_eq!(e.name.as_deref(), Some(Path::new("path/to/file.bin")));
-    }
+    use std::path::Path;
 
     #[test]
     fn rev_list_empty_include_returns_nothing() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"hello");
-        let entries = rev_list(repo.path(), &[], &[]).unwrap();
+        let entries = rev_list(&Repo::open(repo.path()).unwrap(), &[], &[]).unwrap();
         assert!(entries.is_empty());
     }
 
@@ -209,7 +130,7 @@ mod tests {
     fn rev_list_one_commit_yields_commit_tree_and_blob() {
         let repo = init_repo();
         commit_file(&repo, "a.txt", b"hello");
-        let entries = rev_list(repo.path(), &["HEAD"], &[]).unwrap();
+        let entries = rev_list(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[]).unwrap();
 
         // We expect one commit, one root tree, one blob. Order is
         // git-defined but: commit comes first, then the tree, then blobs.
@@ -230,7 +151,7 @@ mod tests {
 
         // include=HEAD, exclude=first: only the second commit, its tree,
         // and the new blob (a.txt is unchanged so not re-emitted).
-        let entries = rev_list(repo.path(), &["HEAD"], &[&first]).unwrap();
+        let entries = rev_list(&Repo::open(repo.path()).unwrap(), &["HEAD"], &[&first]).unwrap();
         let blobs: Vec<_> = entries.iter().filter_map(|e| e.name.as_deref()).collect();
         assert!(blobs.contains(&Path::new("b.txt")), "{entries:?}");
         assert!(!blobs.contains(&Path::new("a.txt")), "{entries:?}");
@@ -243,7 +164,8 @@ mod tests {
         // We only inspect that it failed. Stderr goes to the parent (so
         // `GIT_TRACE=1` users see git's error directly), which means our
         // wrapped message doesn't carry git's text.
-        let err = rev_list(repo.path(), &["does-not-exist"], &[]).unwrap_err();
+        let err =
+            rev_list(&Repo::open(repo.path()).unwrap(), &["does-not-exist"], &[]).unwrap_err();
         assert!(
             matches!(err.failure(), Some(crate::CommandFailure::Exited { .. })),
             "got {err:?}"

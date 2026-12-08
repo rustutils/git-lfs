@@ -8,7 +8,7 @@
 //!
 //! [`Shell`] is the only backend. It runs `git`.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ use crate::diff_index::DiffEntry;
 use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
+use crate::rev_list::{Limits, RevListEntry};
+use crate::scanner::PointerEntry;
 use crate::{CommandError, Error};
 
 mod shell;
@@ -187,6 +189,64 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
 
     /// Whether any tracked file has a staged or unstaged change.
     fn has_tracked_changes(&self) -> Result<bool, CommandError>;
+
+    /// Every object reachable from `include` and not from `exclude`,
+    /// within `limits`: commits, then trees and blobs with their paths.
+    fn rev_list_objects(
+        &self,
+        include: &[&str],
+        exclude: &[&str],
+        limits: &Limits,
+    ) -> Result<Vec<RevListEntry>, CommandError>;
+
+    /// The commits that `include` reaches and `exclude` doesn't, newest
+    /// first. An include can be a range, such as `a..b`.
+    fn commits(
+        &self,
+        include: &[OsString],
+        exclude: &[OsString],
+    ) -> Result<Vec<String>, CommandError>;
+
+    /// Every path changed by a commit that `include` reaches and that
+    /// `exclude` doesn't, within `limits`, sorted, each once.
+    fn changed_paths(
+        &self,
+        include: &[&str],
+        exclude: &[&str],
+        limits: &Limits,
+    ) -> Result<Vec<String>, CommandError>;
+
+    /// The commits in the reflog of `name`, newest first.
+    fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError>;
+
+    /// The pointers on the `side` of the diffs of the commits `revs`
+    /// selects, committed since `since`, in seconds since the Unix epoch.
+    ///
+    /// With `first_parent`, a merge is diffed against its first parent,
+    /// and otherwise not at all.
+    fn log_pointers(
+        &self,
+        revs: &[String],
+        since: Option<i64>,
+        first_parent: bool,
+        side: DiffSide,
+    ) -> Result<LogPointers, CommandError>;
+}
+
+/// Which side of a diff to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiffSide {
+    /// The file after the commit.
+    Added,
+    /// The file before the commit.
+    Removed,
+}
+
+/// The pointers [`Backend::log_pointers`] found.
+pub(crate) struct LogPointers {
+    pub(crate) entries: Vec<PointerEntry>,
+    /// Why the walk failed, after finding [`entries`](Self::entries).
+    pub(crate) failure: Option<CommandError>,
 }
 
 /// Reads the headers of many objects, one after another.

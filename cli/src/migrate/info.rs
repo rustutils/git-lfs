@@ -8,7 +8,7 @@
 use crate::humanize::{format_bytes, format_bytes_unit};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use git_lfs_git::cat_file::{CatFileBatch, CatFileBatchCheck, CatFileHeader};
 use git_lfs_git::rev_list::rev_list;
@@ -83,7 +83,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
         return Err(MigrateError::AttributesSymlink);
     }
     // Upstream lists the commits first.
-    let commits = commits_in_range(repo.cwd(), &include_refs, &exclude_refs)?;
+    let commits = commits_in_range(repo, &include_refs, &exclude_refs)?;
     super::step_done("Sorting commits");
     if opts.fixup {
         return info_fixup(repo, opts, commits);
@@ -96,7 +96,7 @@ pub fn info(repo: &git_lfs_git::Repo, opts: &InfoOptions) -> Result<(), MigrateE
     let exclude_revs = super::revs(repo, &exclude_refs);
     let include_strs: Vec<&str> = include_revs.iter().map(String::as_str).collect();
     let exclude_strs: Vec<&str> = exclude_revs.iter().map(String::as_str).collect();
-    let entries = rev_list(repo.cwd(), &include_strs, &exclude_strs)?;
+    let entries = rev_list(repo, &include_strs, &exclude_strs)?;
 
     let mut bcheck = CatFileBatchCheck::spawn(repo)?;
     let mut by_ext: HashMap<String, Entry> = HashMap::new();
@@ -234,11 +234,11 @@ fn info_fixup(
 
 /// The commits reachable from `include` but not from `exclude`.
 fn commits_in_range(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     include: &[OsString],
     exclude: &[OsString],
 ) -> Result<Vec<String>, MigrateError> {
-    git_lfs_git::rev_list::commits(cwd, include, exclude)
+    git_lfs_git::rev_list::commits(repo, include, exclude)
         .map_err(MigrateError::step(super::Step::ListCommits))
 }
 

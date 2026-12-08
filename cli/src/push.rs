@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use git_lfs_api::ObjectSpec;
+use git_lfs_git::rev_list::Limits;
 use git_lfs_pointer::Oid;
 use git_lfs_transfer::Report;
 
@@ -332,7 +333,7 @@ pub(crate) fn upload_in_range(
     excludes: &[&str],
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
-    upload_in_range_with_args(repo, remote, updates, excludes, &[], dry_run)
+    upload_in_range_within(repo, remote, updates, excludes, &Limits::default(), dry_run)
 }
 
 /// Like [`upload_in_range`], with extra arguments for `git rev-list`.
@@ -341,21 +342,22 @@ pub(crate) fn upload_in_range(
 /// narrow the scan for lock verification: objects they exclude are still
 /// checked against the server and uploaded if it's missing them, in case
 /// a remote-tracking ref is stale.
-pub(crate) fn upload_in_range_with_args(
+pub(crate) fn upload_in_range_within(
     repo: &git_lfs_git::Repo,
     remote: &str,
     updates: &[RefUpdate],
     excludes: &[&str],
-    extra_rev_list_args: &[&str],
+    limits: &Limits,
     dry_run: bool,
 ) -> Result<PushOutcome, PushCommandError> {
     let store = crate::open_store_with_alternates(repo)?;
 
     // A remote-tracking ref may claim objects the server no longer has,
-    // so each ref is scanned again without the extra arguments.
-    let mut passes: Vec<&[&str]> = vec![extra_rev_list_args];
-    if !extra_rev_list_args.is_empty() {
-        passes.push(&[]);
+    // so each ref is scanned again without the limits.
+    let unlimited = Limits::default();
+    let mut passes: Vec<&Limits> = vec![limits];
+    if *limits != unlimited {
+        passes.push(&unlimited);
     }
 
     // An object with the wrong size locally is corrupt, and isn't
@@ -370,12 +372,12 @@ pub(crate) fn upload_in_range_with_args(
             to_upload: Vec::new(),
             missing: Vec::new(),
         };
-        for args in &passes {
-            let pointers = git_lfs_git::scanner::scan_pointers_with_args(
+        for limits in &passes {
+            let pointers = git_lfs_git::scanner::scan_pointers_within(
                 repo,
                 &[update.local.as_str()],
                 excludes,
-                args,
+                limits,
             )?;
             for entry in pointers {
                 // An empty file is its own pointer and has no object to
@@ -432,8 +434,7 @@ pub(crate) fn upload_in_range_with_args(
     .map_err(PushCommandError::Endpoint)?
     .url;
     let includes: Vec<&str> = updates.iter().map(|u| u.local.as_str()).collect();
-    let changed_paths =
-        changed_paths_in_range(repo.cwd(), &includes, excludes, extra_rev_list_args)?;
+    let changed_paths = changed_paths_in_range(repo, &includes, excludes, limits)?;
     let mut ours: Vec<git_lfs_api::Lock> = Vec::new();
     let mut theirs: Vec<git_lfs_api::Lock> = Vec::new();
     let mut verified: HashSet<Option<String>> = HashSet::new();
@@ -655,14 +656,14 @@ fn report_left_out(
 }
 
 /// Every path changed by a commit reachable from `includes` but not from
-/// `excludes` or `extra_rev_list_args`.
+/// `excludes`, within `limits`.
 fn changed_paths_in_range(
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     includes: &[&str],
     excludes: &[&str],
-    extra_rev_list_args: &[&str],
+    limits: &Limits,
 ) -> Result<Vec<String>, PushCommandError> {
-    git_lfs_git::rev_list::changed_paths(cwd, includes, excludes, extra_rev_list_args)
+    git_lfs_git::rev_list::changed_paths(repo, includes, excludes, limits)
         .map_err(PushCommandError::ChangedPaths)
 }
 

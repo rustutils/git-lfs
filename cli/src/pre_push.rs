@@ -18,8 +18,10 @@
 use std::io::BufRead;
 use std::path::Path;
 
+use git_lfs_git::rev_list::Limits;
+
 use crate::push::{
-    PushCommandError, PushOutcome, RefUpdate, remote_tracking_refs, upload_in_range_with_args,
+    PushCommandError, PushOutcome, RefUpdate, remote_tracking_refs, upload_in_range_within,
 };
 
 /// Run `git lfs pre-push`, reading the ref lines from `stdin`.
@@ -81,12 +83,9 @@ pub fn pre_push<R: BufRead>(
 
     let resolved_remote_name = matching_remote_name(repo, remote);
 
-    let mut extra_args: Vec<String> = Vec::new();
+    let mut limits = Limits::default();
     if let Some(name) = &resolved_remote_name {
-        // On the command line, not stdin, because t-pre-push.sh looks
-        // for `--not --remotes=origin` in the trace.
-        extra_args.push("--not".into());
-        extra_args.push(format!("--remotes={name}"));
+        limits = Limits::not_remote(name.as_str());
     } else if needs_remote_tracking {
         // `remote` isn't a configured remote, but refs under its name
         // can be left from one that was, and a new branch has nothing
@@ -95,8 +94,7 @@ pub fn pre_push<R: BufRead>(
     }
 
     let exc: Vec<&str> = excludes.iter().map(String::as_str).collect();
-    let extra: Vec<&str> = extra_args.iter().map(String::as_str).collect();
-    upload_in_range_with_args(repo, remote, &updates, &exc, &extra, dry_run)
+    upload_in_range_within(repo, remote, &updates, &exc, &limits, dry_run)
 }
 
 /// The configured remote named `value`, or whose `remote.<name>.url` is

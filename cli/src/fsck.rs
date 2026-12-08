@@ -16,8 +16,9 @@ use std::collections::HashSet;
 
 use git_lfs_git::AttrSet;
 use git_lfs_git::cat_file::CatFileBatch;
+use git_lfs_git::rev_list::Limits;
 use git_lfs_git::scanner::{
-    PointerEntry, TreeBlob, scan_index_pointers, scan_pointers_with_args, scan_tree_blobs,
+    PointerEntry, TreeBlob, scan_index_pointers, scan_pointers_within, scan_tree_blobs,
 };
 
 use git_lfs_pointer::{MAX_POINTER_SIZE, Oid, Pointer, copy_and_hash};
@@ -103,12 +104,12 @@ pub fn run(
         let exclude_set = fetch_filter_set(repo.config(), "lfs.fetchexclude")?;
         // Like upstream's `ScanRef`, a single ref is checked without its
         // history. Only a range walks the commits in it.
-        let walk: &[&str] = if r.contains("..") {
-            &[]
+        let limits = if r.contains("..") {
+            Limits::default()
         } else {
-            &["--no-walk"]
+            Limits::no_walk()
         };
-        let pointers = scan_pointers_with_args(repo, &[r], &[], walk)?;
+        let pointers = scan_pointers_within(repo, &[r], &[], &limits)?;
         let check = |entry: &PointerEntry, corrupt_oids: &mut Vec<Oid>| -> Result<(), FsckError> {
             if !crate::fetch::path_passes_filter(entry.path.as_deref(), &include_set, &exclude_set)
             {
