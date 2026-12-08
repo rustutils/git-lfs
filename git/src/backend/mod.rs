@@ -42,6 +42,21 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
     /// with [`Error::FindRepository`] if the backend can't look.
     fn layout(&self) -> Result<Layout, Error>;
 
+    /// Whether the current directory is inside the working tree. `None`
+    /// if the backend can't tell, as outside a repository.
+    fn inside_work_tree(&self) -> Option<bool>;
+
+    /// Whether the current directory is inside the Git directory. `None`
+    /// if the backend can't tell, as outside a repository.
+    fn inside_git_dir(&self) -> Option<bool>;
+
+    /// The current directory relative to the root of the working tree,
+    /// with a trailing `/`. Empty at the root.
+    fn prefix(&self) -> Option<String>;
+
+    /// The ID of the empty tree in the repository's hash algorithm.
+    fn empty_tree(&self) -> Result<String, CommandError>;
+
     /// Git's config, with includes, in the order Git reads it.
     ///
     /// Outside a repository that's the global and system config.

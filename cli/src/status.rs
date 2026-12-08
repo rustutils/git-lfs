@@ -83,7 +83,6 @@ impl BlobInfo {
 }
 
 pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> {
-    let cwd = repo.cwd();
     if !repo.exists() {
         return Err(StatusError::NotInRepo);
     }
@@ -98,7 +97,7 @@ pub fn run(repo: &git_lfs_git::Repo, format: Format) -> Result<(), StatusError> 
     let refname: &str = match head.as_deref() {
         Some(head) => head,
         None => {
-            empty_tree = git_lfs_git::path::empty_tree(cwd)?;
+            empty_tree = git_lfs_git::path::empty_tree(repo)?;
             &empty_tree
         }
     };

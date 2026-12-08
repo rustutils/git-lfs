@@ -128,6 +128,30 @@ impl Backend for Shell {
         })
     }
 
+    fn inside_work_tree(&self) -> Option<bool> {
+        rev_parse_bool(&self.cwd, "--is-inside-work-tree")
+    }
+
+    fn inside_git_dir(&self) -> Option<bool> {
+        rev_parse_bool(&self.cwd, "--is-inside-git-dir")
+    }
+
+    fn prefix(&self) -> Option<String> {
+        let mut command = self.git();
+        command.args(["rev-parse", "--show-prefix"]);
+        let out = checked_output(&mut command).ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    fn empty_tree(&self) -> Result<String, CommandError> {
+        let mut command = self.git();
+        command
+            .args(["hash-object", "-t", "tree", "--stdin"])
+            .stdin(Stdio::null());
+        let out = checked_output(&mut command)?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
     fn config(&self) -> Result<ConfigList, CommandError> {
         let mut command = self.git();
         command.args(["config", "--includes", "--list", "--null"]);
@@ -177,7 +201,7 @@ impl Backend for Shell {
     }
 
     fn remotes(&self) -> Result<Vec<String>, CommandError> {
-        Ok(crate::run_git(&self.cwd, &["remote"])?
+        Ok(run_git(&self.cwd, &["remote"])?
             .lines()
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
@@ -759,7 +783,7 @@ impl Backend for Shell {
 
     fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError> {
         Ok(
-            crate::run_git(&self.cwd, &["log", "-g", "--format=%h", name, "--"])?
+            run_git(&self.cwd, &["log", "-g", "--format=%h", name, "--"])?
                 .lines()
                 .map(|l| l.trim().to_owned())
                 .filter(|s| !s.is_empty())
@@ -848,6 +872,75 @@ fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
         entries.push(entry);
     }
     entries
+}
+
+/// Run `git -C <cwd> <args>` and return its trimmed stdout on success.
+fn run_git(cwd: &Path, args: &[&str]) -> Result<String, CommandError> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).args(args);
+    let out = checked_output(&mut command)?;
+    String::from_utf8(out.stdout)
+        .map(|s| s.trim().to_owned())
+        .map_err(|_| CommandError::unexpected(&command, "output that isn't UTF-8"))
+}
+
+fn rev_parse_bool(cwd: &Path, flag: &str) -> Option<bool> {
+    match run_git(cwd, &["rev-parse", flag]).ok()?.as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+/// What `git version` prints, or `None` if Git can't be run.
+pub(crate) fn version() -> Option<String> {
+    let out = Command::new("git").arg("version").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The absolute Git directory of the repository that `path` is in, with
+/// `GIT_*` variables cleared.
+pub(crate) fn git_dir_at(path: &Path) -> Result<PathBuf, CommandError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--absolute-git-dir"]);
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let out = checked_output(&mut command)?;
+    Ok(PathBuf::from(
+        String::from_utf8_lossy(&out.stdout).trim_end_matches('\n'),
+    ))
+}
+
+/// The common Git directory of the repository `cwd` is in, as
+/// `git rev-parse --git-common-dir` prints it, which may be relative to
+/// `cwd`.
+pub(crate) fn common_dir(cwd: &Path) -> Result<PathBuf, CommandError> {
+    run_git(cwd, &["rev-parse", "--git-common-dir"]).map(PathBuf::from)
+}
+
+/// What `git var GIT_ATTR_SYSTEM` prints, the path of the system
+/// attributes file. `None` where Git is older than 2.42 and has no such
+/// variable.
+pub(crate) fn system_attributes_var(cwd: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["var", "GIT_ATTR_SYSTEM"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// The value of `key` in the config file that `file` names, a scope

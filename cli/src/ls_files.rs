@@ -99,7 +99,7 @@ pub fn run(repo: &git_lfs_git::Repo, refs: &[String], opts: &Options) -> Result<
         let ref_or_empty = if has_head {
             "HEAD".to_owned()
         } else {
-            git_lfs_git::path::empty_tree(repo.cwd())?
+            git_lfs_git::path::empty_tree(repo)?
         };
         let tree = if has_head {
             scan_tree(repo, "HEAD")?

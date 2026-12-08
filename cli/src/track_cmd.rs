@@ -72,7 +72,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     if let Some(code) = crate::verify_repository_version(args.repo) {
         return Ok(code);
     }
-    let attrs_dir = if git_lfs_git::repo::is_inside_work_tree(args.repo.cwd()) == Some(true) {
+    let attrs_dir = if args.repo.is_inside_work_tree() == Some(true) {
         args.repo.cwd().to_path_buf()
     } else {
         work_tree.clone()
@@ -99,7 +99,7 @@ pub fn run(args: Args<'_>) -> Result<u8, TrackCommandError> {
     // has it for the same path, so `git lfs track x` run in `a` finds
     // `a/x` in the root file. With `--lockable` or `--not-lockable`, the
     // entry must also have the requested state.
-    let cwd_prefix = git_lfs_git::repo::prefix(args.repo.cwd()).unwrap_or_default();
+    let cwd_prefix = args.repo.prefix().unwrap_or_default();
     // The work tree's root isn't always next to the Git directory: not in
     // a linked worktree or a submodule.
     let known_full: Vec<(Vec<u8>, bool)> = match args
@@ -361,15 +361,12 @@ fn list(repo: &git_lfs_git::Repo, json: bool, no_excluded: bool) -> Result<u8, T
 /// Outside a repository, in a bare one, or inside the Git directory,
 /// prints upstream's message on stdout and returns exit code 128.
 pub(crate) fn check_repo_context(repo: &git_lfs_git::Repo) -> Result<PathBuf, u8> {
-    let cwd = repo.cwd();
     if !repo.exists() {
         println!("Not in a Git repository.");
         return Err(128);
     }
     match repo.work_tree() {
-        Ok(work_tree) if git_lfs_git::repo::is_inside_git_dir(cwd) != Some(true) => {
-            Ok(work_tree.to_path_buf())
-        }
+        Ok(work_tree) if repo.is_inside_git_dir() != Some(true) => Ok(work_tree.to_path_buf()),
         _ => {
             println!("This operation must be run in a work tree.");
             Err(128)

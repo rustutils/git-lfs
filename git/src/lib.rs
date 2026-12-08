@@ -22,9 +22,6 @@
 //! whose caller knows better what it was for, such as
 //! [`index::checkout_head`], returns the [`CommandError`] alone.
 
-use std::path::Path;
-use std::process::Command;
-
 pub mod aliases;
 pub mod attr;
 mod backend;
@@ -64,16 +61,6 @@ pub use repo::Repo;
 pub(crate) fn path_from_bytes(bytes: &[u8]) -> std::path::PathBuf {
     use bstr::ByteSlice;
     bytes.to_path_lossy().into_owned()
-}
-
-/// Run `git -C <cwd> <args>` and return its trimmed stdout on success.
-pub(crate) fn run_git(cwd: &Path, args: &[&str]) -> Result<String, CommandError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args(args);
-    let out = error::checked_output(&mut command)?;
-    String::from_utf8(out.stdout)
-        .map(|s| s.trim().to_owned())
-        .map_err(|_| CommandError::unexpected(&command, "output that isn't UTF-8"))
 }
 
 #[cfg(test)]
