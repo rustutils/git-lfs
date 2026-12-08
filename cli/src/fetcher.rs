@@ -287,7 +287,7 @@ impl LfsFetcher {
         {
             return;
         }
-        let _ = git_lfs_git::config::set(self.repo.cwd(), ConfigScope::Local, &key, "basic");
+        let _ = git_lfs_git::config::set(&self.repo, ConfigScope::Local, &key, "basic");
     }
 
     /// Replace the ref sent with batch and lock requests.

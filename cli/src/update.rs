@@ -37,7 +37,7 @@ pub enum UpdateError {
 /// caller prints and turns into exit code 128, as upstream does.
 pub fn run(repo: &git_lfs_git::Repo, force: bool, manual: bool) -> Result<u8, UpdateError> {
     repo.git_dir().map_err(|_| UpdateError::NotInRepo)?;
-    migrate_access(repo.cwd());
+    migrate_access(repo);
     if force && manual {
         eprintln!("{FORCE_AND_MANUAL}");
         return Ok(2);
@@ -71,17 +71,17 @@ pub fn run(repo: &git_lfs_git::Repo, force: bool, manual: bool) -> Result<u8, Up
 ///
 /// Changes are made in the local config, and failures are ignored, so a
 /// value set in another file is reported but stays.
-pub fn migrate_access(cwd: &Path) {
-    for (key, value) in access_settings(cwd) {
+pub fn migrate_access(repo: &git_lfs_git::Repo) {
+    for (key, value) in access_settings(repo) {
         let url = &key["lfs.".len()..key.len() - ".access".len()];
         match value.as_str() {
             "basic" => {}
             "private" => {
-                let _ = config::set(cwd, ConfigScope::Local, &key, "basic");
+                let _ = config::set(repo, ConfigScope::Local, &key, "basic");
                 println!("Updated {url} access from private to basic.");
             }
             _ => {
-                let _ = config::unset(cwd, ConfigScope::Local, &key);
+                let _ = config::unset(repo, ConfigScope::Local, &key);
                 println!("Removed invalid {url} access of {value}.");
             }
         }
@@ -89,9 +89,9 @@ pub fn migrate_access(cwd: &Path) {
 }
 
 /// Every `lfs.<url>.access` key with its effective value, in config order.
-fn access_settings(cwd: &Path) -> Vec<(String, String)> {
+fn access_settings(repo: &git_lfs_git::Repo) -> Vec<(String, String)> {
     let mut settings: Vec<(String, String)> = Vec::new();
-    for (key, value) in config::get_regexp(cwd, r"^lfs\..*\.access$") {
+    for (key, value) in config::get_regexp(repo, r"^lfs\..*\.access$") {
         // A later value overrides an earlier one.
         match settings.iter_mut().find(|(k, _)| *k == key) {
             Some(existing) => existing.1 = value,

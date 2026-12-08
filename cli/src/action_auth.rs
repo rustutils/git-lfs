@@ -111,7 +111,7 @@ impl ActionAuth for StorageAuth {
         if !self.is_basic(access_url) {
             log::trace!("setting repository access to basic");
             let key = format!("lfs.{access_url}.access");
-            let _ = git_lfs_git::config::set(self.repo.cwd(), ConfigScope::Local, &key, "basic");
+            let _ = git_lfs_git::config::set(&self.repo, ConfigScope::Local, &key, "basic");
             self.basic
                 .lock()
                 .unwrap()

@@ -18,8 +18,6 @@
 //! `lockVerifier.Verify`. `t-pre-push.sh` checks each status with each
 //! setting.
 
-use std::path::Path;
-
 use git_lfs_api::{ApiError, Lock, Ref, VerifyLocksRequest};
 use git_lfs_git::{Config, ConfigScope};
 
@@ -72,13 +70,7 @@ pub fn run(
     let resp = match client.verify_locks(&req) {
         Ok(resp) => resp,
         Err(e) => {
-            return Ok(handle_error(
-                &e,
-                setting,
-                repo.cwd(),
-                remote_label,
-                endpoint,
-            ));
+            return Ok(handle_error(&e, setting, repo, remote_label, endpoint));
         }
     };
     if matches!(setting, Setting::Unset) {
@@ -133,7 +125,7 @@ impl Failure {
 fn handle_error(
     e: &LockClientError,
     setting: Setting,
-    cwd: &Path,
+    repo: &git_lfs_git::Repo,
     remote_label: &str,
     endpoint: &str,
 ) -> Outcome {
@@ -141,7 +133,7 @@ fn handle_error(
     match Failure::of(e) {
         Failure::NotImplemented => {
             let key = setting_key(endpoint);
-            let _ = git_lfs_git::config::set(cwd, ConfigScope::Local, &key, "false");
+            let _ = git_lfs_git::config::set(repo, ConfigScope::Local, &key, "false");
             Outcome::Skipped
         }
         Failure::Auth if enabled => {

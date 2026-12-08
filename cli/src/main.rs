@@ -326,9 +326,9 @@ pub(crate) fn verify_repository_version(repo: &git_lfs_git::Repo) -> Option<u8> 
     if !repo.exists() {
         return None;
     }
-    match config::get(repo.cwd(), ConfigScope::Local, KEY) {
+    match config::get(repo, ConfigScope::Local, KEY) {
         Ok(None) => {
-            let _ = config::set(repo.cwd(), ConfigScope::Local, KEY, "0");
+            let _ = config::set(repo, ConfigScope::Local, KEY, "0");
             None
         }
         Ok(Some(val)) if val == "0" => None,
@@ -525,7 +525,7 @@ fn dispatch(cmd: Command) -> Result<u8, Box<dyn std::error::Error>> {
                 return Ok(2);
             }
             if hooks_active {
-                update::migrate_access(&cwd);
+                update::migrate_access(repo);
             }
             let opts = install::InstallOptions {
                 scope,

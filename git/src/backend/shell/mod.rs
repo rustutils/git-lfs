@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{Backend, DiffSide, HeaderReader, LogPointers, ObjectReader};
-use crate::config::{ConfigList, parse_list_entries};
+use crate::config::{ConfigList, ConfigScope, parse_list_entries};
 use crate::diff_index::DiffEntry;
 use crate::error::{checked_output, output};
 use crate::object::TreeEntry;
@@ -181,6 +181,43 @@ impl Backend for Shell {
             .lines()
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
+            .collect())
+    }
+
+    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
+        config_get_in(&self.cwd, scope.flag(), key)
+    }
+
+    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
+        let mut command = self.git();
+        command.args(["config", scope.flag(), "--replace-all", key, value]);
+        checked_output(&mut command)?;
+        Ok(())
+    }
+
+    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), CommandError> {
+        let mut command = self.git();
+        command.args(["config", scope.flag(), "--unset-all", key]);
+        let out = output(&mut command)?;
+        match out.status.code() {
+            // 5 is a key that isn't set.
+            Some(0 | 5) => Ok(()),
+            _ => Err(CommandError::from_output(&command, &out)),
+        }
+    }
+
+    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, CommandError> {
+        // Git exits 1 when nothing matches.
+        let out = config_command(&self.cwd, &["-z", "--get-regexp", pattern])?;
+        Ok(out
+            .stdout
+            .split(|&b| b == 0)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| {
+                let entry = String::from_utf8_lossy(entry);
+                let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
+                (key.to_owned(), value.to_owned())
+            })
             .collect())
     }
 
@@ -811,6 +848,42 @@ fn parse_worktree_list(bytes: &[u8], end: u8) -> Vec<WorktreeEntry> {
         entries.push(entry);
     }
     entries
+}
+
+/// The value of `key` in the config file that `file` names, a scope
+/// flag such as `--global` or `--file=<path>`, read from `cwd`.
+///
+/// `None` if the key isn't set or the file can't be read.
+pub(crate) fn config_get_in(
+    cwd: &Path,
+    file: &str,
+    key: &str,
+) -> Result<Option<String>, CommandError> {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(cwd)
+        .args(["config", "--includes", file, "--get", key]);
+    let out = output(&mut command)?;
+    match out.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
+        // 1 is an unset or invalid key, 2 a key without a section, and
+        // 128 or 129 an unreadable file. Git exits 128 for `--local`
+        // outside a repository, and 129 when `GIT_CONFIG` is set
+        // alongside a scope flag.
+        Some(1 | 2 | 128 | 129) => Ok(None),
+        _ => Err(CommandError::from_output(&command, &out)),
+    }
+}
+
+/// Run `git config <args>` in `cwd`, whatever its exit code.
+pub(crate) fn config_command<S: AsRef<OsStr>>(
+    cwd: &Path,
+    args: &[S],
+) -> Result<std::process::Output, CommandError> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(cwd).arg("config").args(args);
+    output(&mut command)
 }
 
 #[cfg(test)]

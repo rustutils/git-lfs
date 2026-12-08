@@ -6,16 +6,17 @@
 //! from the repository and can't be trusted with settings that run
 //! commands.
 //!
-//! [`get`], [`set`] and [`unset`] act on one [`ConfigScope`], and always
-//! run `git config`, for callers that change the config and read it back.
+//! [`get`], [`set`] and [`unset`] act on one [`ConfigScope`] of a
+//! repository's config, and always read the file, for callers that change
+//! the config and read it back.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::sync::OnceLock;
 
 use crate::backend::Backend;
-use crate::{CommandError, Error};
+use crate::{CommandError, Error, Repo};
 
 /// Which config file `git config` operates on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +31,7 @@ pub enum ConfigScope {
 }
 
 impl ConfigScope {
-    fn flag(self) -> &'static str {
+    pub(crate) fn flag(self) -> &'static str {
         match self {
             Self::Global => "--global",
             Self::Local => "--local",
@@ -47,27 +48,13 @@ impl ConfigScope {
 /// and git exits 129 when `GIT_CONFIG` is set alongside a scope flag. This
 /// matches upstream, which doesn't tell an unset key from an unreadable
 /// scope either.
-pub fn get(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, Error> {
-    get_command(cwd, scope, key).map_err(|source| Error::GetConfig {
-        key: key.to_owned(),
-        source,
-    })
-}
-
-/// [`get`], with the error from the `git` command it runs.
-fn get_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", scope.flag(), "--get", key]);
-    let out = crate::error::output(&mut command)?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        // 1 is an unset key, 128 and 129 an unreadable scope.
-        Some(1 | 128 | 129) => Ok(None),
-        _ => Err(CommandError::from_output(&command, &out)),
-    }
+pub fn get(repo: &Repo, scope: ConfigScope, key: &str) -> Result<Option<String>, Error> {
+    repo.backend()
+        .config_get(scope, key)
+        .map_err(|source| Error::GetConfig {
+            key: key.to_owned(),
+            source,
+        })
 }
 
 /// Read a boolean setting or environment variable, like upstream's
@@ -95,47 +82,25 @@ pub fn env_bool(name: &str, default: bool) -> bool {
 
 /// Set `key = value` in the given scope, in place of every value the key
 /// has there.
-pub fn set(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), Error> {
-    set_command(cwd, scope, key, value).map_err(|source| Error::SetConfig {
-        key: key.to_owned(),
-        source,
-    })
-}
-
-/// [`set`], with the error from the `git` command it runs.
-fn set_command(cwd: &Path, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", scope.flag(), "--replace-all", key, value]);
-    crate::error::checked_output(&mut command)?;
-    Ok(())
+pub fn set(repo: &Repo, scope: ConfigScope, key: &str, value: &str) -> Result<(), Error> {
+    repo.backend()
+        .config_set(scope, key, value)
+        .map_err(|source| Error::SetConfig {
+            key: key.to_owned(),
+            source,
+        })
 }
 
 /// Unset every value of `key` in the given scope.
 ///
 /// Returns `Ok(())` if the key wasn't set.
-pub fn unset(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), Error> {
-    unset_command(cwd, scope, key).map_err(|source| Error::UnsetConfig {
-        key: key.to_owned(),
-        source,
-    })
-}
-
-/// [`unset`], with the error from the `git` command it runs.
-fn unset_command(cwd: &Path, scope: ConfigScope, key: &str) -> Result<(), CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", scope.flag(), "--unset-all", key]);
-    let out = crate::error::output(&mut command)?;
-    match out.status.code() {
-        // `git config --unset-all` exits 5 when the key isn't set.
-        Some(0 | 5) => Ok(()),
-        _ => Err(CommandError::from_output(&command, &out)),
-    }
+pub fn unset(repo: &Repo, scope: ConfigScope, key: &str) -> Result<(), Error> {
+    repo.backend()
+        .config_unset(scope, key)
+        .map_err(|source| Error::UnsetConfig {
+            key: key.to_owned(),
+            source,
+        })
 }
 
 /// Keys allowed in `.lfsconfig` besides those [`is_safe_key`] matches by
@@ -460,23 +425,10 @@ pub(crate) fn parse_list_entries(bytes: &[u8]) -> ConfigList {
 /// Returns `Ok(None)` if the key isn't set or is invalid, or the file
 /// can't be read.
 pub fn get_in(cwd: &Path, file: &str, key: &str) -> Result<Option<String>, Error> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", file, "--get", key]);
-    let failed = |source| Error::GetConfig {
+    crate::backend::shell::config_get_in(cwd, file, key).map_err(|source| Error::GetConfig {
         key: key.to_owned(),
         source,
-    };
-    let out = crate::error::output(&mut command).map_err(failed)?;
-    match out.status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())),
-        // 1 is an unset or invalid key, 2 a key without a section, and
-        // 128 or 129 an unreadable file.
-        Some(1 | 2 | 128 | 129) => Ok(None),
-        _ => Err(failed(CommandError::from_output(&command, &out))),
-    }
+    })
 }
 
 /// Run `git config <args>` and return its output, whatever its exit code.
@@ -484,34 +436,22 @@ pub fn get_in(cwd: &Path, file: &str, key: &str) -> Result<Option<String>, Error
 /// For a caller that needs an option [`get`], [`set`] and [`unset`] don't
 /// have, such as `--file`. Errors only if Git can't be run.
 pub fn run<S: AsRef<std::ffi::OsStr>>(cwd: &Path, args: &[S]) -> Result<Output, CommandError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).arg("config").args(args);
-    crate::error::output(&mut command)
+    crate::backend::shell::config_command(cwd, args)
 }
 
 /// Each key that matches the regular expression `pattern`, with its
 /// value, in the order Git lists them. A key set twice is listed twice.
 ///
 /// Empty if Git fails.
-pub fn get_regexp(cwd: &Path, pattern: &str) -> Vec<(String, String)> {
-    let Ok(out) = run(cwd, &["-z", "--get-regexp", pattern]) else {
-        return Vec::new();
-    };
-    out.stdout
-        .split(|&b| b == 0)
-        .filter(|entry| !entry.is_empty())
-        .map(|entry| {
-            let entry = String::from_utf8_lossy(entry);
-            let (key, value) = entry.split_once('\n').unwrap_or((&entry, ""));
-            (key.to_owned(), value.to_owned())
-        })
-        .collect()
+pub fn get_regexp(repo: &Repo, pattern: &str) -> Vec<(String, String)> {
+    repo.backend().config_matching(pattern).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::Shell;
+    use std::process::Command;
     use tempfile::TempDir;
 
     #[test]
@@ -694,43 +634,41 @@ mod tests {
     #[test]
     fn get_unset_key_returns_none() {
         let tmp = init_repo();
-        let v = get(tmp.path(), ConfigScope::Local, "filter.lfs.clean").unwrap();
+        let repo = Repo::open(tmp.path()).unwrap();
+        let v = get(&repo, ConfigScope::Local, "filter.lfs.clean").unwrap();
         assert_eq!(v, None);
     }
 
     #[test]
     fn set_then_get_round_trips() {
         let tmp = init_repo();
+        let repo = Repo::open(tmp.path()).unwrap();
         set(
-            tmp.path(),
+            &repo,
             ConfigScope::Local,
             "filter.lfs.clean",
             "git-lfs clean -- %f",
         )
         .unwrap();
-        let v = get(tmp.path(), ConfigScope::Local, "filter.lfs.clean").unwrap();
+        let v = get(&repo, ConfigScope::Local, "filter.lfs.clean").unwrap();
         assert_eq!(v.as_deref(), Some("git-lfs clean -- %f"));
     }
 
     #[test]
     fn unset_removes_key() {
         let tmp = init_repo();
-        set(
-            tmp.path(),
-            ConfigScope::Local,
-            "filter.lfs.required",
-            "true",
-        )
-        .unwrap();
-        unset(tmp.path(), ConfigScope::Local, "filter.lfs.required").unwrap();
-        let v = get(tmp.path(), ConfigScope::Local, "filter.lfs.required").unwrap();
+        let repo = Repo::open(tmp.path()).unwrap();
+        set(&repo, ConfigScope::Local, "filter.lfs.required", "true").unwrap();
+        unset(&repo, ConfigScope::Local, "filter.lfs.required").unwrap();
+        let v = get(&repo, ConfigScope::Local, "filter.lfs.required").unwrap();
         assert_eq!(v, None);
     }
 
     #[test]
     fn unset_missing_key_is_ok() {
         let tmp = init_repo();
-        unset(tmp.path(), ConfigScope::Local, "never.was.set").unwrap();
+        let repo = Repo::open(tmp.path()).unwrap();
+        unset(&repo, ConfigScope::Local, "never.was.set").unwrap();
     }
 
     #[test]

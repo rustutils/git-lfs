@@ -14,7 +14,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use crate::cat_file::{BlobContent, CatFileHeader};
-use crate::config::ConfigList;
+use crate::config::{ConfigList, ConfigScope};
 use crate::diff_index::DiffEntry;
 use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
@@ -23,7 +23,7 @@ use crate::rev_list::{Limits, RevListEntry};
 use crate::scanner::PointerEntry;
 use crate::{CommandError, Error};
 
-mod shell;
+pub(crate) mod shell;
 
 pub(crate) use shell::Shell;
 
@@ -62,6 +62,23 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
 
     /// The names of the remotes, in the order Git lists them.
     fn remotes(&self) -> Result<Vec<String>, CommandError>;
+
+    /// The value of `key` in the config file `scope` names.
+    ///
+    /// `None` if the key isn't set or the file can't be read.
+    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError>;
+
+    /// Set `key` to `value` in the config file `scope` names, replacing
+    /// every value it had.
+    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError>;
+
+    /// Remove every value of `key` from the config file `scope` names.
+    /// Nothing to remove isn't an error.
+    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), CommandError>;
+
+    /// Each key in Git's config that matches the regular expression
+    /// `pattern`, with its value, in the order Git reads them.
+    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, CommandError>;
 
     /// The ID of the object that `rev` names. `None` if it names none.
     fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError>;
