@@ -209,6 +209,7 @@ fn build_with(
     if let Some(value) = &opts.ssl_verify_invalid {
         warn_invalid_ssl_verify(value);
     }
+    install_crypto_provider();
     // Redirects are followed by `git_lfs_api::send_with_redirects`.
     let mut builder = reqwest::ClientBuilder::new()
         .user_agent(user_agent)
@@ -257,6 +258,14 @@ fn build_with(
 
     // A client without these settings isn't a substitute.
     builder.build().map_err(|e| ClientError::Build(Arc::new(e)))
+}
+
+/// Give the process the rustls provider that reqwest builds its clients
+/// with. reqwest has none of its own, and one that's installed is kept.
+pub(crate) fn install_crypto_provider() {
+    // rustls deprecates its ring provider. See NOTES.md.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 /// The proxies to send requests through, as upstream picks them.

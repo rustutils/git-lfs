@@ -113,6 +113,7 @@ async fn tls_port_serves_https_and_plain_http() {
     let dir = tempfile::tempdir().unwrap();
     let server = Server::start(dir.path()).unwrap();
     let cert = reqwest::Certificate::from_pem(server.cert_pem().as_bytes()).unwrap();
+    install_provider();
     let client = reqwest::Client::builder()
         .tls_certs_merge([cert])
         .build()

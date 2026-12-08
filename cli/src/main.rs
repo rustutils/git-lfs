@@ -113,9 +113,7 @@ fn main() -> ExitCode {
         std::env::remove_var("GIT_INTERNAL_SUPER_PREFIX");
     }
     trace_log::install();
-    // reqwest builds its clients with the process's rustls provider.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    http_client::install_crypto_provider();
     install_panic_hook();
     interrupt::install();
     let cmd = strip_backticks_in_help(Cli::command());
