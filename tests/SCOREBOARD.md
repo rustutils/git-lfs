@@ -1,6 +1,6 @@
 # Test scoreboard
 
-Results of upstream's shell tests, as of 2026-12-06.
+Results of upstream's shell tests, as of 2026-12-08.
 
 The CLI tests in `cli/tests/cli/` are the reference: every shell test has one
 there, except a Windows-only test in `t-path`. This is the record of the

@@ -8,6 +8,14 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-08
+
+The project moved to `rustutils/git-lfs-rs`, to tell it apart from upstream,
+and the source tarball is named to match. Server certificates are checked
+against the operating system's certificates. `git lfs clean` writes upstream's
+pointers when extensions are configured, and reads back the ones it writes.
+Errors about files say what was being done to which path in more commands.
+
 ### Added
 
 - `GIT_TRACE` shows each leftover temporary file a command removes, as
@@ -30,6 +38,10 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
   into the binary, so a CA installed on the system needed `http.sslCAInfo`.
   A system with no certificates installed, such as a minimal container, now
   needs them, or `http.sslCAInfo`.
+- The repository is `gitlab.com/rustutils/git-lfs-rs`, and its branch is
+  `main`. The source tarball is `git-lfs-rs-<version>.tar.zst`, and unpacks
+  into a directory of that name. The binary, the other downloads and the
+  packages keep their names.
 - An extension's priority can be above 9. Such an extension used to be
   ignored.
 - Two extensions with the same priority are an error, as in upstream:
@@ -1502,7 +1514,8 @@ commands below. About 58% of upstream's shell tests pass.
   `lfs.url`, `remote.<name>.lfsurl`, or the remote's URL.
 - Parallel uploads and downloads.
 
-[Unreleased]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.17.0...HEAD
+[Unreleased]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.18.0...HEAD
+[0.18.0]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.17.0...v0.18.0
 [0.17.0]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.16.0...v0.17.0
 [0.16.0]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.15.0...v0.16.0
 [0.15.0]: https://gitlab.com/rustutils/git-lfs-rs/-/compare/v0.14.0...v0.15.0
