@@ -18,7 +18,10 @@ use crate::{CommandError, Error};
 
 mod cat_file;
 mod diff_index;
+pub(crate) mod fast;
+pub(crate) mod index;
 mod log;
+pub(crate) mod remote;
 
 /// Runs `git -C <dir>` for each operation.
 #[derive(Debug, Clone)]
