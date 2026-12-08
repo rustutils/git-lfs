@@ -10,10 +10,11 @@
 //! run `git config`, for callers that change the config and read it back.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 use std::sync::OnceLock;
 
+use crate::backend::Backend;
 use crate::{CommandError, Error};
 
 /// Which config file `git config` operates on.
@@ -197,7 +198,7 @@ fn fold_key(key: &str) -> String {
 }
 
 /// Config entries as `(key, value)`, in the order git lists them.
-type ConfigList = Vec<(String, String)>;
+pub(crate) type ConfigList = Vec<(String, String)>;
 
 /// Git's merged config and the repository's `.lfsconfig`, as they were
 /// when it was loaded.
@@ -235,24 +236,23 @@ impl Config {
     /// only `HEAD`. One that can't be parsed is left out, with
     /// [`lfsconfig_error`](Self::lfsconfig_error) set.
     pub fn load(cwd: &Path) -> Result<Self, Error> {
-        let root = repo_root(cwd);
-        Self::load_in(cwd, root.as_deref(), is_bare(cwd))
+        Ok(crate::Repo::open(cwd)?.config().clone())
     }
 
-    /// [`load`](Self::load) for a caller that already knows the root of
-    /// the working tree, if there is one, and whether the repository is
-    /// bare.
-    pub(crate) fn load_in(cwd: &Path, work_tree: Option<&Path>, bare: bool) -> Result<Self, Error> {
-        let mut command = Command::new("git");
-        command
-            .arg("-C")
-            .arg(cwd)
-            .args(["config", "--includes", "--list", "--null"]);
-        let out = crate::error::checked_output(&mut command)
+    /// [`load`](Self::load) through `backend`, for a caller that already
+    /// knows the root of the working tree, if there is one, and whether
+    /// the repository is bare.
+    pub(crate) fn load_in(
+        backend: &dyn Backend,
+        cwd: &Path,
+        work_tree: Option<&Path>,
+        bare: bool,
+    ) -> Result<Self, Error> {
+        let git = backend
+            .config()
             .map_err(|source| Error::ReadConfig { source })?;
-        let git = parse_list_entries(&out.stdout);
         let root = work_tree.unwrap_or(cwd);
-        let (from_file, lfsconfig_error) = match read_lfsconfig(cwd, root, bare) {
+        let (from_file, lfsconfig_error) = match read_lfsconfig(backend, root, bare) {
             Ok(entries) => (entries.unwrap_or_default(), None),
             Err(source) => (ConfigList::new(), Some(Error::ReadLfsConfig { source })),
         };
@@ -420,82 +420,19 @@ fn find_clashes<'a>(sources: impl IntoIterator<Item = &'a ConfigList>) -> Vec<Cl
 /// index, then `HEAD`, or only `HEAD` in a bare repository. The first one
 /// found wins. The index has it without the working tree after a
 /// `git read-tree`, for one.
-fn read_lfsconfig(cwd: &Path, root: &Path, bare: bool) -> Result<Option<ConfigList>, CommandError> {
-    if !bare && root.join(".lfsconfig").is_file() {
-        return read_lfsconfig_file(root).map(Some);
+fn read_lfsconfig(
+    backend: &dyn Backend,
+    root: &Path,
+    bare: bool,
+) -> Result<Option<ConfigList>, CommandError> {
+    let file = root.join(".lfsconfig");
+    if !bare && file.is_file() {
+        return backend.config_file(&file).map(Some);
     }
-    if !bare && let Some(entries) = read_lfsconfig_blob(cwd, ":.lfsconfig")? {
+    if !bare && let Some(entries) = backend.config_blob(":.lfsconfig")? {
         return Ok(Some(entries));
     }
-    read_lfsconfig_blob(cwd, "HEAD:.lfsconfig")
-}
-
-/// Read `.lfsconfig` from the working tree at `root`.
-fn read_lfsconfig_file(root: &Path) -> Result<ConfigList, CommandError> {
-    let mut command = Command::new("git");
-    command.arg("-C").arg(root).args([
-        "config",
-        "--includes",
-        "--file=.lfsconfig",
-        "--list",
-        "--null",
-    ]);
-    let out = crate::error::checked_output(&mut command)?;
-    Ok(parse_list_entries(&out.stdout))
-}
-
-/// Read `.lfsconfig` from a blob, such as `:.lfsconfig` for the index or
-/// `HEAD:.lfsconfig`.
-///
-/// Returns `None` whenever `git config` fails, which includes a missing
-/// blob or ref.
-fn read_lfsconfig_blob(cwd: &Path, revision: &str) -> Result<Option<ConfigList>, CommandError> {
-    let blob_arg = format!("--blob={revision}");
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["config", "--includes", &blob_arg, "--list", "--null"]);
-    let out = crate::error::output(&mut command)?;
-    match out.status.code() {
-        Some(0) => Ok(Some(parse_list_entries(&out.stdout))),
-        _ => Ok(None),
-    }
-}
-
-/// Whether `cwd` is inside a bare repository.
-///
-/// Returns `false` when git can't tell, so the working tree is still
-/// checked.
-fn is_bare(cwd: &Path) -> bool {
-    Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--is-bare-repository"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
-}
-
-/// Find the top of the work tree, where `.lfsconfig` lives.
-///
-/// Returns `None` in a bare repository or outside any repository.
-fn repo_root(cwd: &Path) -> Option<PathBuf> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if s.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(s))
+    backend.config_blob("HEAD:.lfsconfig")
 }
 
 /// Parse the output of `git config --list --null` into its entries, in
@@ -506,7 +443,7 @@ fn repo_root(cwd: &Path) -> Option<PathBuf> {
 /// entry, as in upstream's `ParseConfigEntries`. A key without a value,
 /// which git reads as true, gets an empty one. Git already prints keys in
 /// canonical case.
-fn parse_list_entries(bytes: &[u8]) -> ConfigList {
+pub(crate) fn parse_list_entries(bytes: &[u8]) -> ConfigList {
     String::from_utf8_lossy(bytes)
         .split('\0')
         .filter(|entry| !entry.is_empty())
@@ -574,6 +511,7 @@ pub fn get_regexp(cwd: &Path, pattern: &str) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::Shell;
     use tempfile::TempDir;
 
     #[test]
@@ -911,7 +849,8 @@ mod tests {
         // Remove the working-tree copy so only HEAD has it.
         std::fs::remove_file(path.join(".lfsconfig")).unwrap();
 
-        let entries = read_lfsconfig_blob(path, "HEAD:.lfsconfig")
+        let entries = Shell::new(path)
+            .config_blob("HEAD:.lfsconfig")
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -921,16 +860,18 @@ mod tests {
     }
 
     #[test]
-    fn read_lfsconfig_blob_missing_returns_none() {
+    fn a_missing_lfsconfig_blob_is_none() {
         let tmp = init_repo();
         // Empty repo: no `:.lfsconfig`, no `HEAD:.lfsconfig`.
         assert!(
-            read_lfsconfig_blob(tmp.path(), ":.lfsconfig")
+            Shell::new(tmp.path())
+                .config_blob(":.lfsconfig")
                 .unwrap()
                 .is_none()
         );
         assert!(
-            read_lfsconfig_blob(tmp.path(), "HEAD:.lfsconfig")
+            Shell::new(tmp.path())
+                .config_blob("HEAD:.lfsconfig")
                 .unwrap()
                 .is_none()
         );

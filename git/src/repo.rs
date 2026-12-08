@@ -2,8 +2,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use crate::backend::{Backend, Shell};
 use crate::{CommandError, Config, Error};
 
 /// A directory, the repository it's in, and that repository's config.
@@ -21,6 +22,7 @@ use crate::{CommandError, Config, Error};
 #[derive(Debug, Clone)]
 pub struct Repo {
     cwd: PathBuf,
+    backend: Arc<dyn Backend>,
     config: Config,
     layout: Result<Layout, Error>,
     current_branch: OnceLock<Result<Option<String>, Error>>,
@@ -29,13 +31,13 @@ pub struct Repo {
 
 /// Where a repository's directories are.
 #[derive(Debug, Clone)]
-struct Layout {
-    git_dir: PathBuf,
-    common_dir: PathBuf,
-    bare: bool,
+pub(crate) struct Layout {
+    pub(crate) git_dir: PathBuf,
+    pub(crate) common_dir: PathBuf,
+    pub(crate) bare: bool,
     /// The root of the working tree, or git's reason for there being
     /// none.
-    work_tree: Result<PathBuf, Error>,
+    pub(crate) work_tree: Result<PathBuf, Error>,
 }
 
 impl Repo {
@@ -44,7 +46,8 @@ impl Repo {
     /// Fails if `git` can't be run or can't read the config. Being
     /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
-        let layout = match read_layout(cwd) {
+        let backend: Arc<dyn Backend> = Arc::new(Shell::new(cwd));
+        let layout = match backend.layout() {
             // Git couldn't be run at all.
             Err(e @ Error::FindRepository { .. }) => return Err(e),
             layout => layout,
@@ -53,9 +56,10 @@ impl Repo {
             Ok(layout) => (layout.work_tree.as_deref().ok(), layout.bare),
             Err(_) => (None, false),
         };
-        let config = Config::load_in(cwd, work_tree, bare)?;
+        let config = Config::load_in(&*backend, cwd, work_tree, bare)?;
         Ok(Self {
             cwd: cwd.to_path_buf(),
+            backend,
             config,
             layout,
             current_branch: OnceLock::new(),
@@ -68,10 +72,12 @@ impl Repo {
     ///
     /// If `git` can't be run, this is as outside a repository.
     pub fn open_with_config(cwd: &Path, config: Config) -> Self {
+        let backend: Arc<dyn Backend> = Arc::new(Shell::new(cwd));
         Self {
             cwd: cwd.to_path_buf(),
+            layout: backend.layout(),
+            backend,
             config,
-            layout: read_layout(cwd),
             current_branch: OnceLock::new(),
             remotes: OnceLock::new(),
         }
@@ -156,7 +162,9 @@ impl Repo {
                 if !self.exists() {
                     return Ok(None);
                 }
-                read_current_branch(&self.cwd)
+                self.backend
+                    .current_branch()
+                    .map_err(|source| Error::CurrentBranch { source })
             })
             .as_ref()
             .map(Option::as_deref)
@@ -172,92 +180,13 @@ impl Repo {
                 if !self.exists() {
                     return Ok(Vec::new());
                 }
-                read_remotes(&self.cwd)
+                self.backend
+                    .remotes()
+                    .map_err(|source| Error::ListRemotes { source })
             })
             .as_deref()
             .map_err(Error::clone)
     }
-}
-
-/// Ask git for the directories of the repository containing `cwd`.
-fn read_layout(cwd: &Path) -> Result<Layout, Error> {
-    // `--show-toplevel` is last because it fails where there's no
-    // working tree, after the others have been printed.
-    let mut command = Command::new("git");
-    command.arg("-C").arg(cwd).args([
-        "rev-parse",
-        "--absolute-git-dir",
-        "--git-common-dir",
-        "--is-bare-repository",
-        "--show-toplevel",
-    ]);
-    let out =
-        crate::error::output(&mut command).map_err(|source| Error::FindRepository { source })?;
-    let stderr = || String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    let mut lines = out
-        .stdout
-        .split(|&b| b == b'\n')
-        .filter(|line| !line.is_empty());
-    let (Some(git_dir), Some(common), Some(bare)) = (lines.next(), lines.next(), lines.next())
-    else {
-        return Err(Error::NotARepository(stderr()));
-    };
-    // The common directory can be relative to `cwd`, such as `.git`,
-    // `.`, or `../.git`.
-    let common = crate::path_from_bytes(common);
-    let common = if common.is_absolute() {
-        common
-    } else {
-        cwd.join(common)
-    };
-    let work_tree = match lines.next() {
-        Some(root) if out.status.success() => Ok(crate::path_from_bytes(root)),
-        _ => Err(Error::NoWorkTree(stderr())),
-    };
-    Ok(Layout {
-        git_dir: crate::path_from_bytes(git_dir),
-        common_dir: crate::path::clean(&common),
-        bare: bare == b"true",
-        work_tree,
-    })
-}
-
-/// The short name of the branch `HEAD` points at, if it points at one.
-fn read_current_branch(cwd: &Path) -> Result<Option<String>, Error> {
-    read_current_branch_command(cwd).map_err(|source| Error::CurrentBranch { source })
-}
-
-/// [`read_current_branch`], with the error from the `git` command it runs.
-fn read_current_branch_command(cwd: &Path) -> Result<Option<String>, CommandError> {
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(cwd)
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    let out = crate::error::output(&mut command)?;
-    match out.status.code() {
-        Some(0) => {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-            Ok((!s.is_empty()).then_some(s))
-        }
-        // 1 is a detached `HEAD`.
-        Some(1) => Ok(None),
-        _ => Err(CommandError::from_output(&command, &out)),
-    }
-}
-
-/// The output of `git remote`.
-fn read_remotes(cwd: &Path) -> Result<Vec<String>, Error> {
-    read_remotes_command(cwd).map_err(|source| Error::ListRemotes { source })
-}
-
-/// [`read_remotes`], with the error from the `git` command it runs.
-fn read_remotes_command(cwd: &Path) -> Result<Vec<String>, CommandError> {
-    Ok(crate::run_git(cwd, &["remote"])?
-        .lines()
-        .filter(|l| !l.is_empty())
-        .map(str::to_owned)
-        .collect())
 }
 
 /// What `git version` prints, such as `git version 2.39.5`, or `None` if

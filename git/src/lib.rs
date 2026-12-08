@@ -27,6 +27,7 @@ use std::process::Command;
 
 pub mod aliases;
 pub mod attr;
+mod backend;
 pub mod cat_file;
 pub mod child_stderr;
 pub mod config;
