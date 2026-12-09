@@ -8,6 +8,12 @@ Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- Pushing a branch the remote already has no longer checks locks on files
+  changed only on the remote's other branches. Someone else's lock on such a
+  file could block the push with `lfs.locksverify` on.
+
 ## [0.18.0] - 2026-12-08
 
 The project moved to `rustutils/git-lfs-rs`, to tell it apart from upstream,

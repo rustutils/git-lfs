@@ -769,9 +769,9 @@ impl Backend for Shell {
         command
             .args(["log", "-z", "--pretty=format:", "--name-only"])
             .args(include);
-        if !exclude.is_empty() {
-            command.arg("--not").args(exclude);
-        }
+        // `^` rather than `--not`, which would also flip the
+        // `--not --remotes=<name>` of the limits back.
+        command.args(exclude.iter().map(|r| format!("^{r}")));
         // `--` so a file named like a ref isn't taken as a path.
         command.args(limit_args(limits)).arg("--");
         let out = checked_output(&mut command)?;

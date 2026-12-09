@@ -587,6 +587,36 @@ fn pre_push_with_their_lock_on_non_lfs_lockable_file() {
     t.assert_server_objects(name, &[], &[&oid(&large), &oid(tiny)]);
 }
 
+/// A lock someone else holds on a file changed only on another of the
+/// remote's branches doesn't block a push that doesn't touch the file.
+#[test]
+fn pre_push_ignores_their_lock_on_file_changed_only_on_remote_branch() {
+    let t = Test::new();
+    let name = "pre_push_unowned_lock_other_branch";
+    let repo = t.remote_and_clone(name);
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("locked_theirs.dat", "locked contents");
+    repo.commit_all("add locked_theirs.dat");
+    repo.git(["push", "origin", "main"]).ok();
+
+    repo.git(["checkout", "-q", "-b", "side"]).ok();
+    repo.write("locked_theirs.dat", "changed on side");
+    repo.commit_all("change locked_theirs.dat on side");
+    repo.git(["push", "origin", "side"]).ok();
+    lock(&t, &repo, name, "locked_theirs.dat");
+
+    // `main` is on the remote, so the hook gets its object ID to exclude,
+    // and `origin/side` is still a remote-tracking ref.
+    repo.git(["checkout", "-q", "main"]).ok();
+    repo.write("other.dat", "other contents");
+    repo.commit_all("add other.dat");
+    repo.git(["config", "lfs.locksverify", "true"]).ok();
+    repo.git(["push", "origin", "main"])
+        .ok()
+        .lacks("Unable to push locked files");
+    t.assert_server_objects(name, &[&oid("other contents")], &[]);
+}
+
 const EXAMPLE: &str = "example";
 
 /// A clone of a new remote repository `name`, with `a.dat` tracked and
