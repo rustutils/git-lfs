@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use crate::backend::{Backend, Shell};
+use crate::backend::Backend;
 use crate::{CommandError, Config, Error};
 
 /// A directory, the repository it's in, and that repository's config.
@@ -45,8 +45,7 @@ impl Repo {
     /// Fails if `git` can't be run or can't read the config. Being
     /// outside a repository isn't an error.
     pub fn open(cwd: &Path) -> Result<Self, Error> {
-        let (shell, layout) = Shell::open(cwd);
-        let backend: Arc<dyn Backend> = Arc::new(shell);
+        let (backend, layout) = crate::backend::open(cwd);
         let layout = match layout {
             // Git couldn't be run at all.
             Err(e @ Error::FindRepository { .. }) => return Err(e),
@@ -72,11 +71,11 @@ impl Repo {
     ///
     /// If `git` can't be run, this is as outside a repository.
     pub fn open_with_config(cwd: &Path, config: Config) -> Self {
-        let (shell, layout) = Shell::open(cwd);
+        let (backend, layout) = crate::backend::open(cwd);
         Self {
             cwd: cwd.to_path_buf(),
             layout,
-            backend: Arc::new(shell),
+            backend,
             config,
             current_branch: OnceLock::new(),
             remotes: OnceLock::new(),

@@ -13,6 +13,9 @@ keywords               = ["git", "lfs", "git-lfs", "vcs", "cli"]
 categories             = ["command-line-utilities", "development-tools"]
 default-run            = "git-lfs"
 
+[features]
+gitoxide = ["git-lfs-git/gitoxide"]
+
 [dependencies]
 log = { workspace = true, features = ["std"] }
 aes        = { workspace = true }

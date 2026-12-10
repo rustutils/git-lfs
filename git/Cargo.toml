@@ -21,6 +21,11 @@ thiserror       = { workspace = true }
 gix-attributes  = { workspace = true }
 gix-glob        = { workspace = true }
 bstr            = { workspace = true }
+gix             = { workspace = true, optional = true, features = ["sha1", "sha256", "index", "attributes", "revision", "parallel"] }
+
+[features]
+# A backend that reads the repository with gix, in place of running git.
+gitoxide = ["dep:gix"]
 
 [dev-dependencies]
 tempfile = { workspace = true }

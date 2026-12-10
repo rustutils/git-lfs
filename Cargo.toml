@@ -75,6 +75,7 @@ flate2         = "1"
 tempfile       = "3"
 gix-attributes = "0.38"
 gix-glob       = "0.30"
+gix            = { version = "0.91", default-features = false }
 bstr           = "1"
 clap           = { version = "4", features = ["derive", "string"] }
 clap_mangen    = "0.3"

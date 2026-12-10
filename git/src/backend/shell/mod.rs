@@ -35,6 +35,16 @@ pub(crate) struct Shell {
 }
 
 impl Shell {
+    /// A backend that runs `git` in `cwd`, with `top` as the root of the
+    /// working tree, or the Git directory where there's none.
+    #[cfg_attr(not(feature = "gitoxide"), allow(dead_code))]
+    pub(crate) fn new(cwd: &Path, top: &Path) -> Self {
+        Self {
+            cwd: cwd.to_path_buf(),
+            top: top.to_path_buf(),
+        }
+    }
+
     /// A backend that runs `git` in `cwd`, and the layout of the
     /// repository there.
     pub(crate) fn open(cwd: &Path) -> (Self, Result<Layout, Error>) {

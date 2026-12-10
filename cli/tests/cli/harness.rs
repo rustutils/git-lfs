@@ -482,6 +482,10 @@ impl Test {
         if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
             command.env("LLVM_PROFILE_FILE", profile);
         }
+        // The Git backend to test, in a build with the `gitoxide` feature.
+        if let Some(backend) = std::env::var_os("GIT_LFS_BACKEND") {
+            command.env("GIT_LFS_BACKEND", backend);
+        }
         Cmd {
             command,
             stdin: Some(Vec::new()),

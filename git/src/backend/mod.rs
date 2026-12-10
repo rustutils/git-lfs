@@ -6,12 +6,14 @@
 //! binary could answer them. A [`Repo`](crate::Repo) holds one, and the
 //! rest of the crate goes through it.
 //!
-//! [`Shell`] is the only backend. It runs `git`.
+//! [`Shell`] runs `git`. With the `gitoxide` feature, `Gitoxide` reads
+//! the repository with gix, and hands the rest to a [`Shell`].
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::cat_file::{BlobContent, CatFileHeader};
 use crate::config::{ConfigList, ConfigScope};
@@ -23,9 +25,26 @@ use crate::rev_list::{Limits, RevListEntry};
 use crate::scanner::PointerEntry;
 use crate::{CommandError, Error};
 
+#[cfg(feature = "gitoxide")]
+mod gitoxide;
 pub(crate) mod shell;
 
 pub(crate) use shell::Shell;
+
+/// The backend for `cwd`, and the layout of the repository there.
+///
+/// That's [`Shell`], unless `GIT_LFS_BACKEND` is `gitoxide` in a build
+/// with that feature and gix can read the repository.
+pub(crate) fn open(cwd: &Path) -> (Arc<dyn Backend>, Result<Layout, Error>) {
+    #[cfg(feature = "gitoxide")]
+    if std::env::var_os("GIT_LFS_BACKEND").is_some_and(|v| v == "gitoxide")
+        && let Some((backend, layout)) = gitoxide::Gitoxide::open(cwd)
+    {
+        return (Arc::new(backend), Ok(layout));
+    }
+    let (shell, layout) = Shell::open(cwd);
+    (Arc::new(shell), layout)
+}
 
 /// The operations this crate needs from Git, for one directory.
 ///

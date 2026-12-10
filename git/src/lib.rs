@@ -121,7 +121,7 @@ pub(crate) mod tests {
             String::from_utf8_lossy(&out.stdout).trim().to_owned()
         }
 
-        fn run(cwd: &Path, args: &[&str]) {
+        pub fn run(cwd: &Path, args: &[&str]) {
             let status = Command::new("git")
                 .arg("-C")
                 .arg(cwd)
