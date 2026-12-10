@@ -27,16 +27,20 @@ pub(super) fn remotes(repo: &gix::Repository) -> Vec<String> {
 /// The ID of the object `rev` names, as `git rev-parse --verify` gives
 /// it.
 ///
-/// `None` for syntax gix may read differently from Git, and where gix
-/// finds nothing, which Git may still resolve, such as an object a
-/// partial clone fetches.
-pub(super) fn resolve(repo: &gix::Repository, rev: &OsStr) -> Option<String> {
+/// `Some(None)` for `HEAD` on a branch without commits. `None` for syntax
+/// gix may read differently from Git, and where gix finds nothing else,
+/// which Git may still resolve, such as an object a partial clone
+/// fetches.
+pub(super) fn resolve(repo: &gix::Repository, rev: &OsStr) -> Option<Option<String>> {
     let rev = rev.to_str()?;
     if rev.starts_with('-') || rev.starts_with(":/") || rev.contains("@{") {
         return None;
     }
-    let id = repo.rev_parse_single(rev).ok()?;
-    Some(id.to_hex().to_string())
+    match repo.rev_parse_single(rev) {
+        Ok(id) => Some(Some(id.to_hex().to_string())),
+        Err(_) if rev == "HEAD" && repo.head().ok()?.is_unborn() => Some(None),
+        Err(_) => None,
+    }
 }
 
 /// Whether the ref with the full name `name` exists.
@@ -95,6 +99,14 @@ mod tests {
     use super::super::Gitoxide;
     use crate::backend::{Backend, Shell};
     use crate::tests::commit_helper::{commit_file, init_repo, run};
+
+    /// gix answers for an unborn `HEAD` itself, rather than asking Git.
+    #[test]
+    fn resolves_an_unborn_head() {
+        let tmp = init_repo();
+        let repo = gix::open(tmp.path()).unwrap();
+        assert_eq!(super::resolve(&repo, OsStr::new("HEAD")), Some(None));
+    }
 
     #[test]
     fn reads_refs_as_git_does() {

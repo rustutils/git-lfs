@@ -157,7 +157,8 @@ impl Backend for Gitoxide {
     }
 
     fn empty_tree(&self) -> Result<String, CommandError> {
-        self.shell.empty_tree()
+        let hash = self.repo.to_thread_local().object_hash();
+        Ok(gix::ObjectId::empty_tree(hash).to_hex().to_string())
     }
 
     fn config(&self) -> Result<ConfigList, CommandError> {
@@ -229,7 +230,7 @@ impl Backend for Gitoxide {
 
     fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError> {
         match refs::resolve(&self.repo.to_thread_local(), rev) {
-            Some(id) => Ok(Some(id)),
+            Some(id) => Ok(id),
             None => self.shell.resolve(rev),
         }
     }

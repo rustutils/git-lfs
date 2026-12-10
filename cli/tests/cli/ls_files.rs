@@ -1,6 +1,6 @@
 //! `t-ls-files.sh`.
 
-use crate::harness::{Repo, Run, Test, git_lfs, oid};
+use crate::harness::{Repo, Run, Test, git_lfs, gitoxide, oid};
 
 /// An LFS file as `ls-files` reports it.
 struct Entry {
@@ -786,9 +786,15 @@ fn ls_files_unknown_ref_says_what_failed() {
 /// Without Git on `PATH`, the error says the repository couldn't be found
 /// because Git couldn't be started, and the hint says to install it. Then,
 /// as upstream, the command goes on as outside a repository.
+///
+/// The gitoxide backend finds the repository without Git, so this is for
+/// the shell backend.
 #[cfg(unix)]
 #[test]
 fn ls_files_without_git_hints_at_installing_it() {
+    if gitoxide() {
+        return;
+    }
     let t = Test::new();
     let repo = t.init("ls-files-no-git");
     let empty = t.dir().join("empty-path");
@@ -810,6 +816,27 @@ fn ls_files_without_git_hints_at_installing_it() {
         lines[5], "hint: Git LFS runs `git`. Check that Git is installed and on your PATH",
         "{run}"
     );
+}
+
+/// With the gitoxide backend, `ls-files` in a repository without commits
+/// needs no Git: there's nothing to list.
+#[cfg(unix)]
+#[test]
+fn ls_files_with_gitoxide_needs_no_git_without_commits() {
+    if !gitoxide() {
+        return;
+    }
+    let t = Test::new();
+    let repo = t.init("ls-files-gitoxide-no-git");
+    let empty = t.dir().join("empty-path");
+    std::fs::create_dir(&empty).unwrap();
+    let run = repo
+        .lfs_command()
+        .args(["ls-files"])
+        .env("PATH", &empty)
+        .run();
+    assert_eq!(run.code(), Some(0), "{run}");
+    assert_eq!(run.stdout(), "", "{run}");
 }
 
 /// `--deleted` takes one ref, not a range of two.

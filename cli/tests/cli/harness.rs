@@ -40,6 +40,12 @@ pub fn git_lfs() -> PathBuf {
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_git-lfs").into())
 }
 
+/// Whether the tests run with the gitoxide backend, selected with
+/// `GIT_LFS_BACKEND=gitoxide` in a build with the `gitoxide` feature.
+pub fn gitoxide() -> bool {
+    std::env::var_os("GIT_LFS_BACKEND").is_some_and(|backend| backend == "gitoxide")
+}
+
 /// The directory with the helper programs from `tests/cmd`, such as
 /// `lfs-askpass`, after building them once per test process.
 ///

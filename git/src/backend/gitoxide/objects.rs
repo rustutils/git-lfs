@@ -29,7 +29,7 @@ fn object_id(repo: &gix::Repository, name: &str) -> Option<ObjectId> {
     {
         return Some(id);
     }
-    let id = super::refs::resolve(repo, OsStr::new(name))?;
+    let id = super::refs::resolve(repo, OsStr::new(name))??;
     ObjectId::from_hex(id.as_bytes()).ok()
 }
 
@@ -184,7 +184,7 @@ pub(super) fn exists(repo: &gix::Repository, promisor: bool, id: &str) -> Option
 
 /// The tree that `treeish` names.
 fn tree<'r>(repo: &'r gix::Repository, treeish: &str) -> Option<gix::Tree<'r>> {
-    let id = super::refs::resolve(repo, OsStr::new(treeish))?;
+    let id = super::refs::resolve(repo, OsStr::new(treeish))??;
     let id = ObjectId::from_hex(id.as_bytes()).ok()?;
     repo.find_object(id).ok()?.peel_to_tree().ok()
 }
@@ -269,6 +269,30 @@ mod tests {
             .read_object(kind, id, &mut |r| r.read_to_end(&mut out).map(drop))
             .map(|()| out)
             .map_err(|e| e.failure().to_string())
+    }
+
+    #[test]
+    fn knows_the_object_format_as_git_does() {
+        for format in ["sha1", "sha256"] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let dir = tmp.path();
+            run(
+                dir,
+                &["init", "--quiet", &format!("--object-format={format}")],
+            );
+            let (gitoxide, _) = Gitoxide::open(dir).unwrap();
+            let shell = Shell::open(dir).0;
+            assert_eq!(
+                gitoxide.uses_sha256().unwrap(),
+                shell.uses_sha256().unwrap(),
+                "uses sha256 with {format}"
+            );
+            assert_eq!(
+                gitoxide.empty_tree().unwrap(),
+                shell.empty_tree().unwrap(),
+                "empty tree with {format}"
+            );
+        }
     }
 
     #[test]
