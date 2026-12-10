@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod config;
+mod refs;
 
 use super::{Backend, DiffSide, HeaderReader, LogPointers, ObjectReader, Shell};
 use crate::config::{ConfigList, ConfigScope};
@@ -167,11 +168,14 @@ impl Backend for Gitoxide {
     }
 
     fn current_branch(&self) -> Result<Option<String>, CommandError> {
-        self.shell.current_branch()
+        match refs::current_branch(&self.repo.to_thread_local()) {
+            Some(branch) => Ok(branch),
+            None => self.shell.current_branch(),
+        }
     }
 
     fn remotes(&self) -> Result<Vec<String>, CommandError> {
-        self.shell.remotes()
+        Ok(refs::remotes(&self.repo.to_thread_local()))
     }
 
     fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
@@ -191,7 +195,10 @@ impl Backend for Gitoxide {
     }
 
     fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError> {
-        self.shell.resolve(rev)
+        match refs::resolve(&self.repo.to_thread_local(), rev) {
+            Some(id) => Ok(Some(id)),
+            None => self.shell.resolve(rev),
+        }
     }
 
     fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError> {
@@ -203,7 +210,10 @@ impl Backend for Gitoxide {
     }
 
     fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError> {
-        self.shell.ref_exists(name)
+        match refs::exists(&self.repo.to_thread_local(), name) {
+            Some(exists) => Ok(exists),
+            None => self.shell.ref_exists(name),
+        }
     }
 
     fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
@@ -211,7 +221,10 @@ impl Backend for Gitoxide {
     }
 
     fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError> {
-        self.shell.refs(prefixes)
+        match refs::list(&self.repo.to_thread_local(), prefixes) {
+            Some(refs) => Ok(refs),
+            None => self.shell.refs(prefixes),
+        }
     }
 
     fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError> {
