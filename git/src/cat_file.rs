@@ -30,7 +30,7 @@ pub enum CatFileHeader {
 /// An object read by [`CatFileBatch::read`].
 ///
 /// Any object type can be read, despite the name.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BlobContent {
     /// Object ID in hex.

@@ -233,6 +233,9 @@ pub enum CommandFailure {
     /// `git` printed something that couldn't be parsed.
     #[error("unexpected output: {0}")]
     UnexpectedOutput(String),
+    /// gix failed, for the gitoxide backend.
+    #[error("gix failed")]
+    Gix(#[source] std::sync::Arc<dyn std::error::Error + Send + Sync>),
 }
 
 fn exited(code: Option<i32>, stderr: &str) -> String {
@@ -348,6 +351,18 @@ impl CommandError {
         Self::new(command, CommandFailure::UnexpectedOutput(what.into()))
     }
 
+    /// The error for gix failing at `operation`, written like the Git
+    /// command that does the same, such as `cat-file blob <id>`.
+    pub fn gix(
+        operation: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            command: GitCommand(format!("gix {}", operation.into())),
+            failure: CommandFailure::Gix(std::sync::Arc::new(source)),
+        }
+    }
+
     /// The command, as text.
     pub fn command(&self) -> &GitCommand {
         &self.command
@@ -371,6 +386,7 @@ impl Clone for CommandFailure {
                 stderr: stderr.clone(),
             },
             Self::UnexpectedOutput(m) => Self::UnexpectedOutput(m.clone()),
+            Self::Gix(e) => Self::Gix(e.clone()),
         }
     }
 }

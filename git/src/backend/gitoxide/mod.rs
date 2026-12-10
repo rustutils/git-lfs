@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod config;
+mod objects;
 mod refs;
 
 use super::{Backend, DiffSide, HeaderReader, LogPointers, ObjectReader, Shell};
@@ -26,6 +27,12 @@ pub(crate) struct Gitoxide {
     repo: gix::ThreadSafeRepository,
     layout: Layout,
     shell: Shell,
+    /// Whether this is a partial clone, where Git fetches a missing
+    /// object, and gix doesn't.
+    promisor: bool,
+    /// Whether the directory is the root of the working tree, which
+    /// `git ls-tree` takes paths from.
+    at_top: bool,
 }
 
 impl Gitoxide {
@@ -34,6 +41,17 @@ impl Gitoxide {
     /// `None` if gix can't open it, or it's a kind of repository gix
     /// doesn't read the way Git does. The caller uses [`Shell`] then.
     pub(crate) fn open(cwd: &Path) -> Option<(Self, Layout)> {
+        // gix doesn't read these, so it would look in the wrong place.
+        for name in [
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        ] {
+            if std::env::var_os(name).is_some_and(|v| !v.is_empty()) {
+                log::trace!("gitoxide: {name} is set");
+                return None;
+            }
+        }
         let Some(parameters) = config::parameters() else {
             log::trace!("gitoxide: can't parse GIT_CONFIG_PARAMETERS");
             return None;
@@ -103,10 +121,18 @@ impl Gitoxide {
             work_tree,
         };
         let top = layout.work_tree.as_ref().unwrap_or(&layout.git_dir).clone();
+        let config = local.config_snapshot();
+        let promisor = config.string("extensions.partialClone").is_some()
+            || local
+                .remote_names()
+                .iter()
+                .any(|name| config.boolean(&format!("remote.{name}.promisor")) == Some(true));
         let backend = Self {
+            at_top: real(cwd) == top,
             repo,
             layout: layout.clone(),
             shell: Shell::new(cwd, &top),
+            promisor,
         };
         Some((backend, layout))
     }
@@ -244,15 +270,22 @@ impl Backend for Gitoxide {
     }
 
     fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError> {
-        self.shell.header_reader()
+        let repo = self.repo.to_thread_local();
+        let shell = self.shell.clone();
+        Ok(Box::new(objects::Headers::new(repo, self.promisor, shell)))
     }
 
     fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError> {
-        self.shell.object_reader()
+        let repo = self.repo.to_thread_local();
+        let shell = self.shell.clone();
+        Ok(Box::new(objects::Objects::new(repo, self.promisor, shell)))
     }
 
     fn object_exists(&self, id: &str) -> Result<bool, CommandError> {
-        self.shell.object_exists(id)
+        match objects::exists(&self.repo.to_thread_local(), self.promisor, id) {
+            Some(exists) => Ok(exists),
+            None => self.shell.object_exists(id),
+        }
     }
 
     fn read_object(
@@ -261,7 +294,11 @@ impl Backend for Gitoxide {
         id: &str,
         consume: &mut dyn FnMut(&mut dyn Read) -> io::Result<()>,
     ) -> Result<(), CommandError> {
-        self.shell.read_object(kind, id, consume)
+        match objects::content(&self.repo.to_thread_local(), kind, id) {
+            Some(data) => consume(&mut data.as_slice())
+                .map_err(|e| CommandError::gix(format!("cat-file {kind} {id}"), e)),
+            None => self.shell.read_object(kind, id, consume),
+        }
     }
 
     fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError> {
@@ -269,15 +306,25 @@ impl Backend for Gitoxide {
     }
 
     fn uses_sha256(&self) -> Result<bool, CommandError> {
-        self.shell.uses_sha256()
+        Ok(self.repo.to_thread_local().object_hash() == gix::hash::Kind::Sha256)
     }
 
     fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError> {
-        self.shell.tree_entry(treeish, path)
+        let found = self
+            .at_top
+            .then(|| objects::tree_entry(&self.repo.to_thread_local(), treeish, path))
+            .flatten();
+        match found {
+            Some(entry) => Ok(entry),
+            None => self.shell.tree_entry(treeish, path),
+        }
     }
 
     fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
-        self.shell.tree_blobs(treeish)
+        match objects::tree_blobs(&self.repo.to_thread_local(), treeish) {
+            Some(blobs) => Ok(blobs),
+            None => self.shell.tree_blobs(treeish),
+        }
     }
 
     fn index_entries_with_attr(
