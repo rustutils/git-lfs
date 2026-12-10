@@ -107,12 +107,16 @@ test-gitoxide:
     GIT_LFS_BACKEND: gitoxide
   script:
     - rustup component add clippy
-    - cargo clippy --workspace --all-targets --features git-lfs/gitoxide -- -Dwarnings
-    - RUSTDOCFLAGS="-Dwarnings" cargo doc --no-deps -p git-lfs-git --features gitoxide
-    # As in the test job.
+    # As in the test job. Every cargo command runs as tester: the first one
+    # starts the sccache server, which writes the build outputs as its own
+    # user, so a server started by root leaves files tester can't read.
     - apk add --no-cache su-exec git-daemon tzdata
     - adduser -D tester
     - chown -R tester "$CI_PROJECT_DIR"
+    - su-exec tester env HOME=/home/tester
+      cargo clippy --workspace --all-targets --features git-lfs/gitoxide -- -Dwarnings
+    - su-exec tester env HOME=/home/tester RUSTDOCFLAGS="-Dwarnings"
+      cargo doc --no-deps -p git-lfs-git --features gitoxide
     - su-exec tester env HOME=/home/tester cargo test --workspace --features git-lfs/gitoxide
     - su-exec tester sccache --show-stats || true
 
