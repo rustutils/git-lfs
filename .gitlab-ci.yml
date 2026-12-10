@@ -97,6 +97,25 @@ test:
     - su-exec tester env HOME=/home/tester cargo test --workspace
     - su-exec tester sccache --show-stats || true
 
+# The gitoxide backend: lints and docs with the feature on, and every test
+# with the backend selected. A test that only applies to one backend checks
+# GIT_LFS_BACKEND.
+test-gitoxide:
+  extends: .rust
+  stage: test
+  variables:
+    GIT_LFS_BACKEND: gitoxide
+  script:
+    - rustup component add clippy
+    - cargo clippy --workspace --all-targets --features git-lfs/gitoxide -- -Dwarnings
+    - RUSTDOCFLAGS="-Dwarnings" cargo doc --no-deps -p git-lfs-git --features gitoxide
+    # As in the test job.
+    - apk add --no-cache su-exec git-daemon tzdata
+    - adduser -D tester
+    - chown -R tester "$CI_PROJECT_DIR"
+    - su-exec tester env HOME=/home/tester cargo test --workspace --features git-lfs/gitoxide
+    - su-exec tester sccache --show-stats || true
+
 # The oldest Git we support, 2.34, which is Ubuntu 22.04's. Its git package
 # has git-http-backend for the test server. Ubuntu 22.04 has no sccache. A
 # trace test needs tzdata.

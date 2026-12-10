@@ -286,7 +286,8 @@ fn git_runs(t: &Test, repo: &Repo, args: &[&str]) -> String {
 
 /// A push reads the config once: the listing, and `.lfsconfig` from the
 /// index and from `HEAD` when the working tree has none. Each setting used
-/// to be its own `git config` process, about 80 of them for a push.
+/// to be its own `git config` process, about 80 of them for a push. The
+/// gitoxide backend reads it all without `git config`.
 #[cfg(unix)]
 #[test]
 fn a_push_reads_the_config_once() {
@@ -303,8 +304,13 @@ fn a_push_reads_the_config_once() {
         .filter(|line| line.split(' ').any(|word| word == "config"))
         .filter(|line| line.contains("--get") || line.contains("--list") || line.contains(" -l"))
         .collect();
+    let expected = if crate::harness::gitoxide() {
+        0..=0
+    } else {
+        1..=3
+    };
     assert!(
-        (1..=3).contains(&config_runs.len()),
+        expected.contains(&config_runs.len()),
         "git config ran {} times:\n{}",
         config_runs.len(),
         config_runs.join("\n")

@@ -378,8 +378,14 @@ mod tests {
         assert_eq!(repo.current_branch().unwrap(), None);
     }
 
+    /// For the shell backend: the gitoxide backend reads the config once,
+    /// when it opens the repository, so breaking it afterwards changes
+    /// nothing.
     #[test]
     fn git_failing_is_an_error_not_an_empty_answer() {
+        if std::env::var_os("GIT_LFS_BACKEND").is_some_and(|b| b == "gitoxide") {
+            return;
+        }
         let tmp = init_repo();
         commit_file(&tmp, "a.txt", b"a");
         let repo = Repo::open(tmp.path()).unwrap();
