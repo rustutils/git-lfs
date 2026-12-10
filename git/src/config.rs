@@ -147,7 +147,7 @@ fn is_safe_key(key: &str) -> bool {
 ///
 /// The first and last components are lowercased. The middle, such as a URL
 /// or remote name, is case-sensitive and kept as is.
-fn fold_key(key: &str) -> String {
+pub(crate) fn fold_key(key: &str) -> String {
     let parts: Vec<&str> = key.split('.').collect();
     if parts.len() < 3 {
         return key.to_lowercase();

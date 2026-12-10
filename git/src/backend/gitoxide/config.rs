@@ -44,6 +44,31 @@ pub(super) fn parse(bytes: &[u8]) -> Option<ConfigList> {
     (!includes).then(|| list(&file))
 }
 
+/// The last value of `key` in the repository's own config file, read
+/// now, as `git config --local --get` gives it.
+///
+/// `None` where Git's answer may differ: the file includes another, or
+/// `GIT_CONFIG` is set, which Git doesn't allow with `--local`.
+pub(super) fn local_value(common_dir: &std::path::Path, key: &str) -> Option<Option<String>> {
+    if std::env::var_os("GIT_CONFIG").is_some() {
+        return None;
+    }
+    let bytes = match std::fs::read(common_dir.join("config")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(None),
+        Err(_) => return None,
+    };
+    let key = crate::config::fold_key(key);
+    let entries = parse(&bytes)?;
+    Some(
+        entries
+            .into_iter()
+            .rev()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v),
+    )
+}
+
 /// The settings in `GIT_CONFIG_PARAMETERS`, which `git -c` passes on, as
 /// `key=value`, or `key` alone for a key without a value.
 ///
@@ -103,7 +128,8 @@ mod tests {
     use super::super::Gitoxide;
     use super::parse_parameters;
     use crate::backend::{Backend, Shell};
-    use crate::tests::commit_helper::init_repo;
+    use crate::config::ConfigScope;
+    use crate::tests::commit_helper::{init_repo, run};
 
     #[test]
     fn lists_config_as_git_does() {
@@ -145,6 +171,44 @@ mod tests {
         let shell = Shell::open(dir).0.config().unwrap();
         let (gitoxide, _) = Gitoxide::open(dir).unwrap();
         assert_eq!(gitoxide.config().unwrap(), shell);
+    }
+
+    #[test]
+    fn gets_local_values_as_git_does() {
+        let tmp = init_repo();
+        let dir = tmp.path();
+        run(dir, &["config", "lfs.repositoryformatversion", "0"]);
+        run(dir, &["config", "--add", "multi.value", "one"]);
+        run(dir, &["config", "--add", "multi.value", "two"]);
+        run(
+            dir,
+            &["config", "lfs.https://Host.example/.access", "basic"],
+        );
+        let (gitoxide, _) = Gitoxide::open(dir).unwrap();
+        let shell = Shell::open(dir).0;
+        let check = |when: &str| {
+            for key in [
+                "lfs.repositoryformatversion",
+                "LFS.RepositoryFormatVersion",
+                "multi.value",
+                "lfs.https://Host.example/.access",
+                "lfs.https://host.example/.access",
+                "nothing.here",
+                "nosection",
+            ] {
+                assert_eq!(
+                    gitoxide.config_get(ConfigScope::Local, key).unwrap(),
+                    shell.config_get(ConfigScope::Local, key).unwrap(),
+                    "{key} {when}"
+                );
+            }
+        };
+        check("at first");
+        // Read again, not from what was opened.
+        gitoxide
+            .config_set(ConfigScope::Local, "lfs.repositoryformatversion", "1")
+            .unwrap();
+        check("after a change");
     }
 
     #[test]

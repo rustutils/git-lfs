@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod config;
+mod index;
 mod objects;
 mod refs;
 
@@ -205,7 +206,13 @@ impl Backend for Gitoxide {
     }
 
     fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
-        self.shell.config_get(scope, key)
+        let found = (scope == ConfigScope::Local)
+            .then(|| config::local_value(&self.layout.common_dir, key))
+            .flatten();
+        match found {
+            Some(value) => Ok(value),
+            None => self.shell.config_get(scope, key),
+        }
     }
 
     fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
@@ -332,7 +339,10 @@ impl Backend for Gitoxide {
         attr: &str,
         value: &str,
     ) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
-        self.shell.index_entries_with_attr(attr, value)
+        match index::entries_with_attr(&self.repo.to_thread_local(), attr, value) {
+            Some(entries) => Ok(entries),
+            None => self.shell.index_entries_with_attr(attr, value),
+        }
     }
 
     fn diff_index(
