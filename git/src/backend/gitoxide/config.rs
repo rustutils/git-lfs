@@ -1,9 +1,13 @@
 //! Config entries from gix, in the form `git config --list` prints them.
 
+use std::sync::Arc;
+
 use gix::bstr::ByteSlice;
 use gix::config::Source;
 
+use super::{OrGix, io_error, unsupported};
 use crate::config::ConfigList;
+use crate::{GixError, Unsupported};
 
 /// The entries of `file` that Git would list, in order.
 ///
@@ -32,41 +36,70 @@ pub(super) fn list(file: &gix::config::File) -> ConfigList {
     entries
 }
 
-/// The entries of the config file in `bytes`, or `None` if it doesn't
-/// parse or includes another file, which the caller leaves to Git.
-pub(super) fn parse(bytes: &[u8]) -> Option<ConfigList> {
+/// The entries of the config file in `bytes`.
+///
+/// Unsupported if it doesn't parse, where Git says why, or includes
+/// another file.
+pub(super) fn parse(bytes: &[u8]) -> Result<ConfigList, GixError> {
     let meta = gix::config::file::Metadata::from(Source::Local);
-    let file = gix::config::File::from_bytes_no_includes(bytes, meta, Default::default()).ok()?;
+    let file = match gix::config::File::from_bytes_no_includes(bytes, meta, Default::default()) {
+        Ok(file) => file,
+        Err(e) => {
+            return Err(GixError::Unsupported {
+                what: Unsupported::Config,
+                source: Some(Arc::new(e)),
+            });
+        }
+    };
     let includes = file.sections().any(|section| {
         let name = section.header().name();
         name.eq_ignore_ascii_case(b"include") || name.eq_ignore_ascii_case(b"includeif")
     });
-    (!includes).then(|| list(&file))
+    if includes {
+        return unsupported(Unsupported::Config);
+    }
+    Ok(list(&file))
+}
+
+/// The blob `revision` names, read as a config file, such as
+/// `:.lfsconfig`. `None` where it names nothing, or no blob.
+pub(super) fn blob(repo: &gix::Repository, revision: &str) -> Result<Option<ConfigList>, GixError> {
+    // Like Git, nothing to read where the revision names nothing.
+    let Ok(id) = repo.rev_parse_single(revision) else {
+        return Ok(None);
+    };
+    // An object that's missing locally, as in a partial clone, is Git's
+    // to fetch.
+    let object = id.object().or_gix()?;
+    if object.kind != gix::object::Kind::Blob {
+        return Ok(None);
+    }
+    parse(&object.data).map(Some)
 }
 
 /// The last value of `key` in the repository's own config file, read
 /// now, as `git config --local --get` gives it.
 ///
-/// `None` where Git's answer may differ: the file includes another, or
-/// `GIT_CONFIG` is set, which Git doesn't allow with `--local`.
-pub(super) fn local_value(common_dir: &std::path::Path, key: &str) -> Option<Option<String>> {
+/// Unsupported where Git's answer may differ: the file includes another,
+/// or `GIT_CONFIG` is set, which Git doesn't allow with `--local`.
+pub(super) fn local_value(
+    common_dir: &std::path::Path,
+    key: &str,
+) -> Result<Option<String>, GixError> {
     if std::env::var_os("GIT_CONFIG").is_some() {
-        return None;
+        return unsupported(Unsupported::Config);
     }
     let bytes = match std::fs::read(common_dir.join("config")) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(None),
-        Err(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_error(e)),
     };
     let key = crate::config::fold_key(key);
-    let entries = parse(&bytes)?;
-    Some(
-        entries
-            .into_iter()
-            .rev()
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v),
-    )
+    Ok(parse(&bytes)?
+        .into_iter()
+        .rev()
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v))
 }
 
 /// The settings in `GIT_CONFIG_PARAMETERS`, which `git -c` passes on, as

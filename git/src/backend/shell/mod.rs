@@ -14,7 +14,7 @@ use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::rev_list::{Limits, RevListEntry};
-use crate::{CommandError, Error};
+use crate::{BackendError, CommandError, Error};
 
 mod cat_file;
 mod diff_index;
@@ -111,7 +111,9 @@ impl Backend for Shell {
             "--is-bare-repository",
             "--show-toplevel",
         ]);
-        let out = output(&mut command).map_err(|source| Error::FindRepository { source })?;
+        let out = output(&mut command).map_err(|source| Error::FindRepository {
+            source: source.into(),
+        })?;
         let stderr = || String::from_utf8_lossy(&out.stderr).trim().to_owned();
         let mut lines = out
             .stdout
@@ -156,7 +158,7 @@ impl Backend for Shell {
         Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
-    fn empty_tree(&self) -> Result<String, CommandError> {
+    fn empty_tree(&self) -> Result<String, BackendError> {
         let mut command = self.git();
         command
             .args(["hash-object", "-t", "tree", "--stdin"])
@@ -165,14 +167,14 @@ impl Backend for Shell {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
-    fn config(&self) -> Result<ConfigList, CommandError> {
+    fn config(&self) -> Result<ConfigList, BackendError> {
         let mut command = self.git();
         command.args(["config", "--includes", "--list", "--null"]);
         let out = checked_output(&mut command)?;
         Ok(parse_list_entries(&out.stdout))
     }
 
-    fn config_file(&self, path: &Path) -> Result<ConfigList, CommandError> {
+    fn config_file(&self, path: &Path) -> Result<ConfigList, BackendError> {
         let dir = path.parent().unwrap_or(Path::new("."));
         let mut file = std::ffi::OsString::from("--file=");
         file.push(path.file_name().unwrap_or(path.as_os_str()));
@@ -187,7 +189,7 @@ impl Backend for Shell {
         Ok(parse_list_entries(&out.stdout))
     }
 
-    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, CommandError> {
+    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, BackendError> {
         let blob = format!("--blob={revision}");
         let mut command = self.git();
         command.args(["config", "--includes", &blob, "--list", "--null"]);
@@ -198,7 +200,7 @@ impl Backend for Shell {
         }
     }
 
-    fn current_branch(&self) -> Result<Option<String>, CommandError> {
+    fn current_branch(&self) -> Result<Option<String>, BackendError> {
         let mut command = self.git();
         command.args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
         let out = output(&mut command)?;
@@ -209,11 +211,11 @@ impl Backend for Shell {
             }
             // 1 is a detached `HEAD`.
             Some(1) => Ok(None),
-            _ => Err(CommandError::from_output(&command, &out)),
+            _ => Err(CommandError::from_output(&command, &out).into()),
         }
     }
 
-    fn remotes(&self) -> Result<Vec<String>, CommandError> {
+    fn remotes(&self) -> Result<Vec<String>, BackendError> {
         Ok(run_git(&self.cwd, &["remote"])?
             .lines()
             .filter(|l| !l.is_empty())
@@ -221,29 +223,29 @@ impl Backend for Shell {
             .collect())
     }
 
-    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
-        config_get_in(&self.cwd, scope.flag(), key)
+    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, BackendError> {
+        config_get_in(&self.cwd, scope.flag(), key).map_err(Into::into)
     }
 
-    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
+    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), BackendError> {
         let mut command = self.git();
         command.args(["config", scope.flag(), "--replace-all", key, value]);
         checked_output(&mut command)?;
         Ok(())
     }
 
-    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), CommandError> {
+    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), BackendError> {
         let mut command = self.git();
         command.args(["config", scope.flag(), "--unset-all", key]);
         let out = output(&mut command)?;
         match out.status.code() {
             // 5 is a key that isn't set.
             Some(0 | 5) => Ok(()),
-            _ => Err(CommandError::from_output(&command, &out)),
+            _ => Err(CommandError::from_output(&command, &out).into()),
         }
     }
 
-    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, CommandError> {
+    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, BackendError> {
         // Git exits 1 when nothing matches.
         let out = config_command(&self.cwd, &["-z", "--get-regexp", pattern])?;
         Ok(out
@@ -258,7 +260,7 @@ impl Backend for Shell {
             .collect())
     }
 
-    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError> {
+    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, BackendError> {
         let mut command = self.git();
         command
             .args(["rev-parse", "--verify", "--quiet", "--end-of-options"])
@@ -270,11 +272,11 @@ impl Backend for Shell {
                 Ok((!id.is_empty()).then_some(id))
             }
             Some(1) => Ok(None),
-            _ => Err(CommandError::from_output(&command, &out)),
+            _ => Err(CommandError::from_output(&command, &out).into()),
         }
     }
 
-    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError> {
+    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, BackendError> {
         let option = if short {
             "--abbrev-ref"
         } else {
@@ -291,7 +293,7 @@ impl Backend for Shell {
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
     }
 
-    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, BackendError> {
         let mut command = self.git();
         command
             .args(["rev-parse", "--symbolic-full-name"])
@@ -302,20 +304,20 @@ impl Backend for Shell {
         Ok(line.to_vec())
     }
 
-    fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError> {
+    fn ref_exists(&self, name: &OsStr) -> Result<bool, BackendError> {
         let mut command = self.git();
         command.args(["show-ref", "--verify", "--quiet"]).arg(name);
         Ok(output(&mut command)?.status.success())
     }
 
-    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), BackendError> {
         let mut command = self.git();
         command.arg("update-ref").arg(name).args([new, old]);
         checked_output(&mut command)?;
         Ok(())
     }
 
-    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError> {
+    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, BackendError> {
         let mut command = self.git();
         command
             .args([
@@ -341,7 +343,7 @@ impl Backend for Shell {
             .collect())
     }
 
-    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError> {
+    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, BackendError> {
         let mut command = self.git();
         command.args([
             "for-each-ref",
@@ -361,7 +363,7 @@ impl Backend for Shell {
             .collect())
     }
 
-    fn committer_time(&self, rev: &str) -> Result<Option<i64>, CommandError> {
+    fn committer_time(&self, rev: &str) -> Result<Option<i64>, BackendError> {
         let mut command = self.git();
         command.args(["log", "-1", "--format=%ct", rev]);
         let out = output(&mut command)?;
@@ -371,7 +373,7 @@ impl Backend for Shell {
         Ok(String::from_utf8_lossy(&out.stdout).trim().parse().ok())
     }
 
-    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, CommandError> {
+    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, BackendError> {
         let mut command = self.git();
         command.args(["branch", "-r", "--contains", commit]);
         let out = checked_output(&mut command)?;
@@ -383,7 +385,7 @@ impl Backend for Shell {
             .collect())
     }
 
-    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError> {
+    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, BackendError> {
         // Git before 2.36 has no `-z`, so there it runs without, as
         // upstream does, and a path with a newline in it can't be read.
         let list = |nul: bool| {
@@ -404,20 +406,20 @@ impl Backend for Shell {
             if out.status.success() {
                 return Ok(parse_worktree_list(&out.stdout, b'\n'));
             }
-            return Err(CommandError::from_output(&command, &out));
+            return Err(CommandError::from_output(&command, &out).into());
         }
-        Err(CommandError::from_output(&command, &out))
+        Err(CommandError::from_output(&command, &out).into())
     }
 
-    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError> {
+    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, BackendError> {
         Ok(Box::new(cat_file::BatchCheck::spawn(&self.cwd)?))
     }
 
-    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError> {
+    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, BackendError> {
         Ok(Box::new(cat_file::Batch::spawn(&self.cwd)?))
     }
 
-    fn object_exists(&self, id: &str) -> Result<bool, CommandError> {
+    fn object_exists(&self, id: &str) -> Result<bool, BackendError> {
         let mut command = self.git();
         command.args(["cat-file", "-e", id]);
         Ok(output(&mut command)?.status.success())
@@ -428,7 +430,7 @@ impl Backend for Shell {
         kind: &str,
         id: &str,
         consume: &mut dyn FnMut(&mut dyn Read) -> std::io::Result<()>,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), BackendError> {
         let mut command = self.git();
         command
             .args(["cat-file", kind, id])
@@ -444,12 +446,14 @@ impl Backend for Shell {
             .wait_with_output()
             .map_err(|e| CommandError::io(&command, e))?;
         if !out.status.success() {
-            return Err(CommandError::from_output(&command, &out));
+            return Err(CommandError::from_output(&command, &out).into());
         }
-        consumed.map_err(|e| CommandError::io(&command, e))
+        consumed
+            .map_err(|e| CommandError::io(&command, e))
+            .map_err(Into::into)
     }
 
-    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError> {
+    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, BackendError> {
         let mut command = self.git();
         command
             .args(["hash-object", "-t", kind, "-w", "--stdin"])
@@ -469,12 +473,12 @@ impl Backend for Shell {
             .wait_with_output()
             .map_err(|e| CommandError::io(&command, e))?;
         if !out.status.success() {
-            return Err(CommandError::from_output(&command, &out));
+            return Err(CommandError::from_output(&command, &out).into());
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
-    fn uses_sha256(&self) -> Result<bool, CommandError> {
+    fn uses_sha256(&self) -> Result<bool, BackendError> {
         let mut command = self.git();
         command
             .args(["rev-parse", "--show-object-format"])
@@ -483,7 +487,7 @@ impl Backend for Shell {
         Ok(out.status.success() && out.stdout.trim_ascii() == b"sha256")
     }
 
-    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError> {
+    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, BackendError> {
         let mut command = self.git();
         command.arg("ls-tree").arg(treeish).args(["--", path]);
         let out = checked_output(&mut command)?;
@@ -495,10 +499,9 @@ impl Backend for Shell {
         let mut fields = header.split(' ');
         let (Some(mode), Some(kind), Some(id)) = (fields.next(), fields.next(), fields.next())
         else {
-            return Err(CommandError::unexpected(
-                &command,
-                format!("malformed entry {line:?}"),
-            ));
+            return Err(
+                CommandError::unexpected(&command, format!("malformed entry {line:?}")).into(),
+            );
         };
         Ok(Some(TreeEntry {
             mode: mode.to_owned(),
@@ -507,7 +510,7 @@ impl Backend for Shell {
         }))
     }
 
-    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
+    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, BackendError> {
         let mut command = self.git();
         command.args(["ls-tree", "--full-tree", "-r", "-z", treeish]);
         let out = checked_output(&mut command)?;
@@ -525,7 +528,8 @@ impl Backend for Shell {
                 return Err(CommandError::unexpected(
                     &command,
                     format!("malformed record {record:?}"),
-                ));
+                )
+                .into());
             };
             if kind == "blob" {
                 blobs.push((
@@ -542,7 +546,7 @@ impl Backend for Shell {
         &self,
         attr: &str,
         value: &str,
-    ) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
+    ) -> Result<Vec<(String, String, PathBuf)>, BackendError> {
         let mut command = self.git_at_top();
         command
             .args(["ls-files", "--stage", "-z", "--"])
@@ -576,7 +580,7 @@ impl Backend for Shell {
         cached: bool,
         renames: bool,
         lfs_filter: bool,
-    ) -> Result<Vec<DiffEntry>, CommandError> {
+    ) -> Result<Vec<DiffEntry>, BackendError> {
         let mut command = self.git_at_top();
         if !lfs_filter {
             // As upstream runs it. Otherwise Git may clean a file whose
@@ -602,10 +606,12 @@ impl Backend for Shell {
         }
         command.arg(treeish);
         let out = checked_output(&mut command)?;
-        diff_index::parse(&out.stdout).map_err(|what| CommandError::unexpected(&command, what))
+        diff_index::parse(&out.stdout)
+            .map_err(|what| CommandError::unexpected(&command, what))
+            .map_err(Into::into)
     }
 
-    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError> {
+    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), BackendError> {
         let Some(paths) = paths else {
             let mut command = self.git();
             command.args(["update-index", "-q", "--refresh"]);
@@ -637,12 +643,12 @@ impl Backend for Shell {
             .wait_with_output()
             .map_err(|e| CommandError::io(&command, e))?;
         if !out.status.success() {
-            return Err(CommandError::from_output(&command, &out));
+            return Err(CommandError::from_output(&command, &out).into());
         }
         Ok(())
     }
 
-    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
+    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, BackendError> {
         let mut command = self.git();
         command.args(["ls-files", "-z"]);
         if let Some(pathspec) = pathspec {
@@ -652,7 +658,7 @@ impl Backend for Shell {
         Ok(split_paths(&out.stdout))
     }
 
-    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, CommandError> {
+    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, BackendError> {
         let mut command = self.git();
         command
             .args(["ls-files", "--ignored", "--cached", "-z", "-x"])
@@ -661,7 +667,7 @@ impl Backend for Shell {
         Ok(split_paths(&out.stdout))
     }
 
-    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, CommandError> {
+    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, BackendError> {
         let mut command = self.git();
         command.args([
             "diff-tree",
@@ -678,14 +684,14 @@ impl Backend for Shell {
         Ok(split_paths(&out.stdout))
     }
 
-    fn has_changes(&self, path: &Path) -> Result<bool, CommandError> {
+    fn has_changes(&self, path: &Path) -> Result<bool, BackendError> {
         let mut command = self.git_at_top();
         command.args(["status", "--porcelain", "--"]).arg(path);
         let out = checked_output(&mut command)?;
         Ok(!out.stdout.is_empty())
     }
 
-    fn has_tracked_changes(&self) -> Result<bool, CommandError> {
+    fn has_tracked_changes(&self) -> Result<bool, BackendError> {
         let mut command = self.git();
         command.args(["status", "--porcelain", "--untracked-files=no"]);
         let out = checked_output(&mut command)?;
@@ -697,7 +703,7 @@ impl Backend for Shell {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<RevListEntry>, CommandError> {
+    ) -> Result<Vec<RevListEntry>, BackendError> {
         let mut command = self.git();
         command.args(["rev-list", "--objects", "--do-walk"]);
         // On the command line, unlike the refs, so they show up in the
@@ -741,7 +747,7 @@ impl Backend for Shell {
         let status = child.wait().map_err(io)?;
         if !status.success() {
             // Its stderr went to the user's terminal.
-            return Err(CommandError::exited(&command, status.code(), ""));
+            return Err(CommandError::exited(&command, status.code(), "").into());
         }
         Ok(entries)
     }
@@ -750,7 +756,7 @@ impl Backend for Shell {
         &self,
         include: &[OsString],
         exclude: &[OsString],
-    ) -> Result<Vec<String>, CommandError> {
+    ) -> Result<Vec<String>, BackendError> {
         let mut command = self.git();
         command.arg("rev-list");
         command.args(include);
@@ -774,7 +780,7 @@ impl Backend for Shell {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<String>, CommandError> {
+    ) -> Result<Vec<String>, BackendError> {
         let mut command = self.git();
         command
             .args(["log", "-z", "--pretty=format:", "--name-only"])
@@ -794,7 +800,7 @@ impl Backend for Shell {
         Ok(paths.into_iter().collect())
     }
 
-    fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError> {
+    fn reflog(&self, name: &str) -> Result<Vec<String>, BackendError> {
         Ok(
             run_git(&self.cwd, &["log", "-g", "--format=%h", name, "--"])?
                 .lines()
@@ -810,7 +816,7 @@ impl Backend for Shell {
         since: Option<i64>,
         first_parent: bool,
         side: DiffSide,
-    ) -> Result<LogPointers, CommandError> {
+    ) -> Result<LogPointers, BackendError> {
         let mut command = self.git();
         command.arg("log");
         if first_parent {

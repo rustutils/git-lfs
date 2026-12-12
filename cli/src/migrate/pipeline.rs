@@ -67,11 +67,11 @@ pub fn run_pipeline(
 
     let export_status = export.wait().map_err(|e| MigrateError::Step {
         step: Step::ReadHistory,
-        source: CommandError::of(export_cmd.clone(), CommandFailure::Io(e)),
+        source: CommandError::of(export_cmd.clone(), CommandFailure::Io(e)).into(),
     })?;
     let import_status = import.wait().map_err(|e| MigrateError::Step {
         step: Step::WriteHistory,
-        source: CommandError::of(import_cmd.clone(), CommandFailure::Io(e)),
+        source: CommandError::of(import_cmd.clone(), CommandFailure::Io(e)).into(),
     })?;
 
     let export_err = export_err_thread.join().expect("stderr thread");
@@ -86,7 +86,8 @@ pub fn run_pipeline(
                 code,
                 stderr: stderr.trim().to_owned(),
             },
-        ),
+        )
+        .into(),
     };
     if !complete {
         // We killed it, so its own status says nothing.

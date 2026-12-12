@@ -148,7 +148,7 @@ pub enum InstallError {
     HookConflict { hook: String, existing: String },
     /// `git config` couldn't be run.
     #[error("can't write the Git config")]
-    Config(#[source] git_lfs_git::CommandError),
+    Config(#[source] git_lfs_git::BackendError),
     /// A `git config` write failed.
     ///
     /// For example, `--worktree` without `extensions.worktreeConfig`, or

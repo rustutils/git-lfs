@@ -13,7 +13,7 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use crate::backend::{HeaderReader, ObjectReader};
 use crate::cat_file::{BlobContent, CatFileHeader};
 use crate::child_stderr::Drain;
-use crate::{CommandError, CommandFailure, GitCommand};
+use crate::{BackendError, CommandError, CommandFailure, GitCommand};
 
 /// A `git cat-file --batch-check` process, for reading object headers.
 pub(super) struct BatchCheck {
@@ -28,8 +28,8 @@ impl BatchCheck {
 }
 
 impl HeaderReader for BatchCheck {
-    fn header(&mut self, name: &str) -> Result<CatFileHeader, CommandError> {
-        self.process.request(name)
+    fn header(&mut self, name: &str) -> Result<CatFileHeader, BackendError> {
+        Ok(self.process.request(name)?)
     }
 }
 
@@ -76,7 +76,7 @@ impl ObjectReader for Batch {
         &mut self,
         name: &str,
         limit: Option<u64>,
-    ) -> Result<Option<BlobContent>, CommandError> {
+    ) -> Result<Option<BlobContent>, BackendError> {
         match self.process.request(name)? {
             CatFileHeader::Missing { .. } => Ok(None),
             CatFileHeader::Found { size, .. } if limit.is_some_and(|limit| size >= limit) => {
@@ -86,14 +86,17 @@ impl ObjectReader for Batch {
                     std::io::copy(&mut stdout.by_ref().take(size + 1), &mut std::io::sink())
                         .map_err(|e| self.process.io(e))?;
                 if skipped != size + 1 {
-                    return Err(self.process.error(CommandFailure::UnexpectedOutput(
-                        "output ended inside an object".into(),
-                    )));
+                    return Err(self
+                        .process
+                        .error(CommandFailure::UnexpectedOutput(
+                            "output ended inside an object".into(),
+                        ))
+                        .into());
                 }
                 Ok(None)
             }
             CatFileHeader::Found { oid, kind, size } => {
-                self.read_content(oid, kind, size).map(Some)
+                Ok(Some(self.read_content(oid, kind, size)?))
             }
         }
     }

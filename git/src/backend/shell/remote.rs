@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 
-use crate::CommandError;
+use crate::{BackendError, CommandError};
 
 /// Whether `name` is a configured remote.
 pub fn exists(cwd: &Path, name: &str) -> bool {
@@ -21,7 +21,7 @@ pub fn exists(cwd: &Path, name: &str) -> bool {
 ///
 /// An annotated tag has a second line, whose name ends in `^{}` and whose
 /// ID is the commit.
-pub fn ls_tags(cwd: &Path, remote: &str) -> Result<String, CommandError> {
+pub fn ls_tags(cwd: &Path, remote: &str) -> Result<String, BackendError> {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -32,7 +32,7 @@ pub fn ls_tags(cwd: &Path, remote: &str) -> Result<String, CommandError> {
 }
 
 /// Run `git fetch` for each of `remotes`.
-pub fn fetch(cwd: &Path, remotes: &[String]) -> Result<(), CommandError> {
+pub fn fetch(cwd: &Path, remotes: &[String]) -> Result<(), BackendError> {
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd).arg("fetch");
     if remotes.len() > 1 {
@@ -49,7 +49,7 @@ pub fn clone<S: AsRef<OsStr>>(
     cwd: &Path,
     config: &[&str],
     args: &[S],
-) -> Result<ExitStatus, CommandError> {
+) -> Result<ExitStatus, BackendError> {
     let mut command = Command::new("git");
     command.current_dir(cwd);
     for setting in config {
@@ -58,14 +58,16 @@ pub fn clone<S: AsRef<OsStr>>(
     command.arg("clone").args(args);
     command
         .status()
-        .map_err(|e| CommandError::spawn(&command, e))
+        .map_err(|e| CommandError::spawn(&command, e).into())
 }
 
 /// Run `command` in each submodule of the repository at `cwd`, and in
 /// theirs, with the output going to ours.
-pub fn submodule_foreach(cwd: &Path, command: &str) -> Result<ExitStatus, CommandError> {
+pub fn submodule_foreach(cwd: &Path, command: &str) -> Result<ExitStatus, BackendError> {
     let mut git = Command::new("git");
     git.current_dir(cwd)
         .args(["submodule", "foreach", "--recursive", command]);
-    git.status().map_err(|e| CommandError::spawn(&git, e))
+    git.status()
+        .map_err(|e| CommandError::spawn(&git, e))
+        .map_err(Into::into)
 }

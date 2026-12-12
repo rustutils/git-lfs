@@ -6,7 +6,7 @@
 use std::ffi::OsStr;
 use std::io::Read;
 
-use crate::{CommandError, Repo};
+use crate::{BackendError, Repo};
 
 /// Whether the object `id` is in the repository.
 pub fn exists(repo: &Repo, id: &str) -> bool {
@@ -15,7 +15,7 @@ pub fn exists(repo: &Repo, id: &str) -> bool {
 
 /// The content of object `id`, which must be of type `kind`, such as
 /// `blob` or `tag`.
-pub fn read(repo: &Repo, kind: &str, id: &str) -> Result<Vec<u8>, CommandError> {
+pub fn read(repo: &Repo, kind: &str, id: &str) -> Result<Vec<u8>, BackendError> {
     let mut content = Vec::new();
     repo.backend().read_object(kind, id, &mut |reader| {
         reader.read_to_end(&mut content).map(drop)
@@ -30,7 +30,7 @@ pub fn read_with<T>(
     kind: &str,
     id: &str,
     consume: impl FnOnce(&mut dyn Read) -> T,
-) -> Result<T, CommandError> {
+) -> Result<T, BackendError> {
     let mut consume = Some(consume);
     let mut value = None;
     repo.backend().read_object(kind, id, &mut |reader| {
@@ -44,7 +44,7 @@ pub fn read_with<T>(
 
 /// Write `content` to the repository as an object of type `kind`, and
 /// return its ID.
-pub fn write(repo: &Repo, kind: &str, content: &[u8]) -> Result<String, CommandError> {
+pub fn write(repo: &Repo, kind: &str, content: &[u8]) -> Result<String, BackendError> {
     repo.backend().write_object(kind, content)
 }
 

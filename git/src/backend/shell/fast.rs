@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-use crate::{CommandError, GitCommand};
+use crate::{BackendError, CommandError, GitCommand};
 
 /// Whether `git fast-export` has `--signed-commits`, going by its usage
 /// text.
@@ -27,7 +27,7 @@ pub fn export(
     cwd: &Path,
     include: &[OsString],
     exclude: &[OsString],
-) -> Result<(Child, GitCommand), CommandError> {
+) -> Result<(Child, GitCommand), BackendError> {
     // `--full-tree` lists every file in every commit, so the reader
     // never has to look at a parent. `--reference-excluded-parents`
     // refers to excluded parents by SHA so their commits aren't
@@ -80,7 +80,7 @@ pub fn export(
 /// write its marks to `marks` if that's given.
 ///
 /// Returns the command too, for the error if it fails later.
-pub fn import(cwd: &Path, marks: Option<&Path>) -> Result<(Child, GitCommand), CommandError> {
+pub fn import(cwd: &Path, marks: Option<&Path>) -> Result<(Child, GitCommand), BackendError> {
     let mut command = Command::new("git");
     command
         .arg("-C")

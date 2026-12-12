@@ -1,9 +1,16 @@
 //! A backend that reads the repository with gix, and runs `git` for
 //! what it doesn't cover.
+//!
+//! The modules here return a [`GixError`] where gix can't give Git's
+//! answer, and [`or_git`] hands the work to [`Shell`] then.
 
+use std::error::Error as _;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use gix::error::{Class, ResultExt as _};
 
 mod config;
 mod diff_index;
@@ -18,10 +25,81 @@ use crate::object::TreeEntry;
 use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::rev_list::{Limits, RevListEntry};
-use crate::{CommandError, Error};
+use crate::{BackendError, Error, GixError, Unsupported};
 
 /// Git's message where there's no working tree.
 const NO_WORK_TREE: &str = "fatal: this operation must be run in a work tree";
+
+/// gix's answer, or where gix failed, `git`'s.
+fn or_git<T>(
+    operation: &str,
+    gix: Result<T, GixError>,
+    git: impl FnOnce() -> Result<T, BackendError>,
+) -> Result<T, BackendError> {
+    gix.or_else(|e| {
+        trace_fallback(operation, &e);
+        git()
+    })
+}
+
+/// Say in the trace why `operation` goes to `git`.
+fn trace_fallback(operation: &str, error: &GixError) {
+    let mut why = error.to_string();
+    let mut source = error.source();
+    while let Some(e) = source {
+        why.push_str(": ");
+        why.push_str(&e.to_string());
+        source = e.source();
+    }
+    log::trace!("gitoxide: {operation}: {why}");
+}
+
+/// A gix failure, as the kind of failure it is.
+fn classify(error: gix::Error) -> GixError {
+    let class = error.dominant_class();
+    let io_kind = error.downcast_any_ref::<io::Error>().map(io::Error::kind);
+    let source = Arc::new(error);
+    match (class, io_kind) {
+        (Some(Class::Unsupported), _) => GixError::Unsupported {
+            what: Unsupported::Repository,
+            source: Some(source),
+        },
+        (Some(Class::Corruption), _) => GixError::Corrupt { source },
+        (Some(Class::NotFound), None) => GixError::NotFound { source },
+        (_, Some(kind)) => GixError::Io { kind, source },
+        (Some(Class::PermissionDenied | Class::ResourceExhaustion(_) | Class::Retryable), None) => {
+            GixError::Io {
+                kind: io::ErrorKind::Other,
+                source,
+            }
+        }
+        _ => GixError::Other { source },
+    }
+}
+
+/// An I/O failure while gix reads the repository.
+fn io_error(error: io::Error) -> GixError {
+    GixError::Io {
+        kind: error.kind(),
+        source: Arc::new(error),
+    }
+}
+
+/// Classify the failure of a gix call.
+trait OrGix<T> {
+    fn or_gix(self) -> Result<T, GixError>;
+}
+
+impl<T, E: std::error::Error + Send + Sync + 'static> OrGix<T> for Result<T, E> {
+    fn or_gix(self) -> Result<T, GixError> {
+        self.or_error().map_err(classify)
+    }
+}
+
+/// gix doesn't support `what`.
+fn unsupported<T>(what: Unsupported) -> Result<T, GixError> {
+    Err(GixError::unsupported(what))
+}
 
 /// Reads with gix, and hands everything else to [`Shell`].
 #[derive(Debug)]
@@ -157,144 +235,121 @@ impl Backend for Gitoxide {
         self.shell.prefix()
     }
 
-    fn empty_tree(&self) -> Result<String, CommandError> {
+    fn empty_tree(&self) -> Result<String, BackendError> {
         let hash = self.repo.to_thread_local().object_hash();
         Ok(gix::ObjectId::empty_tree(hash).to_hex().to_string())
     }
 
-    fn config(&self) -> Result<ConfigList, CommandError> {
+    fn config(&self) -> Result<ConfigList, BackendError> {
         Ok(config::list(
             self.repo.to_thread_local().config_snapshot().plumbing(),
         ))
     }
 
-    fn config_file(&self, path: &Path) -> Result<ConfigList, CommandError> {
+    fn config_file(&self, path: &Path) -> Result<ConfigList, BackendError> {
         // Git says why a file can't be read or parsed.
-        match std::fs::read(path).ok().as_deref().and_then(config::parse) {
-            Some(entries) => Ok(entries),
-            None => self.shell.config_file(path),
-        }
+        let entries = std::fs::read(path)
+            .map_err(io_error)
+            .and_then(|bytes| config::parse(&bytes));
+        or_git("config --file", entries, || self.shell.config_file(path))
     }
 
-    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, CommandError> {
-        let repo = self.repo.to_thread_local();
-        // Like Git, nothing to read where the revision names nothing.
-        let Ok(id) = repo.rev_parse_single(revision) else {
-            return Ok(None);
-        };
-        // An object that's missing locally, as in a partial clone, is
-        // Git's to fetch.
-        let Ok(object) = id.object() else {
-            return self.shell.config_blob(revision);
-        };
-        if object.kind != gix::object::Kind::Blob {
-            return Ok(None);
-        }
-        Ok(match config::parse(&object.data) {
-            Some(entries) => Some(entries),
-            None => self.shell.config_blob(revision)?,
+    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, BackendError> {
+        let entries = config::blob(&self.repo.to_thread_local(), revision);
+        or_git("config --blob", entries, || {
+            self.shell.config_blob(revision)
         })
     }
 
-    fn current_branch(&self) -> Result<Option<String>, CommandError> {
-        match refs::current_branch(&self.repo.to_thread_local()) {
-            Some(branch) => Ok(branch),
-            None => self.shell.current_branch(),
-        }
+    fn current_branch(&self) -> Result<Option<String>, BackendError> {
+        let branch = refs::current_branch(&self.repo.to_thread_local());
+        or_git("symbolic-ref HEAD", branch, || self.shell.current_branch())
     }
 
-    fn remotes(&self) -> Result<Vec<String>, CommandError> {
+    fn remotes(&self) -> Result<Vec<String>, BackendError> {
         Ok(refs::remotes(&self.repo.to_thread_local()))
     }
 
-    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError> {
-        let found = (scope == ConfigScope::Local)
-            .then(|| config::local_value(&self.layout.common_dir, key))
-            .flatten();
-        match found {
-            Some(value) => Ok(value),
-            None => self.shell.config_get(scope, key),
+    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, BackendError> {
+        if scope != ConfigScope::Local {
+            return self.shell.config_get(scope, key);
         }
+        let value = config::local_value(&self.layout.common_dir, key);
+        or_git("config --local --get", value, || {
+            self.shell.config_get(scope, key)
+        })
     }
 
-    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError> {
+    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), BackendError> {
         self.shell.config_set(scope, key, value)
     }
 
-    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), CommandError> {
+    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), BackendError> {
         self.shell.config_unset(scope, key)
     }
 
-    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, CommandError> {
+    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, BackendError> {
         self.shell.config_matching(pattern)
     }
 
-    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError> {
-        match refs::resolve(&self.repo.to_thread_local(), rev) {
-            Some(id) => Ok(id),
-            None => self.shell.resolve(rev),
-        }
+    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, BackendError> {
+        let id = refs::resolve(&self.repo.to_thread_local(), rev);
+        or_git("rev-parse", id, || self.shell.resolve(rev))
     }
 
-    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError> {
+    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, BackendError> {
         self.shell.ref_name(rev, short)
     }
 
-    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, BackendError> {
         self.shell.full_ref_name(name)
     }
 
-    fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError> {
-        match refs::exists(&self.repo.to_thread_local(), name) {
-            Some(exists) => Ok(exists),
-            None => self.shell.ref_exists(name),
-        }
+    fn ref_exists(&self, name: &OsStr) -> Result<bool, BackendError> {
+        let exists = refs::exists(&self.repo.to_thread_local(), name);
+        or_git("show-ref", exists, || self.shell.ref_exists(name))
     }
 
-    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), BackendError> {
         self.shell.update_ref(name, new, old)
     }
 
-    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError> {
-        match refs::list(&self.repo.to_thread_local(), prefixes) {
-            Some(refs) => Ok(refs),
-            None => self.shell.refs(prefixes),
-        }
+    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, BackendError> {
+        let refs = refs::list(&self.repo.to_thread_local(), prefixes);
+        or_git("for-each-ref", refs, || self.shell.refs(prefixes))
     }
 
-    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError> {
+    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, BackendError> {
         self.shell.refs_by_date()
     }
 
-    fn committer_time(&self, rev: &str) -> Result<Option<i64>, CommandError> {
+    fn committer_time(&self, rev: &str) -> Result<Option<i64>, BackendError> {
         self.shell.committer_time(rev)
     }
 
-    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, CommandError> {
+    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, BackendError> {
         self.shell.remote_branches_containing(commit)
     }
 
-    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError> {
+    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, BackendError> {
         self.shell.worktrees()
     }
 
-    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError> {
+    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, BackendError> {
         let repo = self.repo.to_thread_local();
         let shell = self.shell.clone();
         Ok(Box::new(objects::Headers::new(repo, self.promisor, shell)))
     }
 
-    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError> {
+    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, BackendError> {
         let repo = self.repo.to_thread_local();
         let shell = self.shell.clone();
         Ok(Box::new(objects::Objects::new(repo, self.promisor, shell)))
     }
 
-    fn object_exists(&self, id: &str) -> Result<bool, CommandError> {
-        match objects::exists(&self.repo.to_thread_local(), self.promisor, id) {
-            Some(exists) => Ok(exists),
-            None => self.shell.object_exists(id),
-        }
+    fn object_exists(&self, id: &str) -> Result<bool, BackendError> {
+        let exists = objects::exists(&self.repo.to_thread_local(), self.promisor, id);
+        or_git("cat-file -e", exists, || self.shell.object_exists(id))
     }
 
     fn read_object(
@@ -302,49 +357,47 @@ impl Backend for Gitoxide {
         kind: &str,
         id: &str,
         consume: &mut dyn FnMut(&mut dyn Read) -> io::Result<()>,
-    ) -> Result<(), CommandError> {
+    ) -> Result<(), BackendError> {
         match objects::content(&self.repo.to_thread_local(), kind, id) {
-            Some(data) => consume(&mut data.as_slice())
-                .map_err(|e| CommandError::gix(format!("cat-file {kind} {id}"), e)),
-            None => self.shell.read_object(kind, id, consume),
+            Ok(data) => Ok(consume(&mut data.as_slice()).map_err(io_error)?),
+            Err(e) => {
+                trace_fallback("cat-file", &e);
+                self.shell.read_object(kind, id, consume)
+            }
         }
     }
 
-    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError> {
+    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, BackendError> {
         self.shell.write_object(kind, content)
     }
 
-    fn uses_sha256(&self) -> Result<bool, CommandError> {
+    fn uses_sha256(&self) -> Result<bool, BackendError> {
         Ok(self.repo.to_thread_local().object_hash() == gix::hash::Kind::Sha256)
     }
 
-    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError> {
-        let found = self
-            .at_top
-            .then(|| objects::tree_entry(&self.repo.to_thread_local(), treeish, path))
-            .flatten();
-        match found {
-            Some(entry) => Ok(entry),
-            None => self.shell.tree_entry(treeish, path),
+    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, BackendError> {
+        // `git ls-tree` takes the path from the current directory.
+        if !self.at_top {
+            return self.shell.tree_entry(treeish, path);
         }
+        let entry = objects::tree_entry(&self.repo.to_thread_local(), treeish, path);
+        or_git("ls-tree", entry, || self.shell.tree_entry(treeish, path))
     }
 
-    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
-        match objects::tree_blobs(&self.repo.to_thread_local(), treeish) {
-            Some(blobs) => Ok(blobs),
-            None => self.shell.tree_blobs(treeish),
-        }
+    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, BackendError> {
+        let blobs = objects::tree_blobs(&self.repo.to_thread_local(), treeish);
+        or_git("ls-tree -r", blobs, || self.shell.tree_blobs(treeish))
     }
 
     fn index_entries_with_attr(
         &self,
         attr: &str,
         value: &str,
-    ) -> Result<Vec<(String, String, PathBuf)>, CommandError> {
-        match index::entries_with_attr(&self.repo.to_thread_local(), attr, value) {
-            Some(entries) => Ok(entries),
-            None => self.shell.index_entries_with_attr(attr, value),
-        }
+    ) -> Result<Vec<(String, String, PathBuf)>, BackendError> {
+        let entries = index::entries_with_attr(&self.repo.to_thread_local(), attr, value);
+        or_git("ls-files --stage", entries, || {
+            self.shell.index_entries_with_attr(attr, value)
+        })
     }
 
     fn diff_index(
@@ -353,35 +406,35 @@ impl Backend for Gitoxide {
         cached: bool,
         renames: bool,
         lfs_filter: bool,
-    ) -> Result<Vec<DiffEntry>, CommandError> {
+    ) -> Result<Vec<DiffEntry>, BackendError> {
         let repo = self.repo.to_thread_local();
-        match diff_index::diff_index(repo, treeish, cached, renames, lfs_filter) {
-            Some(entries) => Ok(entries),
-            None => self.shell.diff_index(treeish, cached, renames, lfs_filter),
-        }
+        let entries = diff_index::diff_index(repo, treeish, cached, renames, lfs_filter);
+        or_git("diff-index", entries, || {
+            self.shell.diff_index(treeish, cached, renames, lfs_filter)
+        })
     }
 
-    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError> {
+    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), BackendError> {
         self.shell.refresh_index(paths)
     }
 
-    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
+    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, BackendError> {
         self.shell.ls_files(pathspec)
     }
 
-    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, CommandError> {
+    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, BackendError> {
         self.shell.ls_files_excluded(pattern)
     }
 
-    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, CommandError> {
+    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, BackendError> {
         self.shell.changed_files(from, to)
     }
 
-    fn has_changes(&self, path: &Path) -> Result<bool, CommandError> {
+    fn has_changes(&self, path: &Path) -> Result<bool, BackendError> {
         self.shell.has_changes(path)
     }
 
-    fn has_tracked_changes(&self) -> Result<bool, CommandError> {
+    fn has_tracked_changes(&self) -> Result<bool, BackendError> {
         self.shell.has_tracked_changes()
     }
 
@@ -390,7 +443,7 @@ impl Backend for Gitoxide {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<RevListEntry>, CommandError> {
+    ) -> Result<Vec<RevListEntry>, BackendError> {
         self.shell.rev_list_objects(include, exclude, limits)
     }
 
@@ -398,7 +451,7 @@ impl Backend for Gitoxide {
         &self,
         include: &[OsString],
         exclude: &[OsString],
-    ) -> Result<Vec<String>, CommandError> {
+    ) -> Result<Vec<String>, BackendError> {
         self.shell.commits(include, exclude)
     }
 
@@ -407,11 +460,11 @@ impl Backend for Gitoxide {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<String>, CommandError> {
+    ) -> Result<Vec<String>, BackendError> {
         self.shell.changed_paths(include, exclude, limits)
     }
 
-    fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError> {
+    fn reflog(&self, name: &str) -> Result<Vec<String>, BackendError> {
         self.shell.reflog(name)
     }
 
@@ -421,7 +474,69 @@ impl Backend for Gitoxide {
         since: Option<i64>,
         first_parent: bool,
         side: DiffSide,
-    ) -> Result<LogPointers, CommandError> {
+    ) -> Result<LogPointers, BackendError> {
         self.shell.log_pointers(revs, since, first_parent, side)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gix::error::tag;
+
+    use super::*;
+
+    fn classified(class: Class) -> GixError {
+        let error = std::fmt::Error;
+        Err::<(), _>(tag(error, class)).or_gix().unwrap_err()
+    }
+
+    #[test]
+    fn a_class_picks_the_variant() {
+        assert!(matches!(
+            classified(Class::Unsupported),
+            GixError::Unsupported {
+                what: Unsupported::Repository,
+                source: Some(_)
+            }
+        ));
+        assert!(matches!(
+            classified(Class::Corruption),
+            GixError::Corrupt { .. }
+        ));
+        assert!(matches!(
+            classified(Class::Validation),
+            GixError::Other { .. }
+        ));
+    }
+
+    #[test]
+    fn an_io_error_keeps_its_kind() {
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(matches!(
+            Err::<(), _>(denied).or_gix(),
+            Err(GixError::Io {
+                kind: io::ErrorKind::PermissionDenied,
+                ..
+            })
+        ));
+        let missing = io::Error::from(io::ErrorKind::NotFound);
+        assert!(matches!(
+            Err::<(), _>(missing).or_gix(),
+            Err(GixError::Io {
+                kind: io::ErrorKind::NotFound,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_missing_object_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        let id = repo.object_hash().empty_blob();
+        assert!(matches!(
+            repo.find_object(id).or_gix(),
+            Err(GixError::NotFound { .. })
+        ));
     }
 }

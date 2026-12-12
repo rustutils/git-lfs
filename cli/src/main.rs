@@ -456,11 +456,11 @@ pub(crate) fn open_repo(cwd: &Path) -> git_lfs_git::Repo {
     repo
 }
 
-/// Print upstream's line for a config Git couldn't read, then the Git
-/// command that failed. Upstream's headline already says what failed.
+/// Print upstream's line for a config Git couldn't read, then how the
+/// backend failed. Upstream's headline already says what failed.
 fn report_config_error(e: &git_lfs_git::Error) {
-    let shown: &(dyn std::error::Error + 'static) = match e.command_error() {
-        Some(command) => command,
+    let shown: &(dyn std::error::Error + 'static) = match e.backend_error() {
+        Some(backend) => backend,
         None => e,
     };
     eprint!("Error reading `git config`: {}", error::render(shown));

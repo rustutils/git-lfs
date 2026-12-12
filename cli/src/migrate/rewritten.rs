@@ -124,7 +124,10 @@ fn update_local_refs(
             },
         };
         if let Err(source) = git_lfs_git::refs::update(repo, &name, &new_sha, sha) {
-            let no_git = matches!(source.failure(), git_lfs_git::CommandFailure::Spawn(_));
+            let no_git = matches!(
+                source.failure(),
+                Some(git_lfs_git::CommandFailure::Spawn(_))
+            );
             let e = MigrateError::step(Step::MoveRef(refname.clone().into_owned()))(source);
             if no_git {
                 return Err(e);

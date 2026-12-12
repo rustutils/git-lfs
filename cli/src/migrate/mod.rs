@@ -64,7 +64,7 @@ pub enum MigrateError {
     Step {
         step: Step,
         #[source]
-        source: git_lfs_git::CommandError,
+        source: git_lfs_git::BackendError,
     },
     /// The history couldn't be rewritten.
     #[error("can't rewrite the history")]
@@ -215,7 +215,7 @@ pub enum Step {
 
 impl MigrateError {
     /// The error for a failed Git command that was run for `step`.
-    pub(crate) fn step(step: Step) -> impl FnOnce(git_lfs_git::CommandError) -> Self {
+    pub(crate) fn step(step: Step) -> impl FnOnce(git_lfs_git::BackendError) -> Self {
         |source| Self::Step { step, source }
     }
 }

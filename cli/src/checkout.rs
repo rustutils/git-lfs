@@ -47,7 +47,7 @@ pub enum CheckoutError {
     ReadBlob {
         oid: String,
         #[source]
-        source: git_lfs_git::CommandError,
+        source: git_lfs_git::BackendError,
     },
     /// The object for `--to` couldn't be downloaded. Upstream's wording.
     #[error("Error checking out {oid} to {:?}: {source}", to.display())]

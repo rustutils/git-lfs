@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use crate::{CommandError, Error, Repo};
+use crate::{BackendError, Error, Repo};
 
 /// One object from [`rev_list`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +92,7 @@ pub fn commits(
     repo: &Repo,
     include: &[OsString],
     exclude: &[OsString],
-) -> Result<Vec<String>, CommandError> {
+) -> Result<Vec<String>, BackendError> {
     repo.backend().commits(include, exclude)
 }
 
@@ -105,7 +105,7 @@ pub fn changed_paths(
     include: &[&str],
     exclude: &[&str],
     limits: &Limits,
-) -> Result<Vec<String>, CommandError> {
+) -> Result<Vec<String>, BackendError> {
     if include.is_empty() {
         return Ok(Vec::new());
     }

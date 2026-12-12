@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use git_lfs_filter::{ExtensionCommands, SmudgeError, smudge_object_to};
-use git_lfs_git::CommandError;
+use git_lfs_git::BackendError;
 use git_lfs_pointer::Pointer;
 use git_lfs_store::Store;
 
@@ -230,7 +230,7 @@ fn check_safe_parent(repo_root: &Path, rel_parent: &Path) -> Result<(), &'static
 /// wording.
 #[derive(Debug, thiserror::Error)]
 #[error("Error updating the Git index:")]
-pub struct IndexUpdateFailed(#[source] pub CommandError);
+pub struct IndexUpdateFailed(#[source] pub BackendError);
 
 /// Have Git take the new stat data of `paths`, relative to the root of
 /// the working tree, so the rewritten files don't show as modified.

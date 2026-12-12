@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use crate::{CommandError, Error};
+use crate::{BackendError, Error};
 
 /// Expand a leading `~` or `~/` in a path setting to `$HOME`, as Git does.
 ///
@@ -36,7 +36,7 @@ pub(crate) fn git_common_dir(cwd: &Path) -> Result<PathBuf, Error> {
 }
 
 /// [`git_common_dir`], with the error from the `git` command it runs.
-fn git_common_dir_command(cwd: &Path) -> Result<PathBuf, CommandError> {
+fn git_common_dir_command(cwd: &Path) -> Result<PathBuf, BackendError> {
     let p = crate::backend::shell::common_dir(cwd)?;
     // `--git-common-dir` can print a path relative to `cwd`, such as
     // `.git`, `.`, or `.git/.`.

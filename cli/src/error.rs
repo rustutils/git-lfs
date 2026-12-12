@@ -90,6 +90,8 @@ fn hint(err: &(dyn Error + 'static)) -> Option<Cow<'static, str>> {
             .or_else(|| of::<git_lfs_store::FileError>(e))
             .or_else(|| of::<git_lfs_filter::FileError>(e))
             .or_else(|| of::<git_lfs_git::Error>(e))
+            .or_else(|| of::<git_lfs_git::BackendError>(e))
+            .or_else(|| of::<git_lfs_git::GixError>(e))
             .or_else(|| of::<git_lfs_git::FileError>(e))
             .or_else(|| of::<git_lfs_creds::HelperError>(e))
             .or_else(|| of::<crate::http_client::ClientError>(e))
@@ -126,6 +128,8 @@ pub fn unexpected(err: &(dyn Error + 'static)) -> bool {
             || of::<git_lfs_store::FileError>(e)
             || of::<git_lfs_filter::FileError>(e)
             || of::<git_lfs_git::Error>(e)
+            || of::<git_lfs_git::BackendError>(e)
+            || of::<git_lfs_git::GixError>(e)
             || of::<git_lfs_git::FileError>(e)
             || of::<git_lfs_api::ApiError>(e)
             || of::<Box<git_lfs_api::ApiError>>(e)
@@ -141,9 +145,14 @@ pub fn unexpected(err: &(dyn Error + 'static)) -> bool {
 /// I/O error from the disk. A missing file, a lack of permission or a full
 /// disk are the user's to fix.
 fn io_unexpected(e: &io::Error) -> bool {
+    io_kind_unexpected(e.kind())
+}
+
+/// [`io_unexpected`], for an error of which only the kind is known.
+fn io_kind_unexpected(kind: io::ErrorKind) -> bool {
     use io::ErrorKind::*;
     !matches!(
-        e.kind(),
+        kind,
         NotFound
             | PermissionDenied
             | AlreadyExists
@@ -189,13 +198,33 @@ impl Unexpected for git_lfs_git::FileError {
 /// is usually about the repository or the arguments.
 impl Unexpected for git_lfs_git::Error {
     fn unexpected(&self) -> bool {
-        matches!(
-            self.failure(),
-            Some(
+        self.backend_error().is_some_and(Unexpected::unexpected)
+    }
+}
+
+impl Unexpected for git_lfs_git::BackendError {
+    fn unexpected(&self) -> bool {
+        match self {
+            Self::Git(e) => matches!(
+                e.failure(),
                 git_lfs_git::CommandFailure::Io(_)
                     | git_lfs_git::CommandFailure::Exited { code: None, .. }
-            )
-        )
+            ),
+            Self::Gix(e) => e.unexpected(),
+            _ => false,
+        }
+    }
+}
+
+/// gix failing in a way it can't say, or an I/O error from the disk. A
+/// repository it doesn't support or that's corrupt is the user's to fix.
+impl Unexpected for git_lfs_git::GixError {
+    fn unexpected(&self) -> bool {
+        match self {
+            Self::Io { kind, .. } => io_kind_unexpected(*kind),
+            Self::Other { .. } => true,
+            _ => false,
+        }
     }
 }
 
@@ -337,7 +366,12 @@ impl FileError {
 /// `what` is the access that failed, such as "read that file", for the
 /// path the trace shows.
 fn io_hint(e: &io::Error, what: &'static str) -> Option<Cow<'static, str>> {
-    match e.kind() {
+    io_kind_hint(e.kind(), what)
+}
+
+/// [`io_hint`], for an error of which only the kind is known.
+fn io_kind_hint(kind: io::ErrorKind, what: &'static str) -> Option<Cow<'static, str>> {
+    match kind {
         io::ErrorKind::PermissionDenied => {
             Some(format!("check that you can {what}, and who owns it").into())
         }
@@ -396,10 +430,33 @@ impl Hint for git_lfs_filter::FileError {
 
 impl Hint for git_lfs_git::Error {
     fn hint(&self) -> Option<Cow<'static, str>> {
-        match self.failure()? {
-            git_lfs_git::CommandFailure::Spawn(e) if e.kind() == io::ErrorKind::NotFound => {
-                Some("Git LFS runs `git`. Check that Git is installed and on your PATH".into())
+        self.backend_error()?.hint()
+    }
+}
+
+impl Hint for git_lfs_git::BackendError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Git(e) => match e.failure() {
+                git_lfs_git::CommandFailure::Spawn(e) if e.kind() == io::ErrorKind::NotFound => {
+                    Some("Git LFS runs `git`. Check that Git is installed and on your PATH".into())
+                }
+                _ => None,
+            },
+            Self::Gix(e) => e.hint(),
+            _ => None,
+        }
+    }
+}
+
+impl Hint for git_lfs_git::GixError {
+    fn hint(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Unsupported { .. } => {
+                Some("unset GIT_LFS_BACKEND to use `git` for this repository".into())
             }
+            Self::Corrupt { .. } => Some("check the repository with `git fsck`".into()),
+            Self::Io { kind, .. } => io_kind_hint(*kind, "read the repository"),
             _ => None,
         }
     }
@@ -603,5 +660,54 @@ mod tests {
              \n\
              hint: check that you can create that directory, and who owns it\n"
         );
+    }
+
+    fn gix_failure(error: git_lfs_git::GixError) -> git_lfs_git::Error {
+        git_lfs_git::Error::ReadConfig {
+            source: error.into(),
+        }
+    }
+
+    #[test]
+    fn a_gix_failure_hints_by_its_kind() {
+        let corrupt = gix_failure(git_lfs_git::GixError::Corrupt {
+            source: std::sync::Arc::new(io::Error::other("bad zlib stream")),
+        });
+        assert_eq!(
+            render(&corrupt),
+            "can't read the Git config\n  \
+             -> the repository's data is corrupt\n  \
+             -> bad zlib stream\n\
+             \n\
+             hint: check the repository with `git fsck`\n"
+        );
+        assert!(!unexpected(&corrupt));
+
+        let unsupported = gix_failure(git_lfs_git::GixError::unsupported(
+            git_lfs_git::Unsupported::SparseIndex,
+        ));
+        let report = render(&unsupported);
+        assert!(
+            report.contains("-> gitoxide doesn't support a sparse index\n"),
+            "{report}"
+        );
+        assert!(report.contains("\nhint: unset GIT_LFS_BACKEND"), "{report}");
+        assert!(!unexpected(&unsupported));
+    }
+
+    #[test]
+    fn a_gix_failure_is_unexpected_unless_the_user_can_fix_it() {
+        let io = |kind| {
+            gix_failure(git_lfs_git::GixError::Io {
+                kind,
+                source: std::sync::Arc::new(io::Error::from(kind)),
+            })
+        };
+        assert!(!unexpected(&io(io::ErrorKind::PermissionDenied)));
+        assert!(unexpected(&io(io::ErrorKind::UnexpectedEof)));
+        let other = gix_failure(git_lfs_git::GixError::Other {
+            source: std::sync::Arc::new(io::Error::other("?")),
+        });
+        assert!(unexpected(&other));
     }
 }

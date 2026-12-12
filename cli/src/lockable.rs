@@ -63,7 +63,7 @@ pub enum FetchLocksError {
 pub enum LockableError {
     /// The files in the index couldn't be listed.
     #[error("can't list the files in the index")]
-    ListFiles(#[source] git_lfs_git::CommandError),
+    ListFiles(#[source] git_lfs_git::BackendError),
     /// The attributes files couldn't be read.
     #[error("can't read the attributes files")]
     Attributes(#[source] git_lfs_git::FileError),
@@ -192,7 +192,7 @@ pub fn lockable_readonly_enabled(config: &git_lfs_git::Config) -> bool {
 pub fn ls_files_matching(
     repo: &git_lfs_git::Repo,
     pattern: &OsStr,
-) -> Result<Vec<PathBuf>, git_lfs_git::CommandError> {
+) -> Result<Vec<PathBuf>, git_lfs_git::BackendError> {
     // A leading `/` anchors a `.gitattributes` pattern at the root, but in
     // a pathspec it's an absolute path that git rejects, so it's dropped.
     let bytes = pattern.as_encoded_bytes();

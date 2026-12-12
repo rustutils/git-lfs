@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::backend::Backend;
-use crate::{CommandError, Config, Error};
+use crate::{BackendError, Config, Error};
 
 /// A directory, the repository it's in, and that repository's config.
 ///
@@ -223,8 +223,8 @@ pub fn git_version() -> Option<String> {
 /// path.
 ///
 /// `GIT_*` variables are cleared, so they can't point Git elsewhere.
-pub fn git_dir_at(path: &Path) -> Result<PathBuf, CommandError> {
-    crate::backend::shell::git_dir_at(path)
+pub fn git_dir_at(path: &Path) -> Result<PathBuf, BackendError> {
+    crate::backend::shell::git_dir_at(path).map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -411,7 +411,7 @@ mod tests {
         let err = repo.current_branch().unwrap_err();
         assert_eq!(err.to_string(), "can't find the current branch");
         assert_eq!(
-            err.command_error().unwrap().to_string(),
+            err.backend_error().unwrap().to_string(),
             "running git symbolic-ref --quiet --short HEAD"
         );
         let failure = err.failure().unwrap().to_string();

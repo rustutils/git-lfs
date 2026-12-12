@@ -23,7 +23,7 @@ use crate::refs::{Ref, WorktreeEntry};
 use crate::repo::Layout;
 use crate::rev_list::{Limits, RevListEntry};
 use crate::scanner::PointerEntry;
-use crate::{CommandError, Error};
+use crate::{BackendError, CommandError, Error};
 
 #[cfg(feature = "gitoxide")]
 mod gitoxide;
@@ -74,97 +74,97 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
     fn prefix(&self) -> Option<String>;
 
     /// The ID of the empty tree in the repository's hash algorithm.
-    fn empty_tree(&self) -> Result<String, CommandError>;
+    fn empty_tree(&self) -> Result<String, BackendError>;
 
     /// Git's config, with includes, in the order Git reads it.
     ///
     /// Outside a repository that's the global and system config.
-    fn config(&self) -> Result<ConfigList, CommandError>;
+    fn config(&self) -> Result<ConfigList, BackendError>;
 
     /// The config file at `path`, with includes.
-    fn config_file(&self, path: &Path) -> Result<ConfigList, CommandError>;
+    fn config_file(&self, path: &Path) -> Result<ConfigList, BackendError>;
 
     /// A blob read as a config file, with includes, such as
     /// `:.lfsconfig` for the index or `HEAD:.lfsconfig`.
     ///
     /// `None` if the blob or the ref doesn't exist or can't be parsed.
-    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, CommandError>;
+    fn config_blob(&self, revision: &str) -> Result<Option<ConfigList>, BackendError>;
 
     /// The short name of the branch `HEAD` points at. `None` when it's
     /// detached.
-    fn current_branch(&self) -> Result<Option<String>, CommandError>;
+    fn current_branch(&self) -> Result<Option<String>, BackendError>;
 
     /// The names of the remotes, in the order Git lists them.
-    fn remotes(&self) -> Result<Vec<String>, CommandError>;
+    fn remotes(&self) -> Result<Vec<String>, BackendError>;
 
     /// The value of `key` in the config file `scope` names.
     ///
     /// `None` if the key isn't set or the file can't be read.
-    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, CommandError>;
+    fn config_get(&self, scope: ConfigScope, key: &str) -> Result<Option<String>, BackendError>;
 
     /// Set `key` to `value` in the config file `scope` names, replacing
     /// every value it had.
-    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), CommandError>;
+    fn config_set(&self, scope: ConfigScope, key: &str, value: &str) -> Result<(), BackendError>;
 
     /// Remove every value of `key` from the config file `scope` names.
     /// Nothing to remove isn't an error.
-    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), CommandError>;
+    fn config_unset(&self, scope: ConfigScope, key: &str) -> Result<(), BackendError>;
 
     /// Each key in Git's config that matches the regular expression
     /// `pattern`, with its value, in the order Git reads them.
-    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, CommandError>;
+    fn config_matching(&self, pattern: &str) -> Result<Vec<(String, String)>, BackendError>;
 
     /// The ID of the object that `rev` names. `None` if it names none.
-    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, CommandError>;
+    fn resolve(&self, rev: &OsStr) -> Result<Option<String>, BackendError>;
 
     /// The full name of the ref that `rev` means, such as
     /// `refs/heads/main` for `main`, or its short name with `short`.
     ///
     /// Empty for a revision that isn't a ref, and `None` if `rev` names
     /// nothing or is ambiguous.
-    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, CommandError>;
+    fn ref_name(&self, rev: &str, short: bool) -> Result<Option<String>, BackendError>;
 
     /// The full name of the ref that `name` means, with its bytes kept,
     /// even when a file has the same name.
     ///
     /// Empty when `name` isn't a ref, or when several refs match.
-    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, CommandError>;
+    fn full_ref_name(&self, name: &OsStr) -> Result<Vec<u8>, BackendError>;
 
     /// Whether there is a ref with the full name `name`.
-    fn ref_exists(&self, name: &OsStr) -> Result<bool, CommandError>;
+    fn ref_exists(&self, name: &OsStr) -> Result<bool, BackendError>;
 
     /// Point the ref `name` at `new`, if it points at `old` now.
-    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError>;
+    fn update_ref(&self, name: &OsStr, new: &str, old: &str) -> Result<(), BackendError>;
 
     /// The refs whose names start with one of `prefixes`, or every ref
     /// if there are none, sorted by name.
-    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, CommandError>;
+    fn refs(&self, prefixes: &[&str]) -> Result<Vec<Ref>, BackendError>;
 
     /// Every ref with the committer time of its commit, in seconds since
     /// the Unix epoch, newest first. A ref that doesn't point at a
     /// commit has no time.
-    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, CommandError>;
+    fn refs_by_date(&self) -> Result<Vec<(String, String, Option<i64>)>, BackendError>;
 
     /// The committer time of the commit that `rev` names, in seconds
     /// since the Unix epoch. `None` if it names none.
-    fn committer_time(&self, rev: &str) -> Result<Option<i64>, CommandError>;
+    fn committer_time(&self, rev: &str) -> Result<Option<i64>, BackendError>;
 
     /// The remote-tracking branches that contain `commit`, such as
     /// `origin/main`, in Git's order.
-    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, CommandError>;
+    fn remote_branches_containing(&self, commit: &str) -> Result<Vec<String>, BackendError>;
 
     /// The main worktree, unless the repository is bare, and every
     /// linked worktree.
-    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, CommandError>;
+    fn worktrees(&self) -> Result<Vec<WorktreeEntry>, BackendError>;
 
     /// A reader of object headers, for many objects.
-    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, CommandError>;
+    fn header_reader(&self) -> Result<Box<dyn HeaderReader>, BackendError>;
 
     /// A reader of whole objects, for many objects.
-    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, CommandError>;
+    fn object_reader(&self) -> Result<Box<dyn ObjectReader>, BackendError>;
 
     /// Whether the object `id` is in the repository.
-    fn object_exists(&self, id: &str) -> Result<bool, CommandError>;
+    fn object_exists(&self, id: &str) -> Result<bool, BackendError>;
 
     /// Give `consume` the content of object `id`, which must be of type
     /// `kind`, such as `blob` or `tag`, as it's read.
@@ -175,21 +175,21 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         kind: &str,
         id: &str,
         consume: &mut dyn FnMut(&mut dyn Read) -> io::Result<()>,
-    ) -> Result<(), CommandError>;
+    ) -> Result<(), BackendError>;
 
     /// Write `content` as an object of type `kind`, and return its ID.
-    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, CommandError>;
+    fn write_object(&self, kind: &str, content: &[u8]) -> Result<String, BackendError>;
 
     /// Whether the repository names objects by SHA-256.
-    fn uses_sha256(&self) -> Result<bool, CommandError>;
+    fn uses_sha256(&self) -> Result<bool, BackendError>;
 
     /// The entry for `path` in the tree of `treeish`, or `None` if it has
     /// none.
-    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, CommandError>;
+    fn tree_entry(&self, treeish: &OsStr, path: &str) -> Result<Option<TreeEntry>, BackendError>;
 
     /// Every blob in the tree of `treeish` and the trees under it: its
     /// mode, such as `100644`, its ID and its path.
-    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, CommandError>;
+    fn tree_blobs(&self, treeish: &str) -> Result<Vec<(String, String, PathBuf)>, BackendError>;
 
     /// The entries of the index whose path has the attribute `attr` set
     /// to `value`: each one's mode, such as `100644`, its ID and its path.
@@ -197,7 +197,7 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         &self,
         attr: &str,
         value: &str,
-    ) -> Result<Vec<(String, String, PathBuf)>, CommandError>;
+    ) -> Result<Vec<(String, String, PathBuf)>, BackendError>;
 
     /// How the index differs from `treeish`, or with `cached` false, how
     /// the working tree does.
@@ -210,36 +210,36 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         cached: bool,
         renames: bool,
         lfs_filter: bool,
-    ) -> Result<Vec<DiffEntry>, CommandError>;
+    ) -> Result<Vec<DiffEntry>, BackendError>;
 
     /// Refresh the index's cached file information for `paths`, or for
     /// every file with `None`, so that a file whose content didn't change
     /// isn't taken for a modified one.
     ///
     /// A file that is still modified isn't an error.
-    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError>;
+    fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), BackendError>;
 
     /// The paths in the index, or only those that `pathspec` matches,
     /// relative to the directory the backend was made for.
     ///
     /// A submodule is listed as its own path, without its contents.
-    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError>;
+    fn ls_files(&self, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, BackendError>;
 
     /// The paths in the index that the exclude pattern `pattern`
     /// matches, as in a `.gitignore`, relative to the directory the
     /// backend was made for.
-    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, CommandError>;
+    fn ls_files_excluded(&self, pattern: &OsStr) -> Result<Vec<PathBuf>, BackendError>;
 
     /// The paths that differ between the commits `from` and `to`, or that
     /// `from` changed from its parent without `to`. A root commit lists
     /// all of its files.
-    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, CommandError>;
+    fn changed_files(&self, from: &str, to: Option<&str>) -> Result<Vec<PathBuf>, BackendError>;
 
     /// Whether `path` has a staged or unstaged change, or is untracked.
-    fn has_changes(&self, path: &Path) -> Result<bool, CommandError>;
+    fn has_changes(&self, path: &Path) -> Result<bool, BackendError>;
 
     /// Whether any tracked file has a staged or unstaged change.
-    fn has_tracked_changes(&self) -> Result<bool, CommandError>;
+    fn has_tracked_changes(&self) -> Result<bool, BackendError>;
 
     /// Every object reachable from `include` and not from `exclude`,
     /// within `limits`: commits, then trees and blobs with their paths.
@@ -248,7 +248,7 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<RevListEntry>, CommandError>;
+    ) -> Result<Vec<RevListEntry>, BackendError>;
 
     /// The commits that `include` reaches and `exclude` doesn't, newest
     /// first. An include can be a range, such as `a..b`.
@@ -256,7 +256,7 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         &self,
         include: &[OsString],
         exclude: &[OsString],
-    ) -> Result<Vec<String>, CommandError>;
+    ) -> Result<Vec<String>, BackendError>;
 
     /// Every path changed by a commit that `include` reaches and that
     /// `exclude` doesn't, within `limits`, sorted, each once.
@@ -265,10 +265,10 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         include: &[&str],
         exclude: &[&str],
         limits: &Limits,
-    ) -> Result<Vec<String>, CommandError>;
+    ) -> Result<Vec<String>, BackendError>;
 
     /// The commits in the reflog of `name`, newest first.
-    fn reflog(&self, name: &str) -> Result<Vec<String>, CommandError>;
+    fn reflog(&self, name: &str) -> Result<Vec<String>, BackendError>;
 
     /// The pointers on the `side` of the diffs of the commits `revs`
     /// selects, committed since `since`, in seconds since the Unix epoch.
@@ -281,7 +281,7 @@ pub(crate) trait Backend: fmt::Debug + Send + Sync {
         since: Option<i64>,
         first_parent: bool,
         side: DiffSide,
-    ) -> Result<LogPointers, CommandError>;
+    ) -> Result<LogPointers, BackendError>;
 }
 
 /// Which side of a diff to read.
@@ -303,7 +303,7 @@ pub(crate) struct LogPointers {
 /// Reads the headers of many objects, one after another.
 pub(crate) trait HeaderReader: Send {
     /// The type and size of the object `name` names.
-    fn header(&mut self, name: &str) -> Result<CatFileHeader, CommandError>;
+    fn header(&mut self, name: &str) -> Result<CatFileHeader, BackendError>;
 }
 
 /// Reads many objects, one after another.
@@ -312,5 +312,5 @@ pub(crate) trait ObjectReader: Send {
     ///
     /// `None` if it's missing or isn't that small.
     fn read(&mut self, name: &str, limit: Option<u64>)
-    -> Result<Option<BlobContent>, CommandError>;
+    -> Result<Option<BlobContent>, BackendError>;
 }

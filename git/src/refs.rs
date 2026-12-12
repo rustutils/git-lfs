@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::{CommandError, Config, Error, Repo};
+use crate::{BackendError, Config, Error, Repo};
 
 /// The ref to send with download requests: the branch that the current
 /// one merges from.
@@ -110,7 +110,7 @@ pub fn abbrev_ref(repo: &Repo, rev: &str) -> Option<String> {
 ///
 /// Empty when `name` isn't a ref, or when several refs match. Errors only
 /// if Git can't be run.
-pub fn full_name(repo: &Repo, name: &OsStr) -> Result<Vec<u8>, CommandError> {
+pub fn full_name(repo: &Repo, name: &OsStr) -> Result<Vec<u8>, BackendError> {
     repo.backend().full_ref_name(name)
 }
 
@@ -120,7 +120,7 @@ pub fn exists(repo: &Repo, name: &OsStr) -> bool {
 }
 
 /// Point the ref `name` at `new`, if it points at `old` now.
-pub fn update(repo: &Repo, name: &OsStr, new: &str, old: &str) -> Result<(), CommandError> {
+pub fn update(repo: &Repo, name: &OsStr, new: &str, old: &str) -> Result<(), BackendError> {
     repo.backend().update_ref(name, new, old)
 }
 

@@ -16,7 +16,7 @@ use std::process::Output;
 use std::sync::OnceLock;
 
 use crate::backend::Backend;
-use crate::{CommandError, Error, Repo};
+use crate::{BackendError, Error, Repo};
 
 /// Which config file `git config` operates on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,7 +389,7 @@ fn read_lfsconfig(
     backend: &dyn Backend,
     root: &Path,
     bare: bool,
-) -> Result<Option<ConfigList>, CommandError> {
+) -> Result<Option<ConfigList>, BackendError> {
     let file = root.join(".lfsconfig");
     if !bare && file.is_file() {
         return backend.config_file(&file).map(Some);
@@ -427,7 +427,7 @@ pub(crate) fn parse_list_entries(bytes: &[u8]) -> ConfigList {
 pub fn get_in(cwd: &Path, file: &str, key: &str) -> Result<Option<String>, Error> {
     crate::backend::shell::config_get_in(cwd, file, key).map_err(|source| Error::GetConfig {
         key: key.to_owned(),
-        source,
+        source: source.into(),
     })
 }
 
@@ -435,8 +435,8 @@ pub fn get_in(cwd: &Path, file: &str, key: &str) -> Result<Option<String>, Error
 ///
 /// For a caller that needs an option [`get`], [`set`] and [`unset`] don't
 /// have, such as `--file`. Errors only if Git can't be run.
-pub fn run<S: AsRef<std::ffi::OsStr>>(cwd: &Path, args: &[S]) -> Result<Output, CommandError> {
-    crate::backend::shell::config_command(cwd, args)
+pub fn run<S: AsRef<std::ffi::OsStr>>(cwd: &Path, args: &[S]) -> Result<Output, BackendError> {
+    crate::backend::shell::config_command(cwd, args).map_err(Into::into)
 }
 
 /// Each key that matches the regular expression `pattern`, with its

@@ -1,17 +1,19 @@
-//! Errors from running `git`.
+//! Errors from asking Git.
 //!
 //! An [`Error`] says what a function of this crate was doing, such as
-//! reading a tree. Its source is the [`CommandError`] for the `git`
-//! command that failed, which names the command, and that one's source is
-//! the [`CommandFailure`], which says why.
+//! reading a tree. Its source is a [`BackendError`], for the backend that
+//! failed. With `git`, that's a [`CommandError`], which names the command,
+//! and whose source is the [`CommandFailure`], which says why. With gix,
+//! it's a [`GixError`], which says why, with gix's error as its source.
 
 use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
 
-/// What failed, with the `git` command that failed as its source.
+/// What failed, with how the backend failed as its source.
 #[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
@@ -26,130 +28,130 @@ pub enum Error {
     #[error("can't find the repository")]
     FindRepository {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading the Git config failed.
     #[error("can't read the Git config")]
     ReadConfig {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading `.lfsconfig` failed.
     #[error("can't read .lfsconfig")]
     ReadLfsConfig {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading a key from the Git config failed.
     #[error("can't read {key} from the Git config")]
     GetConfig {
         key: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Setting a key in the Git config failed.
     #[error("can't set {key} in the Git config")]
     SetConfig {
         key: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Removing a key from the Git config failed.
     #[error("can't unset {key} in the Git config")]
     UnsetConfig {
         key: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Finding the branch `HEAD` points at failed.
     #[error("can't find the current branch")]
     CurrentBranch {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Looking up a ref, such as `HEAD`, failed.
     #[error("can't look up {name:?}")]
     LookUpRef {
         name: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Listing the remotes failed.
     #[error("can't list the remotes")]
     ListRemotes {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Listing the refs failed.
     #[error("can't list the refs")]
     ListRefs {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Listing the worktrees failed.
     #[error("can't list the worktrees")]
     ListWorktrees {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Listing the objects the given refs reach failed.
     #[error("can't list the objects in {}", list(refs))]
     ListObjects {
         refs: Vec<String>,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading objects from the object database failed.
     #[error("can't read objects from the repository")]
     ReadObjects {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading one object failed.
     #[error("can't read object {name:?}")]
     ReadObject {
         name: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Reading the tree of a ref or commit failed.
     #[error("can't read the tree of {reference:?}")]
     ReadTree {
         reference: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Finding the pointers in a ref's recent history failed.
     #[error("can't scan the history of {reference:?}")]
     ScanHistory {
         reference: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Finding the pointers in the index failed.
     #[error("can't scan the index")]
     ScanIndex {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Finding the pointers in the stash failed.
     #[error("can't scan the stash")]
     ScanStash {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Comparing the index with a tree failed.
     #[error("can't compare the index with {reference:?}")]
     DiffIndex {
         reference: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     /// Finding the ID of the empty tree failed.
     #[error("can't find the ID of the empty tree")]
     EmptyTree {
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
 }
 
@@ -169,8 +171,8 @@ fn list(refs: &[String]) -> String {
 }
 
 impl Error {
-    /// The failed command underneath, if there is one.
-    pub fn command_error(&self) -> Option<&CommandError> {
+    /// How the backend underneath failed, if it did.
+    pub fn backend_error(&self) -> Option<&BackendError> {
         use Error::*;
         match self {
             NotARepository(_) | NoWorkTree(_) => None,
@@ -197,9 +199,121 @@ impl Error {
         }
     }
 
-    /// Why the command underneath failed, if there is one.
+    /// Why the `git` command underneath failed, if one did.
     pub fn failure(&self) -> Option<&CommandFailure> {
-        self.command_error().map(CommandError::failure)
+        self.backend_error().and_then(BackendError::failure)
+    }
+}
+
+/// How a backend failed: a `git` command, or gix.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum BackendError {
+    /// A `git` command failed.
+    #[error(transparent)]
+    Git(#[from] CommandError),
+    /// gix failed, for the gitoxide backend.
+    #[error(transparent)]
+    Gix(#[from] GixError),
+}
+
+impl BackendError {
+    /// Why the `git` command failed, if it was one.
+    pub fn failure(&self) -> Option<&CommandFailure> {
+        match self {
+            Self::Git(e) => Some(e.failure()),
+            Self::Gix(_) => None,
+        }
+    }
+}
+
+/// An error from gix.
+type GixSource = Arc<dyn std::error::Error + Send + Sync>;
+
+/// Why gix failed, for the gitoxide backend.
+#[derive(Debug, Clone, thiserror::Error)]
+#[non_exhaustive]
+pub enum GixError {
+    /// gix can't do this in this repository.
+    #[error("gitoxide doesn't support {what}")]
+    Unsupported {
+        what: Unsupported,
+        #[source]
+        source: Option<GixSource>,
+    },
+    /// An object or ref that has to exist doesn't.
+    #[error("it's missing from the repository")]
+    NotFound {
+        #[source]
+        source: GixSource,
+    },
+    /// Data in the repository can't be decoded.
+    #[error("the repository's data is corrupt")]
+    Corrupt {
+        #[source]
+        source: GixSource,
+    },
+    /// Reading the repository failed.
+    #[error("gitoxide can't read the repository")]
+    Io {
+        /// The kind of the I/O error underneath.
+        kind: io::ErrorKind,
+        #[source]
+        source: GixSource,
+    },
+    /// gix failed in a way it doesn't classify.
+    #[error("gitoxide failed")]
+    Other {
+        #[source]
+        source: GixSource,
+    },
+}
+
+impl GixError {
+    /// The error for gix not supporting `what`.
+    pub fn unsupported(what: Unsupported) -> Self {
+        Self::Unsupported { what, source: None }
+    }
+}
+
+/// What gix doesn't support, in a [`GixError::Unsupported`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Unsupported {
+    /// A sparse index, whose directory entries Git expands first.
+    SparseIndex,
+    /// A sparse checkout.
+    SparseCheckout,
+    /// Unmerged paths in the index.
+    UnmergedPaths,
+    /// Paths added with `git add --intent-to-add`.
+    IntentToAdd,
+    /// Comparing submodules in the working tree.
+    Submodules,
+    /// Fetching a missing object in a partial clone.
+    PartialClone,
+    /// Config that gix doesn't read as Git does.
+    Config,
+    /// Something gix reports it doesn't support.
+    Repository,
+    /// An operation the gitoxide backend doesn't have, such as writing
+    /// objects.
+    Operation(&'static str),
+}
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::SparseIndex => "a sparse index",
+            Self::SparseCheckout => "a sparse checkout",
+            Self::UnmergedPaths => "unmerged paths",
+            Self::IntentToAdd => "paths added with --intent-to-add",
+            Self::Submodules => "comparing submodules",
+            Self::PartialClone => "fetching objects in a partial clone",
+            Self::Config => "this config",
+            Self::Repository => "this repository",
+            Self::Operation(what) => what,
+        })
     }
 }
 
@@ -233,9 +347,6 @@ pub enum CommandFailure {
     /// `git` printed something that couldn't be parsed.
     #[error("unexpected output: {0}")]
     UnexpectedOutput(String),
-    /// gix failed, for the gitoxide backend.
-    #[error("gix failed")]
-    Gix(#[source] std::sync::Arc<dyn std::error::Error + Send + Sync>),
 }
 
 fn exited(code: Option<i32>, stderr: &str) -> String {
@@ -351,18 +462,6 @@ impl CommandError {
         Self::new(command, CommandFailure::UnexpectedOutput(what.into()))
     }
 
-    /// The error for gix failing at `operation`, written like the Git
-    /// command that does the same, such as `cat-file blob <id>`.
-    pub fn gix(
-        operation: impl Into<String>,
-        source: impl std::error::Error + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            command: GitCommand(format!("gix {}", operation.into())),
-            failure: CommandFailure::Gix(std::sync::Arc::new(source)),
-        }
-    }
-
     /// The command, as text.
     pub fn command(&self) -> &GitCommand {
         &self.command
@@ -386,7 +485,6 @@ impl Clone for CommandFailure {
                 stderr: stderr.clone(),
             },
             Self::UnexpectedOutput(m) => Self::UnexpectedOutput(m.clone()),
-            Self::Gix(e) => Self::Gix(e.clone()),
         }
     }
 }

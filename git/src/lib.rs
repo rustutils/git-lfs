@@ -49,7 +49,10 @@ mod wildmatch;
 
 pub use attr::AttrSet;
 pub use config::{Config, ConfigScope};
-pub use error::{CommandError, CommandFailure, Error, FileAction, FileError, GitCommand};
+pub use error::{
+    BackendError, CommandError, CommandFailure, Error, FileAction, FileError, GitCommand, GixError,
+    Unsupported,
+};
 pub use http_options::{ExtraHeaders, HttpConfig, HttpOptions};
 pub use path::{expand_tilde, lfs_alternate_dirs};
 pub use repo::Repo;

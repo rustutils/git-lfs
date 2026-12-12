@@ -56,7 +56,7 @@ pub enum PushCommandError {
     ObjectNotFound(Oid),
     /// The files the pushed commits changed couldn't be listed.
     #[error("can't list the files the pushed commits changed")]
-    ChangedPaths(#[source] git_lfs_git::CommandError),
+    ChangedPaths(#[source] git_lfs_git::BackendError),
     /// No refs or object IDs were given. Printed on stdout, with exit
     /// code 1, like upstream.
     #[error("{0}")]

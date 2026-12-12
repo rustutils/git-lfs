@@ -6,10 +6,10 @@ use std::process::{Command, Stdio};
 
 use git_lfs_pointer::Pointer;
 
-use crate::CommandError;
 use crate::backend::DiffSide;
 use crate::child_stderr::Drain;
 use crate::scanner::PointerEntry;
+use crate::{BackendError, CommandError};
 
 /// The `git log` arguments that print what [`LogScanner`] reads: the
 /// diffs that touch a pointer's `oid` line, with enough context to hold
@@ -38,7 +38,7 @@ pub(super) struct ScannedLog {
 pub(super) fn scan_log(
     command: &mut Command,
     direction: DiffSide,
-) -> Result<ScannedLog, CommandError> {
+) -> Result<ScannedLog, BackendError> {
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

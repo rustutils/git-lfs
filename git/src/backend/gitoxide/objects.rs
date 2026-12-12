@@ -9,69 +9,69 @@ use gix::ObjectId;
 use gix::bstr::ByteSlice;
 use gix::objs::tree::EntryKind;
 
-use crate::CommandError;
+use super::{OrGix, trace_fallback, unsupported};
 use crate::backend::{Backend, HeaderReader, ObjectReader, Shell};
 use crate::cat_file::{BlobContent, CatFileHeader};
 use crate::object::TreeEntry;
+use crate::{BackendError, GixError, Unsupported};
 
-/// What gix found for an object name.
-pub(super) enum Lookup<T> {
-    Found(T),
-    Missing,
-    /// Git might answer differently: ask it.
-    Unknown,
+/// The full ID in `id`, which Git might read otherwise if it isn't one.
+fn full_id(repo: &gix::Repository, id: &str) -> Result<ObjectId, GixError> {
+    if id.len() != repo.object_hash().len_in_hex() {
+        return unsupported(Unsupported::Operation("abbreviated object IDs"));
+    }
+    ObjectId::from_hex(id.as_bytes()).or_gix()
 }
 
 /// The ID that `name` names, as `git cat-file --batch` reads it.
-fn object_id(repo: &gix::Repository, name: &str) -> Option<ObjectId> {
-    if name.len() == repo.object_hash().len_in_hex()
-        && let Ok(id) = ObjectId::from_hex(name.as_bytes())
-    {
-        return Some(id);
+fn object_id(repo: &gix::Repository, name: &str) -> Result<ObjectId, GixError> {
+    if let Ok(id) = full_id(repo, name) {
+        return Ok(id);
     }
-    let id = super::refs::resolve(repo, OsStr::new(name))??;
-    ObjectId::from_hex(id.as_bytes()).ok()
+    match super::refs::resolve(repo, OsStr::new(name))? {
+        Some(id) => ObjectId::from_hex(id.as_bytes()).or_gix(),
+        // Git says what it makes of it.
+        None => unsupported(Unsupported::Operation("an unborn HEAD as an object")),
+    }
 }
 
 /// The header of the object `name` names.
-pub(super) fn header(repo: &gix::Repository, promisor: bool, name: &str) -> Lookup<CatFileHeader> {
-    let Some(id) = object_id(repo, name) else {
-        return Lookup::Unknown;
-    };
-    match repo.try_find_header(id) {
-        Ok(Some(header)) => Lookup::Found(CatFileHeader::Found {
+pub(super) fn header(
+    repo: &gix::Repository,
+    promisor: bool,
+    name: &str,
+) -> Result<CatFileHeader, GixError> {
+    let id = object_id(repo, name)?;
+    match repo.try_find_header(id).or_gix()? {
+        Some(header) => Ok(CatFileHeader::Found {
             oid: id.to_hex().to_string(),
             kind: header.kind().to_string(),
             size: header.size(),
         }),
-        Ok(None) if !promisor => Lookup::Missing,
-        _ => Lookup::Unknown,
+        None if !promisor => Ok(CatFileHeader::Missing {
+            oid: name.to_owned(),
+        }),
+        None => unsupported(Unsupported::PartialClone),
     }
 }
 
-/// The object `name` names, if it's smaller than `limit`, or `None` in
-/// `Found` if it isn't.
+/// The object `name` names, if it's smaller than `limit`, or `None` if
+/// it's missing or isn't.
 fn read(
     repo: &gix::Repository,
     promisor: bool,
     name: &str,
     limit: Option<u64>,
-) -> Lookup<Option<BlobContent>> {
-    let (oid, kind, size) = match header(repo, promisor, name) {
-        Lookup::Found(CatFileHeader::Found { oid, kind, size }) => (oid, kind, size),
-        Lookup::Found(CatFileHeader::Missing { .. }) | Lookup::Missing => return Lookup::Missing,
-        Lookup::Unknown => return Lookup::Unknown,
+) -> Result<Option<BlobContent>, GixError> {
+    let CatFileHeader::Found { oid, kind, size } = header(repo, promisor, name)? else {
+        return Ok(None);
     };
     if limit.is_some_and(|limit| size >= limit) {
-        return Lookup::Found(None);
+        return Ok(None);
     }
-    let Some(object) = ObjectId::from_hex(oid.as_bytes())
-        .ok()
-        .and_then(|id| repo.try_find_object(id).ok().flatten())
-    else {
-        return Lookup::Unknown;
-    };
-    Lookup::Found(Some(BlobContent {
+    let id = ObjectId::from_hex(oid.as_bytes()).or_gix()?;
+    let object = repo.find_object(id).or_gix()?;
+    Ok(Some(BlobContent {
         oid,
         kind,
         size,
@@ -99,13 +99,11 @@ impl Headers {
 }
 
 impl HeaderReader for Headers {
-    fn header(&mut self, name: &str) -> Result<CatFileHeader, CommandError> {
+    fn header(&mut self, name: &str) -> Result<CatFileHeader, BackendError> {
         match header(&self.repo, self.promisor, name) {
-            Lookup::Found(header) => Ok(header),
-            Lookup::Missing => Ok(CatFileHeader::Missing {
-                oid: name.to_owned(),
-            }),
-            Lookup::Unknown => {
+            Ok(header) => Ok(header),
+            Err(e) => {
+                trace_fallback("cat-file --batch-check", &e);
                 let fallback = match &mut self.fallback {
                     Some(fallback) => fallback,
                     fallback => fallback.insert(self.shell.header_reader()?),
@@ -140,11 +138,11 @@ impl ObjectReader for Objects {
         &mut self,
         name: &str,
         limit: Option<u64>,
-    ) -> Result<Option<BlobContent>, CommandError> {
+    ) -> Result<Option<BlobContent>, BackendError> {
         match read(&self.repo, self.promisor, name, limit) {
-            Lookup::Found(content) => Ok(content),
-            Lookup::Missing => Ok(None),
-            Lookup::Unknown => {
+            Ok(content) => Ok(content),
+            Err(e) => {
+                trace_fallback("cat-file --batch", &e);
                 let fallback = match &mut self.fallback {
                     Some(fallback) => fallback,
                     fallback => fallback.insert(self.shell.object_reader()?),
@@ -155,38 +153,35 @@ impl ObjectReader for Objects {
     }
 }
 
-/// The content of the object with the full ID `id`, if it's of `kind`.
+/// The content of the object with the full ID `id`, which must be of
+/// `kind`.
 ///
-/// `None` where `git cat-file <kind>` might do more, as peel a commit to
-/// its tree, or say why it can't.
-pub(super) fn content(repo: &gix::Repository, kind: &str, id: &str) -> Option<Vec<u8>> {
-    if id.len() != repo.object_hash().len_in_hex() {
-        return None;
+/// Git does more for an object of another kind, as peel a commit to its
+/// tree, or says why it can't.
+pub(super) fn content(repo: &gix::Repository, kind: &str, id: &str) -> Result<Vec<u8>, GixError> {
+    let object = repo.find_object(full_id(repo, id)?).or_gix()?;
+    if object.kind.to_string() != kind {
+        return unsupported(Unsupported::Operation("reading an object as another kind"));
     }
-    let id = ObjectId::from_hex(id.as_bytes()).ok()?;
-    let object = repo.try_find_object(id).ok()??;
-    (object.kind.to_string() == kind).then(|| object.detach().data)
+    Ok(object.detach().data)
 }
 
-/// Whether the object with the full ID `id` exists. `None` where Git
-/// might fetch it, or `id` isn't a full ID.
-pub(super) fn exists(repo: &gix::Repository, promisor: bool, id: &str) -> Option<bool> {
-    if id.len() != repo.object_hash().len_in_hex() {
-        return None;
-    }
-    let id = ObjectId::from_hex(id.as_bytes()).ok()?;
-    match repo.has_object(id) {
-        true => Some(true),
-        false if !promisor => Some(false),
-        false => None,
+/// Whether the object with the full ID `id` exists.
+pub(super) fn exists(repo: &gix::Repository, promisor: bool, id: &str) -> Result<bool, GixError> {
+    match repo.has_object(full_id(repo, id)?) {
+        true => Ok(true),
+        false if !promisor => Ok(false),
+        false => unsupported(Unsupported::PartialClone),
     }
 }
 
 /// The tree that `treeish` names.
-fn tree<'r>(repo: &'r gix::Repository, treeish: &str) -> Option<gix::Tree<'r>> {
-    let id = super::refs::resolve(repo, OsStr::new(treeish))??;
-    let id = ObjectId::from_hex(id.as_bytes()).ok()?;
-    repo.find_object(id).ok()?.peel_to_tree().ok()
+fn tree<'r>(repo: &'r gix::Repository, treeish: &str) -> Result<gix::Tree<'r>, GixError> {
+    let Some(id) = super::refs::resolve(repo, OsStr::new(treeish))? else {
+        return unsupported(Unsupported::Operation("the tree of an unborn HEAD"));
+    };
+    let id = ObjectId::from_hex(id.as_bytes()).or_gix()?;
+    repo.find_object(id).or_gix()?.peel_to_tree().or_gix()
 }
 
 /// `ls-tree`'s mode and type for an entry.
@@ -204,7 +199,7 @@ fn mode_and_kind(kind: EntryKind) -> (String, &'static str) {
 }
 
 /// The entry at `path`, from the root of the tree `treeish` names, or
-/// `Some(None)` if there's none.
+/// `None` if there's none.
 ///
 /// Only for a plain path. `git ls-tree` reads one with a trailing `/` or
 /// a glob differently.
@@ -212,16 +207,19 @@ pub(super) fn tree_entry(
     repo: &gix::Repository,
     treeish: &OsStr,
     path: &str,
-) -> Option<Option<TreeEntry>> {
+) -> Result<Option<TreeEntry>, GixError> {
     if path.is_empty() || path.ends_with('/') || path.contains(['*', '?', '[', '\\']) {
-        return None;
+        return unsupported(Unsupported::Operation("tree paths that aren't plain"));
     }
-    let tree = tree(repo, treeish.to_str()?)?;
-    let Some(entry) = tree.lookup_entry_by_path(path).ok()? else {
-        return Some(None);
+    let Some(treeish) = treeish.to_str() else {
+        return unsupported(Unsupported::Operation("revisions that aren't UTF-8"));
+    };
+    let tree = tree(repo, treeish)?;
+    let Some(entry) = tree.lookup_entry_by_path(path).or_gix()? else {
+        return Ok(None);
     };
     let (mode, kind) = mode_and_kind(entry.mode().kind());
-    Some(Some(TreeEntry {
+    Ok(Some(TreeEntry {
         mode,
         kind: kind.to_owned(),
         id: entry.object_id().to_hex().to_string(),
@@ -233,25 +231,23 @@ pub(super) fn tree_entry(
 pub(super) fn tree_blobs(
     repo: &gix::Repository,
     treeish: &str,
-) -> Option<Vec<(String, String, std::path::PathBuf)>> {
+) -> Result<Vec<(String, String, std::path::PathBuf)>, GixError> {
     let tree = tree(repo, treeish)?;
     let mut recorder = gix::traverse::tree::Recorder::default();
-    tree.traverse().depthfirst(&mut recorder).ok()?;
-    Some(
-        recorder
-            .records
-            .into_iter()
-            .filter(|entry| entry.mode.is_blob_or_symlink())
-            .map(|entry| {
-                let (mode, _) = mode_and_kind(entry.mode.kind());
-                (
-                    mode,
-                    entry.oid.to_hex().to_string(),
-                    crate::path_from_bytes(entry.filepath.as_bytes()),
-                )
-            })
-            .collect(),
-    )
+    tree.traverse().depthfirst(&mut recorder).or_gix()?;
+    Ok(recorder
+        .records
+        .into_iter()
+        .filter(|entry| entry.mode.is_blob_or_symlink())
+        .map(|entry| {
+            let (mode, _) = mode_and_kind(entry.mode.kind());
+            (
+                mode,
+                entry.oid.to_hex().to_string(),
+                crate::path_from_bytes(entry.filepath.as_bytes()),
+            )
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -268,7 +264,10 @@ mod tests {
         backend
             .read_object(kind, id, &mut |r| r.read_to_end(&mut out).map(drop))
             .map(|()| out)
-            .map_err(|e| e.failure().to_string())
+            .map_err(|e| {
+                e.failure()
+                    .map_or_else(|| e.to_string(), ToString::to_string)
+            })
     }
 
     #[test]

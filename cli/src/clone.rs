@@ -40,7 +40,7 @@ pub enum CloneError {
     Hooks(#[from] install::InstallError),
     /// `git clone` or `git submodule` couldn't be run.
     #[error(transparent)]
-    Git(#[from] git_lfs_git::CommandError),
+    Git(#[from] git_lfs_git::BackendError),
     #[error(transparent)]
     File(#[from] crate::error::FileError),
 }

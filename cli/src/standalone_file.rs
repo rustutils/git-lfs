@@ -159,7 +159,7 @@ pub enum HandlerError {
     #[error("invalid file URL {0}")]
     InvalidUrl(url::Url),
     #[error("failed to call `git rev-parse --git-dir`")]
-    GitDir(#[source] git_lfs_git::CommandError),
+    GitDir(#[source] git_lfs_git::BackendError),
     #[error("can't find the local LFS directory")]
     LfsDir(#[source] git_lfs_git::Error),
     #[error("can't create a directory for downloads")]

@@ -28,7 +28,7 @@ pub enum TrackCommandError {
     ListFiles {
         pattern: String,
         #[source]
-        source: git_lfs_git::CommandError,
+        source: git_lfs_git::BackendError,
     },
     #[error(transparent)]
     Git(#[from] git_lfs_git::Error),

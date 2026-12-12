@@ -464,7 +464,7 @@ pub fn scan_previous_versions(
         )
         .map_err(intent)?;
     if let Some(failure) = log.failure {
-        return Err(intent(failure));
+        return Err(intent(failure.into()));
     }
     Ok(log.entries)
 }
@@ -631,7 +631,7 @@ mod tests {
             error.to_string(),
             r#"can't scan the history of "no-such-ref""#
         );
-        let command = error.command_error().unwrap().to_string();
+        let command = error.backend_error().unwrap().to_string();
         assert!(command.starts_with("running git log "), "{command}");
         let failure = error.failure().unwrap().to_string();
         assert!(

@@ -17,7 +17,9 @@ use gix::status::plumbing::index_as_worktree::{Change, EntryStatus};
 use gix::status::plumbing::index_as_worktree_with_renames::{Entry, Recorder};
 use gix::{ObjectId, oid};
 
+use super::{OrGix, io_error, unsupported};
 use crate::diff_index::DiffEntry;
+use crate::{GixError, Unsupported};
 
 /// Git's default for `diff.renameLimit`.
 const RENAME_LIMIT: usize = 1000;
@@ -33,69 +35,60 @@ const RENAME_LIMIT: usize = 1000;
 /// Unlike Git, this reads a file whose stat data changed, so a file whose
 /// content didn't change isn't listed, even before the index is refreshed.
 ///
-/// `None` where this doesn't answer as Git would, or gix fails: a sparse
-/// index, an unmerged path, a path added with `--intent-to-add`, or, for
-/// the working tree, a submodule or a path outside a sparse checkout.
+/// Unsupported where this doesn't answer as Git would: a sparse index,
+/// an unmerged path, a path added with `--intent-to-add`, or, for the
+/// working tree, a submodule or a path outside a sparse checkout.
 pub(super) fn diff_index(
     mut repo: gix::Repository,
     treeish: &str,
     cached: bool,
     renames: bool,
     lfs_filter: bool,
-) -> Option<Vec<DiffEntry>> {
-    let fallback = |why: &str| {
-        log::trace!("gitoxide: diff-index {treeish}: {why}");
-        None
-    };
+) -> Result<Vec<DiffEntry>, GixError> {
     let Some(workdir) = repo.workdir().map(ToOwned::to_owned) else {
-        return fallback("no working tree");
+        // Git says why it needs one.
+        return unsupported(Unsupported::Operation(
+            "a repository without a working tree",
+        ));
     };
-    if !lfs_filter && let Err(e) = without_lfs_filter(&mut repo) {
-        return fallback(&e.to_string());
+    if !lfs_filter {
+        without_lfs_filter(&mut repo).or_gix()?;
     }
-    let Ok(tree) = repo
+    let tree = repo
         .rev_parse_single(format!("{treeish}^{{tree}}").as_str())
-        .map(|id| id.detach())
-    else {
-        // Git says why.
-        return fallback("can't resolve the tree");
-    };
-    let index = match repo.index_or_empty() {
-        Ok(index) => index,
-        Err(e) => return fallback(&e.to_string()),
-    };
+        .or_gix()?
+        .detach();
+    let index = repo.index_or_empty().or_gix()?;
     if index.is_sparse() {
-        return fallback("sparse index");
+        return unsupported(Unsupported::SparseIndex);
     }
     for entry in index.entries() {
         if entry.stage() != Stage::Unconflicted {
-            return fallback("unmerged path");
+            return unsupported(Unsupported::UnmergedPaths);
         }
         if entry.flags.contains(Flags::INTENT_TO_ADD) {
-            return fallback("path added with --intent-to-add");
+            return unsupported(Unsupported::IntentToAdd);
         }
         if !cached && entry.mode.is_submodule() {
-            return fallback("submodule in the working tree");
+            return unsupported(Unsupported::Submodules);
         }
         if !cached && entry.flags.contains(Flags::SKIP_WORKTREE) {
-            return fallback("sparse checkout");
+            return unsupported(Unsupported::SparseCheckout);
         }
     }
 
     let null = ObjectId::null(repo.object_hash());
     // Every path, as Git compares without a pathspec. gix's default would
     // only match the current directory.
-    let everything = repo.pathspec(
-        false,
-        None::<&str>,
-        false,
-        &index,
-        gix::worktree::stack::state::attributes::Source::IdMapping,
-    );
-    let mut everything = match everything {
-        Ok(pathspec) => pathspec,
-        Err(e) => return fallback(&e.to_string()),
-    };
+    let mut everything = repo
+        .pathspec(
+            false,
+            None::<&str>,
+            false,
+            &index,
+            gix::worktree::stack::state::attributes::Source::IdMapping,
+        )
+        .or_gix()?;
     let mut changes = BTreeMap::new();
     let outcome = repo.tree_index_status(
         &tree,
@@ -108,15 +101,9 @@ pub(super) fn diff_index(
             Ok(gix::diff::index::Action::Continue(()))
         },
     );
-    let tree_index = match outcome {
-        Ok(outcome) => outcome.tree_index,
-        Err(e) => return fallback(&e.to_string()),
-    };
+    let tree_index = outcome.or_gix()?.tree_index;
     if !cached {
-        let worktree = match worktree_changes(&repo, &index) {
-            Ok(worktree) => worktree,
-            Err(e) => return fallback(&e.to_string()),
-        };
+        let worktree = worktree_changes(&repo, &index).or_gix()?;
         for (path, change) in worktree {
             let src = tree_index
                 .entry_by_path(path.as_bstr())
@@ -139,10 +126,7 @@ pub(super) fn diff_index(
 
     let changes: Vec<(BString, Raw)> = changes.into_iter().collect();
     let mut entries = if renames {
-        match pair_renames(&mut repo, &index, &workdir, changes, cached) {
-            Ok(entries) => entries,
-            Err(why) => return fallback(&why),
-        }
+        pair_renames(&mut repo, &index, &workdir, changes, cached)?
     } else {
         changes
             .iter()
@@ -151,12 +135,10 @@ pub(super) fn diff_index(
     };
     // Git lists a rename where its new path sorts.
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    Some(
-        entries
-            .into_iter()
-            .map(|(_, entry)| entry.finish(null))
-            .collect(),
-    )
+    Ok(entries
+        .into_iter()
+        .map(|(_, entry)| entry.finish(null))
+        .collect())
 }
 
 /// Drop the LFS filter from `repo`'s config, as upstream runs
@@ -172,14 +154,14 @@ fn without_lfs_filter(repo: &mut gix::Repository) -> gix::Result<()> {
 
 /// `changes` with each addition that a deletion was renamed to listed as
 /// one rename, as `git diff-index -M` pairs them, by the path of each
-/// entry. Why it failed, otherwise.
+/// entry.
 fn pair_renames(
     repo: &mut gix::Repository,
     index: &gix::index::State,
     workdir: &Path,
     mut changes: Vec<(BString, Raw)>,
     cached: bool,
-) -> Result<Vec<(BString, Pending)>, String> {
+) -> Result<Vec<(BString, Pending)>, GixError> {
     let rewrites = gix::diff::Rewrites {
         copies: None,
         percentage: Some(0.5),
@@ -193,25 +175,18 @@ fn pair_renames(
     if !cached && has('D') && has('A') {
         // Pairing reads the files from the object database.
         repo.objects.enable_object_memory();
-        let (mut pipeline, _) = repo.filter_pipeline(None).map_err(|e| e.to_string())?;
+        let (mut pipeline, _) = repo.filter_pipeline(None).or_gix()?;
         for (path, raw) in &mut changes {
             if raw.status == 'A'
                 && let Some((mode, id @ None)) = &mut raw.dst
             {
-                let content = read_file(&mut pipeline, index, workdir, path.as_bstr(), *mode)
-                    .ok_or("can't read a file in the working tree")?;
-                *id = Some(
-                    repo.write_blob(content)
-                        .map_err(|e| e.to_string())?
-                        .detach(),
-                );
+                let content = read_file(&mut pipeline, index, workdir, path.as_bstr(), *mode)?;
+                *id = Some(repo.write_blob(content).or_gix()?.detach());
             }
         }
     }
 
-    let mut platform = repo
-        .diff_resource_cache_for_tree_diff()
-        .map_err(|e| e.to_string())?;
+    let mut platform = repo.diff_resource_cache_for_tree_diff().or_gix()?;
     let mut tracker = gix::diff::rewrites::Tracker::new(rewrites);
     let mut kept = Vec::new();
     for (at, (path, raw)) in changes.iter().enumerate() {
@@ -250,7 +225,7 @@ fn pair_renames(
             |_| Ok::<_, std::convert::Infallible>(()),
             Default::default(),
         )
-        .map_err(|e| e.to_string())?;
+        .or_gix()?;
     for at in kept {
         let (path, raw) = &changes[at];
         entries.push((path.clone(), Pending::new(raw, path.as_bstr())));
@@ -266,22 +241,26 @@ fn read_file(
     workdir: &Path,
     path: &BStr,
     mode: Mode,
-) -> Option<Vec<u8>> {
-    let rela = gix::path::from_bstr(path).ok()?;
+) -> Result<Vec<u8>, GixError> {
+    let rela = gix::path::from_bstr(path).or_gix()?;
     let full = workdir.join(&rela);
     let mut data = Vec::new();
     if mode == Mode::SYMLINK {
-        let target = std::fs::read_link(&full).ok()?;
-        data.extend_from_slice(&gix::path::into_bstr(target).ok()?);
+        let target = std::fs::read_link(&full).map_err(io_error)?;
+        data.extend_from_slice(&gix::path::into_bstr(target).or_gix()?);
     } else {
-        let file = std::fs::File::open(&full).ok()?;
-        match pipeline.convert_to_git(file, &rela, index).ok()? {
-            ToGitOutcome::Unchanged(mut file) => drop(file.read_to_end(&mut data).ok()?),
-            ToGitOutcome::Process(mut read) => drop(read.read_to_end(&mut data).ok()?),
-            ToGitOutcome::Buffer(buf) => data.extend_from_slice(buf),
-        }
+        let file = std::fs::File::open(&full).map_err(io_error)?;
+        let read = match pipeline.convert_to_git(file, &rela, index).or_gix()? {
+            ToGitOutcome::Unchanged(mut file) => file.read_to_end(&mut data),
+            ToGitOutcome::Process(mut read) => read.read_to_end(&mut data),
+            ToGitOutcome::Buffer(buf) => {
+                data.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+        };
+        read.map_err(io_error)?;
     }
-    Some(data)
+    Ok(data)
 }
 
 /// `diff.renameLimit`, or Git's default.
@@ -555,6 +534,7 @@ mod tests {
     use super::super::Gitoxide;
     use crate::backend::{Backend, Shell};
     use crate::tests::commit_helper::{init_repo, run};
+    use crate::{GixError, Unsupported};
 
     fn write(dir: &Path, path: &str, content: &str) {
         let path = dir.join(path);
@@ -576,7 +556,7 @@ mod tests {
                 for lfs_filter in [true, false] {
                     let repo = gitoxide.repo.to_thread_local();
                     let ours = super::diff_index(repo, treeish, cached, renames, lfs_filter)
-                        .unwrap_or_else(|| panic!("fell back to git {when}"));
+                        .unwrap_or_else(|e| panic!("fell back to git {when}: {e}"));
                     let theirs = shell
                         .diff_index(treeish, cached, renames, lfs_filter)
                         .unwrap();
@@ -695,6 +675,12 @@ mod tests {
         assert!(!merge.status.success(), "the merge should conflict");
         let (gitoxide, _) = Gitoxide::open(dir).unwrap();
         let repo = gitoxide.repo.to_thread_local();
-        assert!(super::diff_index(repo, "HEAD", true, true, true).is_none());
+        assert!(matches!(
+            super::diff_index(repo, "HEAD", true, true, true),
+            Err(GixError::Unsupported {
+                what: Unsupported::UnmergedPaths,
+                ..
+            })
+        ));
     }
 }

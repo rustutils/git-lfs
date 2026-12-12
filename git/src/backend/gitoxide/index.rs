@@ -5,26 +5,34 @@ use std::path::PathBuf;
 use gix::bstr::ByteSlice;
 use gix::worktree::stack::state::attributes::Source;
 
+use super::{OrGix, unsupported};
+use crate::{GixError, Unsupported};
+
 /// The index entries whose attribute `attr` is set to `value`, as
 /// `git ls-files --stage ':(attr:<attr>=<value>)'` lists them: mode, ID
 /// and path from the root, in index order.
 ///
 /// Attributes are read from the working tree, or the index where a
-/// `.gitattributes` isn't checked out, as Git does. `None` for a sparse
-/// index, whose directory entries Git expands first.
+/// `.gitattributes` isn't checked out, as Git does. Unsupported for a
+/// sparse index, whose directory entries Git expands first.
 pub(super) fn entries_with_attr(
     repo: &gix::Repository,
     attr: &str,
     value: &str,
-) -> Option<Vec<(String, String, PathBuf)>> {
-    repo.workdir()?;
-    let index = repo.index_or_empty().ok()?;
+) -> Result<Vec<(String, String, PathBuf)>, GixError> {
+    if repo.workdir().is_none() {
+        // Git says why it needs one.
+        return unsupported(Unsupported::Operation(
+            "a repository without a working tree",
+        ));
+    }
+    let index = repo.index_or_empty().or_gix()?;
     if index.is_sparse() {
-        return None;
+        return unsupported(Unsupported::SparseIndex);
     }
     let mut stack = repo
         .attributes_only(&index, Source::WorktreeThenIdMapping)
-        .ok()?;
+        .or_gix()?;
     let mut outcome = stack.attribute_matches();
     outcome.initialize_with_selection(&Default::default(), [attr]);
     let mut entries = Vec::new();
@@ -33,7 +41,7 @@ pub(super) fn entries_with_attr(
         outcome.reset();
         stack
             .at_entry(path, Some(entry.mode))
-            .ok()?
+            .or_gix()?
             .matching_attributes(&mut outcome);
         let set = outcome.iter_selected().any(|found| {
             found
@@ -50,7 +58,7 @@ pub(super) fn entries_with_attr(
             ));
         }
     }
-    Some(entries)
+    Ok(entries)
 }
 
 #[cfg(test)]

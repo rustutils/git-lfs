@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::{CommandError, CommandFailure, Repo};
+use crate::{BackendError, CommandFailure, Repo};
 
 pub use crate::backend::shell::index::{add, checkout_head, commit_only, has_staged_changes};
 
@@ -12,9 +12,9 @@ pub use crate::backend::shell::index::{add, checkout_head, commit_only, has_stag
 ///
 /// A submodule is listed as its own path, without its contents. If Git
 /// fails, the list is empty. Errors only if Git can't be run.
-pub fn ls_files(repo: &Repo, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, CommandError> {
+pub fn ls_files(repo: &Repo, pathspec: Option<&OsStr>) -> Result<Vec<PathBuf>, BackendError> {
     match repo.backend().ls_files(pathspec) {
-        Err(e) if matches!(e.failure(), CommandFailure::Exited { .. }) => Ok(Vec::new()),
+        Err(e) if matches!(e.failure(), Some(CommandFailure::Exited { .. })) => Ok(Vec::new()),
         result => result,
     }
 }
@@ -41,7 +41,7 @@ pub fn changed_files(
     repo: &Repo,
     from: &str,
     to: Option<&str>,
-) -> Result<Vec<PathBuf>, CommandError> {
+) -> Result<Vec<PathBuf>, BackendError> {
     repo.backend().changed_files(from, to)
 }
 
@@ -56,7 +56,7 @@ pub fn has_changes(repo: &Repo, path: &Path) -> bool {
 
 /// Whether any tracked file has a staged or unstaged change. Untracked
 /// files don't count.
-pub fn has_tracked_changes(repo: &Repo) -> Result<bool, CommandError> {
+pub fn has_tracked_changes(repo: &Repo) -> Result<bool, BackendError> {
     repo.backend().has_tracked_changes()
 }
 
@@ -65,6 +65,6 @@ pub fn has_tracked_changes(repo: &Repo) -> Result<bool, CommandError> {
 /// file for a modified one.
 ///
 /// A path that is still modified isn't an error.
-pub fn refresh(repo: &Repo, paths: &[PathBuf]) -> Result<(), CommandError> {
+pub fn refresh(repo: &Repo, paths: &[PathBuf]) -> Result<(), BackendError> {
     repo.backend().refresh_index(Some(paths))
 }

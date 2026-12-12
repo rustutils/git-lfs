@@ -12,7 +12,7 @@
 //! removed, plus the patterns added so far. As in upstream, early
 //! commits don't get patterns for files that only appear later.
 
-use git_lfs_git::CommandError;
+use git_lfs_git::BackendError;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -727,13 +727,13 @@ pub(crate) enum TransformError {
     ReadBlob {
         id: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     #[error("can't read tag {id}")]
     ReadTag {
         id: String,
         #[source]
-        source: CommandError,
+        source: BackendError,
     },
     #[error("tag {id} has no name")]
     TagNoName { id: String },
