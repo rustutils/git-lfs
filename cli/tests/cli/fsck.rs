@@ -1,6 +1,8 @@
 //! `t-fsck.sh`.
 
 use crate::harness::{Cmd, Repo, Run, Test, git_lfs, oid};
+#[cfg(unix)]
+use crate::harness::{git_runs, gitoxide, runs_of};
 
 /// Upstream's `lfs.BlobSizeCutoff`, the largest blob read as a possible
 /// pointer, which the shell suites get from `lfstest-getlimit`.
@@ -631,4 +633,24 @@ fn fsck_a_file_that_is_not_utf8() {
     repo.git(["commit", "-m", "add b"]).ok();
     let run = repo.lfs(["fsck", "--pointers"]);
     assert_eq!(not_a_pointer(&run.stdout(), "\\xffb.dat"), 1, "{run}");
+}
+
+/// With the gitoxide backend, `fsck` finds the staged objects without
+/// `git diff-index`.
+#[cfg(unix)]
+#[test]
+fn fsck_with_gitoxide_runs_no_diff_index() {
+    if !gitoxide() {
+        return;
+    }
+    let t = Test::new();
+    let repo = t.init("fsck-gitoxide-diff-index");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.write("a.dat", "staged\n");
+    repo.git(["add", "a.dat"]).ok();
+    let log = git_runs(&t, &repo, &["fsck"]);
+    let runs = runs_of(&log, "diff-index");
+    assert!(runs.is_empty(), "git diff-index ran:\n{}", runs.join("\n"));
 }

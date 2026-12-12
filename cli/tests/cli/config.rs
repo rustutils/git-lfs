@@ -1,5 +1,7 @@
 //! `t-config.sh`.
 
+#[cfg(unix)]
+use crate::harness::git_runs;
 use crate::harness::{Repo, Run, Test, oid};
 
 /// Run `git lfs env` in `repo`, with stderr merged into stdout.
@@ -235,53 +237,6 @@ fn a_malformed_lfsconfig_leaves_git_config_in_place() {
         .has("Error reading `git config`: ")
         .has("bad config line 1 in file .lfsconfig")
         .has("Endpoint=https://example.com/lfs (auth=none)");
-}
-
-/// Run `git lfs` with `args` in `repo` and return the arguments of every
-/// `git` it started, one run per line.
-#[cfg(unix)]
-fn git_runs(t: &Test, repo: &Repo, args: &[&str]) -> String {
-    use std::os::unix::fs::PermissionsExt;
-
-    // A `git` that logs its arguments and then runs the real one.
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let real_git = std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|git| git.is_file())
-        .expect("git on PATH");
-    let shim_dir = t.dir().join("shim");
-    let log = t.dir().join("git.log");
-    std::fs::create_dir_all(&shim_dir).unwrap();
-    let shim = shim_dir.join("git");
-    std::fs::write(
-        &shim,
-        format!(
-            "#!/bin/sh\necho \"$*\" >> \"$GIT_SHIM_LOG\"\nexec '{}' \"$@\"\n",
-            real_git.display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let git_lfs = crate::harness::git_lfs();
-    let shimmed = std::env::join_paths(
-        [
-            shim_dir.as_path(),
-            git_lfs.parent().unwrap(),
-            crate::harness::helper_dir(),
-        ]
-        .into_iter()
-        .map(std::path::Path::to_owned)
-        .chain(std::env::split_paths(&path)),
-    )
-    .unwrap();
-
-    repo.lfs_command()
-        .args(args.iter().copied())
-        .env("PATH", shimmed)
-        .env("GIT_SHIM_LOG", &log)
-        .run()
-        .ok();
-    std::fs::read_to_string(&log).unwrap()
 }
 
 /// A push reads the config once: the listing, and `.lfsconfig` from the

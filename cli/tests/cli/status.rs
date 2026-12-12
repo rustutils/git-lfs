@@ -4,6 +4,8 @@
 //! sub directory test only has a file above the directory.
 
 use crate::harness::{Repo, Run, Test, git_lfs, oid};
+#[cfg(unix)]
+use crate::harness::{git_runs, gitoxide, runs_of};
 
 /// The first 7 characters of the OID of `contents`, as status shows them.
 fn short(contents: &str) -> String {
@@ -601,4 +603,27 @@ fn status_names_the_upstream_branch_when_a_local_branch_has_its_name() {
         .has("Objects to be pushed to origin/main:")
         .has(&format!("b.dat ({})", oid("b\n")))
         .lacks("a.dat (");
+}
+
+/// With the gitoxide backend, `status` compares `HEAD` with the index and
+/// the working tree without `git diff-index`.
+#[cfg(unix)]
+#[test]
+fn status_with_gitoxide_runs_no_diff_index() {
+    if !gitoxide() {
+        return;
+    }
+    let t = Test::new();
+    let repo = t.init("status-gitoxide-diff-index");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.write("b.dat", "b\n");
+    repo.commit_all("add a.dat and b.dat");
+    repo.write("a.dat", "staged\n");
+    repo.git(["add", "a.dat"]).ok();
+    repo.write("b.dat", "unstaged\n");
+    repo.git(["mv", "a.dat", "c.dat"]).ok();
+    let log = git_runs(&t, &repo, &["status"]);
+    let runs = runs_of(&log, "diff-index");
+    assert!(runs.is_empty(), "git diff-index ran:\n{}", runs.join("\n"));
 }

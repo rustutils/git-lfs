@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 mod config;
+mod diff_index;
 mod index;
 mod objects;
 mod refs;
@@ -353,7 +354,11 @@ impl Backend for Gitoxide {
         renames: bool,
         lfs_filter: bool,
     ) -> Result<Vec<DiffEntry>, CommandError> {
-        self.shell.diff_index(treeish, cached, renames, lfs_filter)
+        let repo = self.repo.to_thread_local();
+        match diff_index::diff_index(repo, treeish, cached, renames, lfs_filter) {
+            Some(entries) => Ok(entries),
+            None => self.shell.diff_index(treeish, cached, renames, lfs_filter),
+        }
     }
 
     fn refresh_index(&self, paths: Option<&[PathBuf]>) -> Result<(), CommandError> {

@@ -1,6 +1,8 @@
 //! `t-ls-files.sh`.
 
 use crate::harness::{Repo, Run, Test, git_lfs, gitoxide, oid};
+#[cfg(unix)]
+use crate::harness::{git_runs, runs_of};
 
 /// An LFS file as `ls-files` reports it.
 struct Entry {
@@ -950,4 +952,25 @@ fn ls_files_include_that_is_not_utf8() {
         .ok();
     assert_eq!(run.stdout().lines().count(), 1, "{run}");
     run.has("b.dat");
+}
+
+/// With the gitoxide backend, `ls-files` compares the index with `HEAD`
+/// without `git diff-index`.
+#[cfg(unix)]
+#[test]
+fn ls_files_with_gitoxide_runs_no_diff_index() {
+    if !gitoxide() {
+        return;
+    }
+    let t = Test::new();
+    let repo = t.init("ls-files-gitoxide-diff-index");
+    repo.lfs(["track", "*.dat"]).ok();
+    repo.write("a.dat", "a\n");
+    repo.commit_all("add a.dat");
+    repo.write("a.dat", "b\n");
+    repo.git(["add", "a.dat"]).ok();
+    repo.write("b.dat", "b\n");
+    let log = git_runs(&t, &repo, &["ls-files"]);
+    let runs = runs_of(&log, "diff-index");
+    assert!(runs.is_empty(), "git diff-index ran:\n{}", runs.join("\n"));
 }
